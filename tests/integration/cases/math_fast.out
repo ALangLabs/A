@@ -1,0 +1,7 @@
+ok test_fast_kernels
+ok test_fdot
+ok test_fma_accuracy
+ok test_fsum_kahan
+ok test_isclose
+
+5 passed, 0 failed

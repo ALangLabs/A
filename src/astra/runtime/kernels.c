@@ -86,6 +86,7 @@ static KMat kmat(const char *what, aval v) {
     m.cols = 0;
     m.data = NULL;
     if (m.rows == 0) return m;
+    arr_ensure_aval(outer);
     aval first = outer->items[0];
     AObj *fo = obj_of(first);
     if (!fo || fo->type != T_LIST) {
@@ -412,6 +413,7 @@ aval kernels_normalize(uint64_t n, aval *argv) {
  * interpreter's int-preserving reductions such as `sum`. */
 static int list_all_int(AArr *a) {
     if (arr_packed(a)) return 1;
+    if (arr_boolb(a)) return 0;
     for (uint64_t i = 0; i < a->h.len; i++)
         if (!a_is_int(a->items[i])) return 0;
     return 1;

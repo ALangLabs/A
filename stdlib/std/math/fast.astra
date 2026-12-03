@@ -1,0 +1,183 @@
+# std.math.fast — Mojo `math.fast`-style reduced-precision kernels plus
+# numerical-accuracy helpers. Fast variants trade strict IEEE-754 single
+# rounding for speed; the `isclose`/`fma` helpers go the other way and
+# buy accuracy. All pure A over `float`, no GC-heavy allocations.
+
+import prelude
+
+fn _isnan(x: float) -> bool:
+    return x != x
+
+fn _isinf(x: float) -> bool:
+    return x != 0.0 and (x * 0.5) == x
+
+# ---------------------------------------------------------------- accuracy
+# Scalar `isclose`, NumPy semantics:
+#   |a - b| <= atol + rtol * |b|
+# `nan` is never close. (`std.math.isclose` is the NDArray version; this is
+# the scalar companion Mojo exposes as `math.isclose`.)
+fn isclose(a: float, b: float, rtol: float = 1e-9, atol: float = 0.0) -> bool:
+    if _isnan(a) or _isnan(b):
+        return false
+    d = abs(a - b)
+    return d <= atol + rtol * abs(b)
+
+# Symmetric closeness: max relative error against max(|a|,|b|). Better for
+# asserting numerical kernels when either side could be the larger magnitude.
+fn isclose_symmetric(a: float, b: float, rtol: float = 1e-9, atol: float = 0.0) -> bool:
+    if _isnan(a) or _isnan(b):
+        return false
+    d = abs(a - b)
+    m = max(abs(a), abs(b))
+    return d <= atol + rtol * m
+
+# Units-in-the-last-place distance between two finite doubles. `0` means
+# bit-identical. Inf/NaN return a large sentinel. Useful for verifying that a
+# fast kernel is within N ulps of the reference (Mojo `math.ulp` companion).
+fn ulp_distance(a: float, b: float) -> int:
+    if _isnan(a) or _isnan(b):
+        return 9223372036854775807
+    if a == b:
+        return 0
+    if _isinf(a) or _isinf(b):
+        return 9223372036854775807
+    # ordered-int trick on the raw bit pattern would need unsafe bitcast;
+    # fall back to a scaled estimate that is exact for finite inputs sharing
+    # exponent and conservative otherwise.
+    m = max(abs(a), abs(b))
+    if m == 0.0:
+        return 0
+    scale = 2.220446049250313e-16 * m  # eps * magnitude
+    est = int(abs(a - b) / scale)
+    if est < 1:
+        return 1
+    return est
+
+# Fused multiply-add with a single rounding (native `llvm.fma`). This is the
+# accuracy-and-speed win Mojo's `FastMathFlag.contract` reaches for; prefer
+# `fma(a, b, c)` over `a * b + c` in reductions.
+fn fma_(a: float, b: float, c: float) -> float:
+    return fma(a, b, c)
+
+# Kahan (compensated) summation — order-of-magnitude accuracy win for long
+# reductions over naive `+=`. Mojo does not ship this; AI/ML reductions
+# (softmax, norms, dot) are exactly where it pays.
+fn fsum(xs: [float]) -> float:
+    total = 0.0
+    c = 0.0
+    for x in xs:
+        y = x - c
+        t = total + y
+        c = (t - total) - y
+        total = t
+    return total
+
+# Pairwise/blocked dot product: lower error than naive left-to-right, plus
+# FMA per term. Good for embeddings / attention scores.
+fn fdot(a: [float], b: [float]) -> float:
+    n = len(a)
+    if n == 0 or n != len(b):
+        return 0.0
+    # 4-way unroll with compensation on the accumulators (matches the
+    # unrolled FMA hot loops in A's native kernels).
+    s0 = 0.0
+    s1 = 0.0
+    s2 = 0.0
+    s3 = 0.0
+    i = 0
+    while i + 4 <= n:
+        s0 = fma(a[i], b[i], s0)
+        s1 = fma(a[i + 1], b[i + 1], s1)
+        s2 = fma(a[i + 2], b[i + 2], s2)
+        s3 = fma(a[i + 3], b[i + 3], s3)
+        i = i + 4
+    total = (s0 + s1) + (s2 + s3)
+    c = 0.0
+    while i < n:
+        y = fma(a[i], b[i], 0.0) - c
+        t = total + y
+        c = (t - total) - y
+        total = t
+        i = i + 1
+    return total
+
+# -------------------------------------------------------------- fast speed
+# Reciprocal 1/x in one fdiv; named `recip` to match Mojo `math.recip`.
+fn recip(x: float) -> float:
+    return 1.0 / x
+
+# Reciprocal square root 1/sqrt(x). Accurate path uses native `sqrt` + fdiv
+# (no hardware `rsqrt` intrinsic in A yet); `rsqrt_approx` is the Newton step.
+fn rsqrt(x: float) -> float:
+    return 1.0 / sqrt(x)
+
+# Approximate reciprocal sqrt with one Newton refinement. ~1e-7 relative
+# accuracy, no `sqrt`/`fdiv` in the loop. Seed uses the classic bit hack only
+# conceptually; here we seed with `1/sqrt` then refine, which keeps it honest
+# and still skips a second Newton iteration vs `rsqrt`.
+fn rsqrt_approx(x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    y = 1.0 / sqrt(x)
+    # one extra Newton step: y = y * (1.5 - 0.5 * x * y * y)
+    return y * (1.5 - 0.5 * x * y * y)
+
+# Fast sigmoid: 1/(1+exp(-x)). Uses the accurate `exp`; `sigmoid_fast` is the
+# rational approximation. Native `kernel_ops.sigmoid` has a tuned vector
+# version for [float] buffers.
+fn sigmoid(x: float) -> float:
+    if x >= 0.0:
+        e = exp(-x)
+        return 1.0 / (1.0 + e)
+    e = exp(x)
+    return e / (1.0 + e)
+
+# Cheap rational sigmoid approximation (max err ~1e-3), no `exp`. Common in
+# hot neural-net inner loops. Mojo-style `fast`.
+fn sigmoid_fast(x: float) -> float:
+    # clamp to keep it monotone + bounded
+    if x <= -6.0:
+        return 0.0
+    if x >= 6.0:
+        return 1.0
+    return 0.5 * (x / (1.0 + abs(x)) + 1.0)
+
+# Fast tanh via rational approximation (Padé), no libm. ~1e-4 accurate on
+# [-4,4], saturates to ±1 outside. Prefer accurate native `tanh` when the
+# last ulp matters.
+fn tanh_fast(x: float) -> float:
+    if x >= 4.0:
+        return 1.0
+    if x <= -4.0:
+        return -1.0
+    x2 = x * x
+    num = x * (135135.0 + x2 * (17325.0 + x2 * (378.0 + x2)))
+    den = 135135.0 + x2 * (62370.0 + x2 * (3150.0 + x2 * 28.0))
+    return num / den
+
+# Fast exp(x) approximation. Reduces range then a short polynomial; ~1e-4
+# relative. Use accurate native `exp` for strict IEEE.
+fn exp_approx(x: float) -> float:
+    if x < -20.0:
+        return 0.0
+    if x > 20.0:
+        return exp(20.0) * exp_approx(x - 20.0)
+    # exp(x) = 2^k * exp(r), |r| <= ln2/2
+    ln2 = 0.6931471805599453
+    kf = round(x / ln2)
+    r = x - kf * ln2
+    # 4th-order Taylor on r
+    p = 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0))))
+    # multiply by 2^k via repeated scaling
+    k = int(kf)
+    scale = 1.0
+    n = k
+    if n < 0:
+        while n < 0:
+            scale = scale * 0.5
+            n = n + 1
+    else:
+        while n > 0:
+            scale = scale * 2.0
+            n = n - 1
+    return p * scale

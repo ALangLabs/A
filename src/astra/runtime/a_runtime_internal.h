@@ -620,6 +620,7 @@ static inline double a_num_aval(aval v, const char *msg) {
 static inline double a_arr_num(const AArr *a, uint64_t i,
                                const char *msg) {
     if (arr_packed(a)) return (double)a->iitems[i];
+    if (arr_boolb(a)) panicf("%s", msg);   /* bools are not numeric */
     return a_num_aval(a->items[i], msg);
 }
 

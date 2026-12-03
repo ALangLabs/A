@@ -1,0 +1,13 @@
+always_inline fn square(x: int) -> int:
+    return x * x
+
+noinline fn heavy(x: int) -> int:
+    return square(x) + square(x + 1)
+
+inline fn mid(x: int) -> int:
+    return x + 1
+
+entry main():
+    print(heavy(3))
+    print(mid(9))
+    print(square(12))

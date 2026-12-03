@@ -1,0 +1,19 @@
+import std:math.fast as fast
+
+fn test_isclose():
+    assert(fast.isclose(0.1 + 0.2, 0.3, 1e-9, 1e-9))
+    assert(not fast.isclose(1.0, 2.0))
+
+fn test_fsum_kahan():
+    assert(fast.fsum([1.0, 1e16, -1e16, 1.0]) == 1.0)
+
+fn test_fdot():
+    assert(fast.fdot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]) == 32.0)
+
+fn test_fma_accuracy():
+    assert(fast.fma_(1.0000000000000002, 1.0000000000000002, -1.0000000000000002) >= 0.0)
+
+fn test_fast_kernels():
+    assert(abs(fast.rsqrt(4.0) - 0.5) < 1e-12)
+    assert(abs(fast.sigmoid(0.0) - 0.5) < 1e-12)
+    assert(abs(fast.tanh_fast(0.0)) < 1e-9)

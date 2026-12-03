@@ -1477,9 +1477,25 @@ class MlirDialectEmitter {
     std::string fpkb = nv();
     fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
         << " : i32\n";
-    std::string lpk = nl(), lunp = nl(), ipk = nv(), iup = nv();
+    std::string lpk = nl(), lbb = nl(), lunp = nl(), lnpk = nl();
+    std::string ipk = nv(), ibb = nv(), iup = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << ig
-        << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+        << " : i64), ^" << lnpk << "\n";
+    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE
+    fn_ << "^" << lnpk << ":\n";
+    {
+      std::string fl3 = objField(op, 32);
+      std::string fv3 = ld(fl3, "i32");
+      std::string f16 = nv(), fz3 = nv(), fbb = nv();
+      fn_ << "  " << f16 << " = llvm.mlir.constant(16 : i32) : i32\n";
+      fn_ << "  " << fz3 << " = llvm.mlir.zero : i32\n";
+      fn_ << "  " << fbb << " = llvm.and " << fv3 << ", " << f16 << " : i32\n";
+      std::string fbbb = nv();
+      fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << ig
+          << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+    }
     // packed: iitems @24 -> i64 elem -> inline-range check -> a_mkint
     fn_ << "^" << lpk << "(" << ipk << ": i64):\n";
     {
@@ -1506,6 +1522,36 @@ class MlirDialectEmitter {
       std::string tg = i64c((uint64_t)kAvalTag);
       fn_ << "  " << res << " = llvm.or " << pl << ", " << tg << " : i64\n";
       fn_ << "  llvm.br ^" << ldone << "(" << res << " : i64)\n";
+    }
+    // boolb: iitems @24 reinterpreted as u8 -> select A_TRUE/A_FALSE
+    fn_ << "^" << lbb << "(" << ibb << ": i64):\n";
+    {
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      // gep i8
+      std::string p8 = nv();
+      fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << ibb
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+      std::string by = ld(p8, "i8");
+      std::string bi = nv();
+      fn_ << "  " << bi << " = llvm.zext " << by << " : i8 to i64\n";
+      std::string bz = nv();
+      fn_ << "  " << bz << " = llvm.mlir.zero : i64\n";
+      std::string bne = nv();
+      fn_ << "  " << bne << " = llvm.icmp \"ne\" " << bi << ", " << bz
+          << " : i64\n";
+      // A_FALSE = TAG|4, A_TRUE = TAG|6. i64c() emits its own
+      // llvm.mlir.constant line, so the constants must be materialized
+      // before the streams below start — calling it inside the << chain
+      // interleaves the constant op into the middle of the statement.
+      std::string tg = i64c((uint64_t)kAvalTag);
+      std::string c4 = i64c(4), c6 = i64c(6);
+      std::string f4 = nv(), f6 = nv(), sel = nv();
+      fn_ << "  " << f4 << " = llvm.or " << tg << ", " << c4 << " : i64\n";
+      fn_ << "  " << f6 << " = llvm.or " << tg << ", " << c6 << " : i64\n";
+      fn_ << "  " << sel << " = llvm.select " << bne << ", " << f6 << ", "
+          << f4 << " : i1, i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << sel << " : i64)\n";
     }
     // unpacked: items @16 -> aval elem
     fn_ << "^" << lunp << "(" << iup << ": i64):\n";
@@ -1588,9 +1634,25 @@ class MlirDialectEmitter {
     std::string fpkb = nv();
     fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
         << " : i32\n";
-    std::string lpk = nl(), lunp = nl(), isp = nv(), isu = nv();
+    std::string lpk = nl(), lbb = nl(), lunp = nl(), lnpk = nl();
+    std::string isp = nv(), isb = nv(), isu = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << is
-        << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+        << " : i64), ^" << lnpk << "\n";
+    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE
+    fn_ << "^" << lnpk << ":\n";
+    {
+      std::string fl3 = objField(op, 32);
+      std::string fv3 = ld(fl3, "i32");
+      std::string f16 = nv(), fz3 = nv(), fbb = nv();
+      fn_ << "  " << f16 << " = llvm.mlir.constant(16 : i32) : i32\n";
+      fn_ << "  " << fz3 << " = llvm.mlir.zero : i32\n";
+      fn_ << "  " << fbb << " = llvm.and " << fv3 << ", " << f16 << " : i32\n";
+      std::string fbbb = nv();
+      fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << is
+          << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+    }
     // packed: iitems @24 store decoded val (val must be inline int)
     fn_ << "^" << lpk << "(" << isp << ": i64):\n";
     {
@@ -1604,6 +1666,39 @@ class MlirDialectEmitter {
       std::string ipv = ld(ip, "!llvm.ptr");
       std::string ep = elemPtr(ipv, isp);
       st(ep, "i64", vv);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // boolb: store byte when val is exactly A_TRUE/A_FALSE, else slow path
+    // (a_setitem materializes the array then stores the aval).
+    fn_ << "^" << lbb << "(" << isb << ": i64):\n";
+    {
+      // see above: materialize every constant before streaming the ops
+      std::string tg = i64c((uint64_t)kAvalTag);
+      std::string c4 = i64c(4), c6 = i64c(6), c0 = i64c(0), c1 = i64c(1);
+      std::string f4 = nv(), f6 = nv(), e4 = nv(), e6 = nv(), eb = nv();
+      fn_ << "  " << f4 << " = llvm.or " << tg << ", " << c4 << " : i64\n";
+      fn_ << "  " << f6 << " = llvm.or " << tg << ", " << c6 << " : i64\n";
+      fn_ << "  " << e4 << " = llvm.icmp \"eq\" " << val << ", " << f4
+          << " : i64\n";
+      fn_ << "  " << e6 << " = llvm.icmp \"eq\" " << val << ", " << f6
+          << " : i64\n";
+      fn_ << "  " << eb << " = llvm.or " << e4 << ", " << e6 << " : i1\n";
+      std::string lbbw = nl();
+      fn_ << "  llvm.cond_br " << eb << ", ^" << lbbw << ", ^" << lslow
+          << "\n";
+      fn_ << "^" << lbbw << ":\n";
+      // byte = (val == A_TRUE) ? 1 : 0
+      std::string byt = nv();
+      fn_ << "  " << byt << " = llvm.select " << e6 << ", " << c1 << ", "
+          << c0 << " : i1, i64\n";
+      std::string bi8 = nv();
+      fn_ << "  " << bi8 << " = llvm.trunc " << byt << " : i64 to i8\n";
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string p8 = nv();
+      fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << isb
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+      st(p8, "i8", bi8);
       fn_ << "  llvm.br ^" << ldone << "\n";
     }
     // unpacked: reject F64 lists and pointer values (region barrier),
@@ -1637,6 +1732,315 @@ class MlirDialectEmitter {
     // slow: full a_setitem (promotion, barriers, errors)
     fn_ << "^" << lslow << ":\n";
     callI64("a_setitem", {obj, idx, val});
+    fn_ << "  llvm.br ^" << ldone << "\n";
+    fn_ << "^" << ldone << ":\n";
+  }
+
+  // i64-typed index variants: the index arrives as a raw i64 (Sema-typed
+  // Int), so the fast path skips aval boxing, isInlineInt, and
+  // decodeInlineInt entirely. Only the object side is still checked.
+  // `it` is the TypedVal index (kind=="i64"); the slow path re-boxes it
+  // for the runtime call. Same storage dispatch as the aval versions.
+  std::string emitIndexGetI64(const std::string& obj, const TypedVal& it) {
+    std::string rdone = nv();
+    std::string lslow = nl(), ldone = nl();
+    std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
+    // B0: obj must be a heap pointer
+    std::string ip = isPtrAval(obj);
+    std::string g2 = nl(), g3 = nl();
+    fn_ << "  llvm.cond_br " << ip << ", ^" << g2 << ", ^" << lslow << "\n";
+    fn_ << "^" << g2 << ":\n";
+    std::string op = avalPayload(obj);
+    // type @0 i32 must be T_LIST(2) or T_TUPLE(3)
+    std::string tp = objField(op, 0);
+    std::string ty = ld(tp, "i32");
+    std::string c2 = nv(), c3 = nv(), e2 = nv(), e3 = nv(), islt = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    fn_ << "  " << c3 << " = llvm.mlir.constant(3 : i32) : i32\n";
+    fn_ << "  " << e2 << " = llvm.icmp \"eq\" " << ty << ", " << c2 << " : i32\n";
+    fn_ << "  " << e3 << " = llvm.icmp \"eq\" " << ty << ", " << c3 << " : i32\n";
+    fn_ << "  " << islt << " = llvm.or " << e2 << ", " << e3 << " : i1\n";
+    fn_ << "  llvm.cond_br " << islt << ", ^" << g3 << ", ^" << lslow << "\n";
+    fn_ << "^" << g3 << ":\n";
+    // len @4 u32 -> i64
+    std::string lp = objField(op, 4);
+    std::string len32 = ld(lp, "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    // normalize index (raw i64, no aval decode)
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv0 << ", " << z
+        << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv0 << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ", "
+        << iv0 << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z
+        << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len
+        << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lget4 = nl(), ig = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm
+        << " : i64), ^" << lslow << "\n";
+    fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
+    // flags @32 i32: packed = flags & 1
+    std::string fl = objField(op, 32);
+    std::string flv = ld(fl, "i32");
+    std::string fone = nv(), fz = nv(), fpk = nv();
+    fn_ << "  " << fone << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << fpk << " = llvm.and " << flv << ", " << fone << " : i32\n";
+    std::string fpkb = nv();
+    fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
+        << " : i32\n";
+    std::string lpk = nl(), lbb = nl(), lunp = nl(), lnpk = nl();
+    std::string ipk = nv(), ibb = nv(), iup = nv();
+    fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << ig
+        << " : i64), ^" << lnpk << "\n";
+    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE
+    fn_ << "^" << lnpk << ":\n";
+    {
+      std::string fl3 = objField(op, 32);
+      std::string fv3 = ld(fl3, "i32");
+      std::string f16 = nv(), fz3 = nv(), fbb = nv();
+      fn_ << "  " << f16 << " = llvm.mlir.constant(16 : i32) : i32\n";
+      fn_ << "  " << fz3 << " = llvm.mlir.zero : i32\n";
+      fn_ << "  " << fbb << " = llvm.and " << fv3 << ", " << f16 << " : i32\n";
+      std::string fbbb = nv();
+      fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << ig
+          << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+    }
+    // packed: iitems @24 -> i64 elem -> inline-range check -> a_mkint
+    fn_ << "^" << lpk << "(" << ipk << ": i64):\n";
+    {
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, ipk);
+      std::string e = ld(ep, "i64");
+      // in inline range? e + 2^46 <u 2^47
+      std::string l46 = i64c(1ULL << 46), l47 = i64c(1ULL << 47);
+      std::string es = nv(), eok = nv();
+      fn_ << "  " << es << " = llvm.add " << e << ", " << l46 << " : i64\n";
+      fn_ << "  " << eok << " = llvm.icmp \"ult\" " << es << ", " << l47
+          << " : i64\n";
+      std::string lmk = nl(), emk = nv();
+      fn_ << "  llvm.cond_br " << eok << ", ^" << lmk << "(" << e
+          << " : i64), ^" << lslow << "\n";
+      fn_ << "^" << lmk << "(" << emk << ": i64):\n";
+      // a_mkint(e): ((e<<1)|1) & 0xFFFFFFFFFFFF | TAG
+      std::string one = i64c(1), pm = i64c(0x0000FFFFFFFFFFFFULL);
+      std::string sh = nv(), o1 = nv(), pl = nv(), res = nv();
+      fn_ << "  " << sh << " = llvm.shl " << emk << ", " << one << " : i64\n";
+      fn_ << "  " << o1 << " = llvm.or " << sh << ", " << one << " : i64\n";
+      fn_ << "  " << pl << " = llvm.and " << o1 << ", " << pm << " : i64\n";
+      std::string tg = i64c((uint64_t)kAvalTag);
+      fn_ << "  " << res << " = llvm.or " << pl << ", " << tg << " : i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << res << " : i64)\n";
+    }
+    // boolb: iitems @24 reinterpreted as u8 -> select A_TRUE/A_FALSE
+    fn_ << "^" << lbb << "(" << ibb << ": i64):\n";
+    {
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string p8 = nv();
+      fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << ibb
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+      std::string by = ld(p8, "i8");
+      std::string bi = nv();
+      fn_ << "  " << bi << " = llvm.zext " << by << " : i8 to i64\n";
+      std::string bz = nv();
+      fn_ << "  " << bz << " = llvm.mlir.zero : i64\n";
+      std::string bne = nv();
+      fn_ << "  " << bne << " = llvm.icmp \"ne\" " << bi << ", " << bz
+          << " : i64\n";
+      // A_FALSE = TAG|4, A_TRUE = TAG|6
+      std::string tg = i64c((uint64_t)kAvalTag);
+      std::string c4 = i64c(4), c6 = i64c(6);
+      std::string f4 = nv(), f6 = nv(), sel = nv();
+      fn_ << "  " << f4 << " = llvm.or " << tg << ", " << c4 << " : i64\n";
+      fn_ << "  " << f6 << " = llvm.or " << tg << ", " << c6 << " : i64\n";
+      fn_ << "  " << sel << " = llvm.select " << bne << ", " << f6 << ", "
+          << f4 << " : i1, i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << sel << " : i64)\n";
+    }
+    // unpacked: items @16 -> aval elem
+    fn_ << "^" << lunp << "(" << iup << ": i64):\n";
+    {
+      std::string ip = objField(op, 16);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, iup);
+      std::string ev = ld(ep, "i64");
+      fn_ << "  llvm.br ^" << ldone << "(" << ev << " : i64)\n";
+    }
+    // slow: full a_getitem (re-box the i64 index)
+    fn_ << "^" << lslow << ":\n";
+    {
+      std::string iav = boxToAval(it);
+      std::string sr = callI64("a_getitem", {obj, iav});
+      fn_ << "  llvm.br ^" << ldone << "(" << sr << " : i64)\n";
+    }
+    fn_ << "^" << ldone << "(" << rdone << ": i64):\n";
+    return rdone;
+  }
+
+  void emitIndexSetI64(const std::string& obj, const TypedVal& it,
+                       const std::string& val) {
+    std::string lslow = nl(), ldone = nl();
+    std::string l2 = nl(), l3 = nl();
+    std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
+    // obj must be a heap pointer
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << l2 << ", ^" << lslow << "\n";
+    fn_ << "^" << l2 << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tp = objField(op, 0);
+    std::string ty = ld(tp, "i32");
+    std::string c2 = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    std::string islist = nv();
+    fn_ << "  " << islist << " = llvm.icmp \"eq\" " << ty << ", " << c2
+        << " : i32\n";
+    fn_ << "  llvm.cond_br " << islist << ", ^" << l3 << ", ^" << lslow
+        << "\n";
+    fn_ << "^" << l3 << ":\n";
+    std::string lp = objField(op, 4);
+    std::string len32 = ld(lp, "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv0 << ", " << z
+        << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv0 << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ","
+        << " " << iv0 << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z
+        << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len
+        << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lset4 = nl(), is = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lset4 << "(" << inorm
+        << " : i64), ^" << lslow << "\n";
+    fn_ << "^" << lset4 << "(" << is << ": i64):\n";
+    // flags @32: packed = &1
+    std::string fl = objField(op, 32);
+    std::string flv = ld(fl, "i32");
+    std::string f1 = nv(), fz = nv();
+    fn_ << "  " << f1 << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    std::string fpk = nv();
+    fn_ << "  " << fpk << " = llvm.and " << flv << ", " << f1 << " : i32\n";
+    std::string fpkb = nv();
+    fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
+        << " : i32\n";
+    std::string lpk = nl(), lbb = nl(), lunp = nl(), lnpk = nl();
+    std::string isp = nv(), isb = nv(), isu = nv();
+    fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << is
+        << " : i64), ^" << lnpk << "\n";
+    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE
+    fn_ << "^" << lnpk << ":\n";
+    {
+      std::string fl3 = objField(op, 32);
+      std::string fv3 = ld(fl3, "i32");
+      std::string f16 = nv(), fz3 = nv(), fbb = nv();
+      fn_ << "  " << f16 << " = llvm.mlir.constant(16 : i32) : i32\n";
+      fn_ << "  " << fz3 << " = llvm.mlir.zero : i32\n";
+      fn_ << "  " << fbb << " = llvm.and " << fv3 << ", " << f16 << " : i32\n";
+      std::string fbbb = nv();
+      fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << is
+          << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+    }
+    // packed: iitems @24 store decoded val (val must be inline int)
+    fn_ << "^" << lpk << "(" << isp << ": i64):\n";
+    {
+      std::string viv = isInlineInt(val);
+      std::string lsv = nl();
+      fn_ << "  llvm.cond_br " << viv << ", ^" << lsv << ", ^"
+          << lslow << "\n";
+      fn_ << "^" << lsv << ":\n";
+      std::string vv = decodeInlineInt(val);
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, isp);
+      st(ep, "i64", vv);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // boolb: store byte when val is exactly A_TRUE/A_FALSE, else slow path
+    fn_ << "^" << lbb << "(" << isb << ": i64):\n";
+    {
+      // see above: materialize every constant before streaming the ops
+      std::string tg = i64c((uint64_t)kAvalTag);
+      std::string c4 = i64c(4), c6 = i64c(6), c0 = i64c(0), c1 = i64c(1);
+      std::string f4 = nv(), f6 = nv(), e4 = nv(), e6 = nv(), eb = nv();
+      fn_ << "  " << f4 << " = llvm.or " << tg << ", " << c4 << " : i64\n";
+      fn_ << "  " << f6 << " = llvm.or " << tg << ", " << c6 << " : i64\n";
+      fn_ << "  " << e4 << " = llvm.icmp \"eq\" " << val << ", " << f4
+          << " : i64\n";
+      fn_ << "  " << e6 << " = llvm.icmp \"eq\" " << val << ", " << f6
+          << " : i64\n";
+      fn_ << "  " << eb << " = llvm.or " << e4 << ", " << e6 << " : i1\n";
+      std::string lbbw = nl();
+      fn_ << "  llvm.cond_br " << eb << ", ^" << lbbw << ", ^" << lslow
+          << "\n";
+      fn_ << "^" << lbbw << ":\n";
+      // byte = (val == A_TRUE) ? 1 : 0
+      std::string byt = nv();
+      fn_ << "  " << byt << " = llvm.select " << e6 << ", " << c1 << ", "
+          << c0 << " : i1, i64\n";
+      std::string bi8 = nv();
+      fn_ << "  " << bi8 << " = llvm.trunc " << byt << " : i64 to i8\n";
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string p8 = nv();
+      fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << isb
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+      st(p8, "i8", bi8);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // unpacked: reject F64 lists and pointer values (region barrier),
+    // else items @16 store val raw.
+    fn_ << "^" << lunp << "(" << isu << ": i64):\n";
+    {
+      // reload flags (same address as before the branch)
+      std::string fl2 = objField(op, 32);
+      std::string fv2 = ld(fl2, "i32");
+      std::string f4b = nv(), fzb = nv();
+      fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
+      fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
+      std::string ff = nv(), ffb = nv();
+      fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
+      fn_ << "  " << ffb << " = llvm.icmp \"ne\" " << ff << ", " << fzb
+          << " : i32\n";
+      std::string vptr = isPtrAval(val);
+      std::string lstor = nl(), lchk = nl();
+      fn_ << "  llvm.cond_br " << ffb << ", ^" << lslow << ", ^" << lchk
+          << "\n";
+      fn_ << "^" << lchk << ":\n";
+      fn_ << "  llvm.cond_br " << vptr << ", ^" << lslow << ", ^" << lstor
+          << "\n";
+      fn_ << "^" << lstor << ":\n";
+      std::string ip = objField(op, 16);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, isu);
+      st(ep, "i64", val);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // slow: full a_setitem (re-box the i64 index)
+    fn_ << "^" << lslow << ":\n";
+    {
+      std::string iav = boxToAval(it);
+      callI64("a_setitem", {obj, iav, val});
+    }
     fn_ << "  llvm.br ^" << ldone << "\n";
     fn_ << "^" << ldone << ":\n";
   }

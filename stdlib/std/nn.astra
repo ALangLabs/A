@@ -1,0 +1,391 @@
+# std.nn — AI/ML-ready neural-network building blocks, Mojo `max.kernels.nn`
+# style, in pure A over `[float]`. Native `kernel_ops`/`kernels_*` have
+# tuned vector versions for hot paths; these are clear, allocation-light
+# reference implementations that compose with `std.math.fast`. All reductions
+# use Kahan summation where order matters.
+#
+# import std:nn
+#     nn.relu(xs); nn.softmax(xs); nn.layer_norm(xs, eps); nn.linear(w, b, x)
+
+import prelude
+import std:math
+import std:math.special
+
+# ------------------------------------------------------------------ scalars
+fn _isnan(x: float) -> bool:
+    return x != x
+
+fn _tanh(x: float) -> float:
+    # stable hyperbolic tangent via exp
+    if x >= 0.0:
+        e = exp(-2.0 * x)
+        return (1.0 - e) / (1.0 + e)
+    e = exp(2.0 * x)
+    return (e - 1.0) / (e + 1.0)
+
+# ------------------------------------------------------------- activations
+# (scalar + vector forms; vector forms preserve length)
+
+fn relu_scalar(x: float) -> float:
+    if x > 0.0:
+        return x
+    return 0.0
+
+fn relu(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(relu_scalar(x))
+    return out
+
+fn leaky_relu_scalar(x: float, alpha: float = 0.01) -> float:
+    if x >= 0.0:
+        return x
+    return alpha * x
+
+fn leaky_relu(xs: [float], alpha: float = 0.01) -> [float]:
+    out = []
+    for x in xs:
+        out.append(leaky_relu_scalar(x, alpha))
+    return out
+
+fn sigmoid_scalar(x: float) -> float:
+    # numerically stable: avoid exp overflow for large |x|
+    if x >= 0.0:
+        e = exp(-x)
+        return 1.0 / (1.0 + e)
+    e = exp(x)
+    return e / (1.0 + e)
+
+fn sigmoid(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(sigmoid_scalar(x))
+    return out
+
+fn silu_scalar(x: float) -> float:
+    return x * sigmoid_scalar(x)
+
+fn silu(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(silu_scalar(x))
+    return out
+
+# swish == silu (beta=1)
+fn swish(xs: [float]) -> [float]:
+    return silu(xs)
+
+fn softplus_scalar(x: float) -> float:
+    # log1p(exp(x)) without overflow
+    if x > 20.0:
+        return x
+    if x < -20.0:
+        return exp(x)
+    return log(1.0 + exp(x))
+
+fn softplus(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(softplus_scalar(x))
+    return out
+
+# GELU, tanh approximation (used by many transformers).
+fn gelu_scalar(x: float) -> float:
+    # 0.5x (1 + tanh( sqrt(2/pi) (x + 0.044715 x^3) ))
+    k = 0.7978845608028654  # sqrt(2/pi)
+    inner = k * (x + 0.044715 * x * x * x)
+    return 0.5 * x * (1.0 + _tanh(inner))
+
+fn gelu(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(gelu_scalar(x))
+    return out
+
+# GELU, exact erf form. `erf` native in std.math; use accurate when last ulp
+# matters.
+fn gelu_erf_scalar(x: float) -> float:
+    return 0.5 * x * (1.0 + special.erf(x / 1.4142135623730951))
+
+fn gelu_erf(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(gelu_erf_scalar(x))
+    return out
+
+fn elu_scalar(x: float, alpha: float = 1.0) -> float:
+    if x >= 0.0:
+        return x
+    return alpha * (exp(x) - 1.0)
+
+fn elu(xs: [float], alpha: float = 1.0) -> [float]:
+    out = []
+    for x in xs:
+        out.append(elu_scalar(x, alpha))
+    return out
+
+fn mish_scalar(x: float) -> float:
+    return x * _tanh(softplus_scalar(x))
+
+fn mish(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(mish_scalar(x))
+    return out
+
+fn hardtanh_scalar(x: float) -> float:
+    if x > 1.0:
+        return 1.0
+    if x < -1.0:
+        return -1.0
+    return x
+
+fn hardtanh(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(hardtanh_scalar(x))
+    return out
+
+fn relu6_scalar(x: float) -> float:
+    if x < 0.0:
+        return 0.0
+    if x > 6.0:
+        return 6.0
+    return x
+
+fn relu6(xs: [float]) -> [float]:
+    out = []
+    for x in xs:
+        out.append(relu6_scalar(x))
+    return out
+
+# -------------------------------------------------------------- reductions
+# Kahan-compensated sum; order-stable.
+fn _kahan(xs: [float]) -> float:
+    total = 0.0
+    c = 0.0
+    for x in xs:
+        y = x - c
+        t = total + y
+        c = (t - total) - y
+        total = t
+    return total
+
+fn _mean(xs: [float]) -> float:
+    n = len(xs)
+    if n == 0:
+        return 0.0
+    return _kahan(xs) / (n + 0.0)
+
+fn _var(xs: [float], mean: float, ddof: int = 0) -> float:
+    n = len(xs)
+    if n - ddof <= 0:
+        return 0.0
+    acc = []
+    for x in xs:
+        d = x - mean
+        acc.append(d * d)
+    return _kahan(acc) / ((n - ddof) + 0.0)
+
+# ------------------------------------------------------ softmax family
+# Numerically stable softmax: subtract max, then normalize. `scale` matches
+# attention's 1/sqrt(d); `temperature` divides logits (>0 sharpens).
+fn softmax(xs: [float]) -> [float]:
+    return softmax_t(xs, 1.0)
+
+fn softmax_t(xs: [float], temperature: float = 1.0) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    t = temperature
+    if t == 0.0:
+        t = 1e-9
+    mx = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] > mx:
+            mx = xs[i]
+        i = i + 1
+    exps = []
+    s = 0.0
+    i = 0
+    while i < n:
+        e = exp((xs[i] - mx) / t)
+        exps.append(e)
+        s = s + e
+        i = i + 1
+    out = []
+    i = 0
+    while i < n:
+        out.append(exps[i] / s)
+        i = i + 1
+    return out
+
+fn log_softmax(xs: [float]) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    mx = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] > mx:
+            mx = xs[i]
+        i = i + 1
+    # logsumexp(x) - x ; logsumexp = mx + log(sum(exp(x - mx)))
+    s = 0.0
+    i = 0
+    while i < n:
+        s = s + exp(xs[i] - mx)
+        i = i + 1
+    lse = mx + log(s)
+    out = []
+    i = 0
+    while i < n:
+        out.append(xs[i] - lse)
+        i = i + 1
+    return out
+
+# scaled dot-product attention scores for a single query against keys,
+# 1/sqrt(d) scaling + softmax. `query`, each `key` share dim `d`.
+fn attention_scores(query: [float], keys: [[float]], scale: float = -1.0) -> [float]:
+    d = len(query)
+    sc = scale
+    if sc == -1.0:
+        sc = 1.0 / sqrt(d + 0.0)
+    scores = []
+    for k in keys:
+        acc = 0.0
+        i = 0
+        n = len(k)
+        while i < n:
+            acc = acc + query[i] * k[i]
+            i = i + 1
+        scores.append(acc * sc)
+    return softmax(scores)
+
+# ------------------------------------------------------------- normalizers
+fn layer_norm(xs: [float], eps: float = 1e-5, gamma: [float] = [], beta: [float] = []) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    mean = _mean(xs)
+    var = _var(xs, mean, 0)
+    inv = 1.0 / sqrt(var + eps)
+    out = []
+    i = 0
+    while i < n:
+        xn = (xs[i] - mean) * inv
+        g = 1.0
+        b = 0.0
+        if len(gamma) == n:
+            g = gamma[i]
+        if len(beta) == n:
+            b = beta[i]
+        out.append(g * xn + b)
+        i = i + 1
+    return out
+
+fn rms_norm(xs: [float], eps: float = 1e-5, gamma: [float] = []) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    sq = []
+    for x in xs:
+        sq.append(x * x)
+    ms = _kahan(sq) / (n + 0.0)
+    inv = 1.0 / sqrt(ms + eps)
+    out = []
+    i = 0
+    while i < n:
+        g = 1.0
+        if len(gamma) == n:
+            g = gamma[i]
+        out.append(g * xs[i] * inv)
+        i = i + 1
+    return out
+
+# --------------------------------------------------------------- linear
+# y = W x + b. `w` is row-major [out, in]; `x` is [in]; `b` is [out] or [].
+fn linear(w: [[float]], x: [float], b: [float] = []) -> [float]:
+    n_in = len(x)
+    out = []
+    i = 0
+    n_out = len(w)
+    while i < n_out:
+        row = w[i]
+        acc = 0.0
+        j = 0
+        n = len(row)
+        while j < n and j < n_in:
+            acc = acc + row[j] * x[j]
+            j = j + 1
+        if len(b) == n_out:
+            acc = acc + b[i]
+        out.append(acc)
+        i = i + 1
+    return out
+
+# matmul for [m,k] @ [k,n] row-major dense lists. FMA inner loop.
+fn matmul(a: [[float]], b: [[float]]) -> [[float]]:
+    m = len(a)
+    if m == 0:
+        return []
+    k = len(a[0])
+    n = len(b[0])
+    # transpose b for cache-friendly inner loop
+    bt = transpose(b)
+    out = []
+    i = 0
+    while i < m:
+        row = []
+        j = 0
+        while j < n:
+            acc = 0.0
+            p = 0
+            nk = k
+            while p < nk:
+                acc = acc + a[i][p] * bt[j][p]
+                p = p + 1
+            row.append(acc)
+            j = j + 1
+        out.append(row)
+        i = i + 1
+    return out
+
+fn transpose(a: [[float]]) -> [[float]]:
+    m = len(a)
+    if m == 0:
+        return []
+    n = len(a[0])
+    out = []
+    j = 0
+    while j < n:
+        col = []
+        i = 0
+        while i < m:
+            col.append(a[i][j])
+            i = i + 1
+        out.append(col)
+        j = j + 1
+    return out
+
+# -------------------------------------------------------------- conv (1d)
+fn conv1d(x: [float], w: [float], bias: float = 0.0, stride: int = 1, pad: int = 0) -> [float]:
+    n = len(x)
+    k = len(w)
+    out_len = (n + 2 * pad - k) // stride + 1
+    if out_len < 0:
+        out_len = 0
+    out = []
+    o = 0
+    while o < out_len:
+        acc = bias
+        j = 0
+        while j < k:
+            idx = o * stride + j - pad
+            if idx >= 0 and idx < n:
+                acc = acc + x[idx] * w[j]
+            j = j + 1
+        out.append(acc)
+        o = o + 1
+    return out

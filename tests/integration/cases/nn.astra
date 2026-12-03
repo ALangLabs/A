@@ -1,0 +1,27 @@
+import std:nn as nn
+
+fn test_softmax_sums_to_one():
+    s = nn.softmax([1.0, 2.0, 3.0, 4.0])
+    total = s[0] + s[1] + s[2] + s[3]
+    assert(abs(total - 1.0) < 1e-12)
+
+fn test_log_softmax():
+    ls = nn.log_softmax([1.0, 2.0, 3.0])
+    assert(abs(ls[0] - (-2.4076059644443806)) < 1e-9)
+
+fn test_relu_silu_gelu():
+    assert(nn.relu([-1.0, 2.0]) == [0.0, 2.0])
+    s = nn.silu([1.0])
+    assert(abs(s[0] - 0.7310585786300049) < 1e-9)
+    g = nn.gelu([1.0])
+    assert(abs(g[0] - 0.8411919906082768) < 1e-9)
+
+fn test_layer_norm():
+    o = nn.layer_norm([1.0, 2.0, 3.0, 4.0])
+    assert(abs(o[0] + 1.3416354199689269) < 1e-9)
+    assert(abs(o[3] - 1.3416354199689269) < 1e-9)
+
+fn test_linear_matmul():
+    assert(nn.linear([[1.0, 2.0], [3.0, 4.0]], [1.0, 1.0], [0.0, 0.0]) == [3.0, 7.0])
+    m = nn.matmul([[1.0, 2.0], [3.0, 4.0]], [[1.0, 0.0], [0.0, 1.0]])
+    assert(m == [[1.0, 2.0], [3.0, 4.0]])

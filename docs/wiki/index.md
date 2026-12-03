@@ -20,6 +20,7 @@ update the page it contradicts, and drift should be filed as a bug.
 - [Ownership, move, and borrow](ownership.md) — `move`, `borrow`, `borrow_mut`, and slice views.
 - [Builtins and native modules](builtins.md) — core builtin functions and the native module table (`math`, `fs`, `json`, `net`, …).
 - [Standard library](stdlib.md) — `stdlib/` packages and `import std:` usage.
+- [Faster, accurate, AI/ML-ready](../ai-ml-readiness.md) — Mojo-inspired `always_inline`/`noinline`/`inline`, `std.math.fast`, `std.nn`, and honest gaps.
 - [Package manager](apm.md) — `apm`, the registry/lockfile/manifest system for third-party packages.
 - [Python interop](python-interop.md) — calling Python from A, buffers, examples.
 - [Testing](testing.md) — `a test`, `fn test_*()`, `assert`/`assert_eq`, `std:testing`.

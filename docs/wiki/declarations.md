@@ -101,6 +101,14 @@ impl Equatable for Point:
 Traits support inheritance (`trait Hashable(Equatable)`) and `where` lists.
 `impl` verifies the type provides every signature.
 
+## Inlining control (Mojo-style)
+
+A contextual keyword before `fn` requests an LLVM inlining attribute:
+`always_inline fn ...` (`alwaysinline`), `noinline fn ...` (`noinline`),
+`inline fn ...` (`inlinehint`). Works on functions, methods, `impl` methods.
+The keyword is only special immediately before `fn`. See
+`docs/ai-ml-readiness.md`.
+
 ## Type aliases and comptime
 
 ```python

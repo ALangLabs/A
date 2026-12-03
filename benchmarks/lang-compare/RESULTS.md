@@ -181,3 +181,43 @@ for b in fib sumloop sieve floatloop; do
 done
 ./run.sh   # min-of-3 timings -> markdown table
 ```
+
+## Optimization pass 4 (byte-packed bool arrays, `ARR_F_BOOLB`)
+
+`[bool]` lists now store one byte per element instead of an 8-byte `aval`:
+`ARR_F_BOOLB` (flag 16) keeps the byte buffer in `iitems` with `items ==
+NULL`, mirroring the packed-int (`ARR_F_PACKED`) layout. Created eagerly
+for all-bool literals (`a_list_take_vec`) and `[true] * n` /
+`[false] * n` repeats (`repeat_arr`), including repeat-of-repeat.
+
+- `arr_elem` decodes bytes to `A_TRUE`/`A_FALSE`; `arr_ensure_aval`
+  materializes aval storage on any generic/mutating path (one-way — a
+  boolb array never re-packs, and any non-bool store converts it).
+- `a_getitem`/`a_setitem` store/load the byte directly when the value is
+  `A_TRUE`/`A_FALSE`; the MLIR inline index fast paths got matching
+  flag-16 branches (byte load -> select tagged bool; byte store for bool
+  constants) so the sieve inner loop stays call-free.
+- Audited ~60 direct `items[]`/`iitems[]` sites across the runtime:
+  reads go through `arr_elem`, mutation/generic paths call
+  `arr_ensure_aval` (views already materialize via `view_root`).
+
+Measured (best-of-5, same machine):
+
+| benchmark | A pass 3 | A pass 4 | C++ -O2 | Rust -O |
+|---|---|---|---|---|
+| fib | ~118 ms | **105 ms** | 12 ms | 14 ms |
+| sumloop | ~267 ms | **276 ms** | 216 ms | 192 ms |
+| sieve | ~208 ms | **159 ms** | 41 ms | 36 ms |
+| floatloop | ~62 ms | **60 ms** | 45 ms | 71 ms |
+
+`sieve` memory: the 5M-element array drops from ~40 MB of avals to ~5 MB
+of bytes (process RSS ~90 MB -> ~13 MB). Speed gain is modest (~25%)
+because the inner loop is instruction-bound, not capacity-bound: the
+inline index path is ~45 instructions/store vs C++'s ~6 — the remaining
+~4x gap needs unboxed element access (Sema tracking list element types),
+not just smaller storage.
+
+Bool-array semantics verified: bool stores stay packed, mixed stores
+materialize to aval, iteration/concat/slice/pop/reverse/extend/join/
+compare/dict-values/nested lists all behave identically. Integration
+suite: **158/158 pass**.

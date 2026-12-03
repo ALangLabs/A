@@ -1,0 +1,7 @@
+ok test_layer_norm
+ok test_linear_matmul
+ok test_log_softmax
+ok test_relu_silu_gelu
+ok test_softmax_sums_to_one
+
+5 passed, 0 failed
