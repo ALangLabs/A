@@ -112,7 +112,7 @@ fn _sig_empty() -> NDArray:
     return NDArray([], [0])
 
 # np.correlate(a, v, mode='valid') — real inputs only.
-fn correlate(a: NDArray, v: NDArray, mode: str) -> NDArray:
+fn correlate(a: NDArray, v: NDArray, mode: str = "valid") -> NDArray:
     if _sig_is_vec(a) == false or _sig_is_vec(v) == false:
         return _sig_empty()
     na = _sig_len1(a)
@@ -141,7 +141,7 @@ fn correlate(a: NDArray, v: NDArray, mode: str) -> NDArray:
     return _sig_arr1(out)
 
 # np.convolve(a, v, mode='full') — real inputs only.
-fn convolve(a: NDArray, v: NDArray, mode: str) -> NDArray:
+fn convolve(a: NDArray, v: NDArray, mode: str = "full") -> NDArray:
     if _sig_is_vec(a) == false or _sig_is_vec(v) == false:
         return _sig_empty()
     na = _sig_len1(a)
@@ -242,14 +242,14 @@ fn _sig_rot180_2d(v: NDArray) -> NDArray:
     return NDArray(_sig_rev(v.data), [v.shape[0], v.shape[1]])
 
 # scipy.signal.convolve2d(in1, in2, mode) equivalent for f64 NDArray.
-fn convolve2d(a: NDArray, v: NDArray, mode: str) -> NDArray:
+fn convolve2d(a: NDArray, v: NDArray, mode: str = "full") -> NDArray:
     if _sig_is_2d(a) == false or _sig_is_2d(v) == false:
         return _sig_empty()
     full = _sig_corr2d_full(a, _sig_rot180_2d(v))
     return _sig_mode_slice2d(full, mode, a.shape[0], a.shape[1], v.shape[0], v.shape[1])
 
 # scipy.signal.correlate2d(in1, in2, mode): direct correlation, no flip.
-fn correlate2d(a: NDArray, v: NDArray, mode: str) -> NDArray:
+fn correlate2d(a: NDArray, v: NDArray, mode: str = "full") -> NDArray:
     if _sig_is_2d(a) == false or _sig_is_2d(v) == false:
         return _sig_empty()
     full = _sig_corr2d_full(a, v)

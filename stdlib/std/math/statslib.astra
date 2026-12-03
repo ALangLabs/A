@@ -739,6 +739,17 @@ fn trapz_axis(y: NDArray, axis: i64 = -1,
     panic("trapz_axis: only 1-D/2-D supported")
     return NDArray([], [0])
 
+fn trapezoid(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64:
+    # NumPy 2.0 spelling of `trapz` (`np.trapz` is deprecated in favour of
+    # `np.trapezoid`); identical semantics, kept as a thin forwarder so both
+    # spellings stay bit-identical.
+    return trapz(y, x, dx)
+
+fn trapezoid_axis(y: NDArray, axis: i64 = -1,
+                  x: NDArray? = None, dx: f64 = 1.0) -> NDArray:
+    # np.trapezoid along `axis`; forwarder for trapz_axis.
+    return trapz_axis(y, axis, x, dx)
+
 fn _diff_1d(xs: [f64]) -> [f64]:
     out = []
     i = 0

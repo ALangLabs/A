@@ -1,0 +1,41 @@
+# std:math reachability — signal.* (convolve/correlate/2-D variants and
+# sliding_window_view) is re-exported from the package root, and `mode` now
+# defaults exactly like NumPy/scipy:
+#   np.convolve(a, v)            -> mode="full"
+#   np.correlate(a, v)          -> mode="valid"
+#   scipy.signal.convolve2d      -> mode="full"
+# Also covers the NumPy 2.x alias spellings: `trapezoid` (replaces trapz),
+# `around` (np.round), `stack`/`vstack`/`hstack` and `broadcast_arrays`.
+import std:math
+
+a = math.ndarray([1.0, 2.0, 3.0, 4.0], [4])
+v = math.ndarray([1.0, 1.0], [2])
+print("convolve default:", math.convolve(a, v).data)
+print("convolve valid:", math.convolve(a, v, "valid").data)
+print("correlate default:", math.correlate(math.ndarray([1.0, 2.0, 3.0], [3]), v).data)
+
+m = math.array_from_list([[1.0, 2.0], [3.0, 4.0]])
+k = math.array_from_list([[1.0, 0.0], [0.0, -1.0]])
+print("convolve2d default:", math.convolve2d(m, k).data)
+print("correlate2d default:", math.correlate2d(m, k).data)
+print("swv:", math.sliding_window_view(math.ndarray([1.0, 2.0, 3.0, 4.0, 5.0], [5]), [3], []).data)
+
+y = math.ndarray([1.0, 2.0, 3.0], [3])
+xs = math.ndarray([0.0, 1.0, 2.0], [3])
+print("trapezoid:", math.trapezoid(y))
+print("trapezoid x:", math.trapezoid(y, xs))
+print("trapz agrees:", math.trapz(y) == math.trapezoid(y))
+# np.round is half-to-even; `around` follows NumPy on ties (the canonical
+# scalar `round` is half-away-from-zero — documented deviation kept as-is).
+print("around:", math.around(3.4), math.around(-3.4))
+print("around ties:", math.around(0.5), math.around(1.5), math.around(2.5), math.around(-2.5))
+print("around arr:", math.around(math.ndarray([0.5, 1.5, 2.5], [3])).data)
+
+b = math.array_from_list([[5.0, 6.0], [7.0, 8.0]])
+print("stack:", math.stack([m, b]).data)
+print("stack ax1:", math.stack([m, b], 1).data)
+print("vstack:", math.vstack([math.ndarray([1.0, 2.0], [2]), math.ndarray([3.0, 4.0], [2])]).data)
+print("hstack 2d:", math.hstack([m, b]).data)
+print("hstack 1d:", math.hstack([math.ndarray([1.0, 2.0], [2]), math.ndarray([3.0, 4.0], [2])]).data)
+ba = math.broadcast_arrays([math.ndarray([1.0, 2.0], [1, 2]), math.ndarray([1.0, 2.0, 3.0], [3, 1])])
+print("broadcast_arrays:", ba[0].shape, ba[0].data, ba[1].shape, ba[1].data)

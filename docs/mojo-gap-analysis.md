@@ -275,3 +275,34 @@ pure-A `std.math.layernorm` 70 ms (~23x, identical results).
 (data loss), and `emitEnum` dropped `<T>` parameter lists and payload fields.
 Both are fixed and idempotent on the repo's enum examples and the two
 regression cases above.
+
+### `std:math` package-root reachability + NumPy 2.x spellings (parity, §2.3)
+
+A ~78% NumPy API-parity audit (`artifacts/reports/stdmath-vs-numpy.html`)
+found the gap was mostly *wiring*, not implementation: `decomp.astra` (11
+functions), `fft.astra` (12) and `signal.astra` (5) existed and were tested,
+but `numpy.astra` never imported them, so `math.svd(x)` / `math.rfft(x)` died
+with "Module '__init__' has no function '…'". The package root now re-exports
+all three (469 → 474 names) and the three modules are covered by runnable
+cases: `tests/integration/cases/stdlib/math_{fft,decomp,signal}.astra`.
+
+Closed in the same pass:
+
+- `slogdet` → `(sign, log|det|)` accumulated in log space from the LU
+  diagonal, so huge/tiny determinants neither overflow nor underflow;
+  singular input returns `(0.0, -inf)` like NumPy (`linalg.astra`).
+- `broadcast_arrays` (via `broadcast_shapes_list` + `broadcast_to`),
+  `stack(arrays, axis=0)`, `vstack`, `hstack` (`shape_ops.astra`).
+- NumPy 2.0 name drift: `trapezoid`/`trapezoid_axis` aliases while `trapz`
+  stays for 1.x compatibility, and `around`. `around` deliberately does *not*
+  forward to `round`: the scalar `round` is half-away-from-zero (existing,
+  documented deviation) while NumPy is half-to-even, so `around` applies
+  `_nround_even` on scalars and `rint` on arrays — `np.around(2.5)` = 2.0,
+  `math.round(2.5)` = 3.0.
+- `convolve`/`correlate`/`convolve2d`/`correlate2d` now default `mode` the
+  NumPy way (`full`, except `correlate` = `valid`).
+
+Still open from that audit, in priority order: `array`/`asarray` (A needs
+`array_from_list`/`ndarray`), `*_like` constructors, `pad`/`put`/`resize`,
+`unique`/`where`/`searchsorted`/`nanmedian`, dtype storage other than f64, and
+the `trapz`/`in1d`/`row_stack` deprecation path.

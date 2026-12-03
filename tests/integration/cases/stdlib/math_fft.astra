@@ -1,0 +1,27 @@
+# std:math reachability — the fft submodule is re-exported from the package
+# root, so `import std:math` alone must expose fft/ifft/rfft/... (it used to be
+# reachable only as `import std:math.fft`). Values cross-checked against
+# numpy.fft (np.fft.rfft([1,2,3,4]) == [10, -2+2j, -2]).
+import std:math
+
+x = math.ndarray([1.0, 2.0, 3.0, 4.0], [4])
+r = math.rfft(x)
+print("rfft re:", r[0].data)
+print("rfft im:", r[1].data)
+print("irfft:", math.irfft(r[0], r[1]).data)
+
+f = math.fft(x, math.zeros([4]))
+print("fft re:", f[0].data)
+print("fft im:", f[1].data)
+print("ifft re:", math.ifft(f[0], f[1])[0].data)
+
+print("fftfreq:", math.fftfreq(4).data)
+print("rfftfreq:", math.rfftfreq(4).data)
+print("fftshift:", math.fftshift(x).data)
+print("ifftshift:", math.ifftshift(math.fftshift(x)).data)
+print("next_pow2:", math.next_pow2(5), math.next_pow2(64))
+
+m = math.array_from_list([[1.0, 2.0], [3.0, 4.0]])
+f2 = math.fft2(m, math.zeros([2, 2]))
+print("fft2 re:", f2[0].data)
+print("fft2 im:", f2[1].data)

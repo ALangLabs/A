@@ -1,0 +1,23 @@
+# std:math reachability — decomp.* (np.linalg beyond dot/inv/det) is re-exported
+# from the package root. Values cross-checked against numpy.linalg:
+#   np.linalg.svd([[4,7],[2,6]]) singular values -> [10.1999..., 0.9803...]
+#   np.linalg.pinv (same input)                  -> [[0.6,-0.7],[-0.2,0.4]]
+#   np.linalg.cholesky([[4,2],[2,3]])            -> [[2,0],[1,sqrt(2)]]
+#   np.linalg.slogdet                            -> (1.0, log(10))
+import std:math
+
+m = math.array_from_list([[4.0, 7.0], [2.0, 6.0]])
+u, s, vt = math.svd(m)
+print("svd s:", s.data)
+print("qr r:", math.qr(m)[1].data)
+print("cholesky:", math.cholesky(math.array_from_list([[4.0, 2.0], [2.0, 3.0]])).data)
+print("pinv:", math.pinv(m).data)
+print("det:", math.det(m))
+print("slogdet:", math.slogdet(m))
+print("slogdet singular:", math.slogdet(math.array_from_list([[1.0, 2.0], [2.0, 4.0]])))
+print("cond:", math.cond(m))
+print("matrix_rank:", math.matrix_rank(m))
+print("eigh vals:", math.eigh(math.array_from_list([[2.0, 0.0], [0.0, 3.0]]))[0].data)
+print("eigvalsh:", math.eigvalsh(math.array_from_list([[2.0, 0.0], [0.0, 3.0]])).data)
+print("eigvals:", math.eigvals(math.array_from_list([[2.0, 0.0], [0.0, 3.0]])).data)
+print("eig_power:", math.eig_power(math.array_from_list([[2.0, 0.0], [0.0, 1.0]]))[0])

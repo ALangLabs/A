@@ -121,6 +121,28 @@ fn round(x: any) -> any:
 fn round_val(x: any) -> any:
     return round(x)
 
+fn _nround_even(v: f64) -> f64:
+    # round-half-to-even (banker's rounding) for one scalar.
+    f = _nfloor(v)
+    d = v - f
+    if d > 0.5:
+        return f + 1.0
+    if d < 0.5:
+        return f
+    # exact tie: pick the even neighbour (np.round(2.5) == 2.0, not 3.0)
+    if _nfloor(f / 2.0) * 2.0 == f:
+        return f
+    return f + 1.0
+
+fn around(x: any) -> any:
+    # np.around / np.round. Arrays already go through `rint` (half-to-even,
+    # bit-identical to NumPy). The canonical scalar `round` is half-away-from-
+    # zero (documented deviation, kept for compatibility), so `around` applies
+    # NumPy's tie rule on the scalar path instead: around(2.5) == 2.0.
+    if _is_arr(x):
+        return _uround(x)
+    return _nround_even(x + 0.0)
+
 fn abs_val(a: any) -> any:
     if _is_arr(a):
         return _uabsolute(a)

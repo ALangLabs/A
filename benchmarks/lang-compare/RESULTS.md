@@ -221,3 +221,37 @@ Bool-array semantics verified: bool stores stay packed, mixed stores
 materialize to aval, iteration/concat/slice/pop/reverse/extend/join/
 compare/dict-values/nested lists all behave identically. Integration
 suite: **158/158 pass**.
+
+## Optimization pass 5 (i64-typed index fast path + typed stores)
+
+`emitIndexGetI64`/`emitIndexSetI64` mirror the aval index fast paths but
+take the index as a raw `i64` — Sema-typed `Int` index expressions skip
+aval boxing, `isInlineInt`, and `decodeInlineInt` entirely (nested index
+exprs still fall back safely via `evalExprT`'s default case). Stores take
+the value as a `TypedVal` and specialize per storage kind:
+
+- packed-int arrays: any `i64` value stores its raw bits directly
+  (`int_val_full` of the boxed form is identical), skipping the
+  `isInlineInt`+decode sequence; other kinds keep the aval checks.
+- boolb arrays: `i1` values store their bit via `zext`/`trunc` (or a
+  constant byte for literals); non-bool constants tail-call
+  `a_setitem` to materialize.
+- aval boxing is emitted lazily inside each successor block — a top-level
+  `boxToAval` would leave an `a_boxint_fast` call LLVM cannot prove dead
+  (`a_i64n` may allocate) on paths that never use it.
+
+Disassembly: the sieve `sieve[q] = false` store is now 3 instructions
+(`mov`+`movb`+`jmp`); the remaining ~40-instr/iter cost is the checked
+`q += p` add and loop-condition logic.
+
+Measured (best-of-5, same machine):
+
+| benchmark | A pass 4 | A pass 5 | C++ -O2 | Rust -O |
+|---|---|---|---|---|
+| fib | ~105 ms | **100 ms** | 12 ms | 14 ms |
+| sumloop | ~276 ms | **260 ms** | 216 ms | 192 ms |
+| sieve | ~159 ms | **150 ms** | 41 ms | 36 ms |
+| floatloop | ~60 ms | **60 ms** | 45 ms | 71 ms |
+
+Index edge cases verified (packed/boolb/mixed/negative/nested/dict/
+string/tuple/big-int/f64). Integration suite: **158/158 pass**.

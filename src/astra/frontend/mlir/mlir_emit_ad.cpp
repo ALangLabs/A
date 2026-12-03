@@ -162,6 +162,7 @@ class MlirDialectEmitter {
     emitGlobals();
     resolveImpls();
     collectGlobalWrites();
+    collectCleanElemArrays();
     emitFunctions();
     emitStructCtors();
     emitMainBody();
@@ -207,6 +208,7 @@ class MlirDialectEmitter {
     emitDecls();
     resolveImpls();
     collectGlobalWrites();
+    collectCleanElemArrays();
     emitGlobals();
     emitFunctions();
     emitStructCtors();
@@ -870,6 +872,307 @@ class MlirDialectEmitter {
     }
     if (entry_ && !entry_->body.empty())
       scanWritesIn(entry_->body, entry_->moduleId);
+  }
+
+  // ---- provably element-typed arrays -----------------------------------------
+  // cleanElemNames_: bare global name -> scalar elem kind ("i1"/"i64"/"f64")
+  // when the WHOLE program proves every array bound to that name only ever
+  // holds that element kind:
+  //   * exactly one binding write, whose value is Array{scalar-elem}
+  //   * the name never escapes — every Ident use is an IndexExpr object
+  //     (reads `name[i]` and stores `name[i] = v` both qualify; aliasing,
+  //     calls, iteration, rebinding, slices, method calls all disqualify)
+  //   * every index-store value has the same scalar kind
+  //   * the name never appears as a struct-field/module-member name
+  //     (Field/SafeNav) — that channel could mutate the array invisibly
+  // Name-based and deliberately over-conservative: a same-named violation
+  // in any scope or module disqualifies the name everywhere, which is
+  // always the safe direction. Use sites additionally require the Ident
+  // to resolve to a module global (no local binding shadows it).
+  std::unordered_map<std::string, std::string> cleanElemNames_;
+
+  static std::string arrayElemKindOf(const TypePtr& t) {
+    TypePtr r = resolveType(t);
+    if (!r || r->kind != TypeKind::Array || !r->elem) return "";
+    TypePtr el = resolveType(r->elem);
+    if (!el) return "";
+    if (el->kind == TypeKind::Bool) return "i1";
+    if (el->kind == TypeKind::Int && el->bits == 64) return "i64";
+    if (el->kind == TypeKind::Float && el->bits == 64) return "f64";
+    return "";
+  }
+
+  struct ElemArrScan {
+    std::unordered_map<std::string, int> writes;
+    std::unordered_map<std::string, std::string> initEk;
+    std::unordered_map<std::string, std::vector<std::string>> storeKinds;
+    std::unordered_set<std::string> bad;
+    std::unordered_set<std::string> fields;
+  };
+
+  void elemScanPattern(const Pattern& p, ElemArrScan& sc) {
+    if (p.value) elemScanExpr(*p.value, false, sc);
+    if (p.rangeStart) elemScanExpr(*p.rangeStart, false, sc);
+    if (p.rangeEnd) elemScanExpr(*p.rangeEnd, false, sc);
+    if (p.ctor) elemScanExpr(*p.ctor, false, sc);
+    for (const Pattern& sub : p.subpatterns) elemScanPattern(sub, sc);
+  }
+
+  void elemScanExpr(const Expr& e, bool idxObjPos, ElemArrScan& sc) {
+    switch (e.kind) {
+      case ExprKind::Ident: {
+        if (!idxObjPos)
+          sc.bad.insert(static_cast<const IdentExpr&>(e).name);
+        return;
+      }
+      case ExprKind::Index: {
+        const IndexExpr& ix = static_cast<const IndexExpr&>(e);
+        elemScanExpr(*ix.object, true, sc);
+        elemScanExpr(*ix.index, false, sc);
+        return;
+      }
+      case ExprKind::Unary:
+        elemScanExpr(*static_cast<const UnaryExpr&>(e).operand, false, sc);
+        return;
+      case ExprKind::Binary: {
+        const BinaryExpr& b = static_cast<const BinaryExpr&>(e);
+        elemScanExpr(*b.lhs, false, sc);
+        elemScanExpr(*b.rhs, false, sc);
+        return;
+      }
+      case ExprKind::Call: {
+        const CallExpr& c = static_cast<const CallExpr&>(e);
+        elemScanExpr(*c.callee, false, sc);
+        for (const CallArg& a : c.args)
+          if (a.value) elemScanExpr(*a.value, false, sc);
+        return;
+      }
+      case ExprKind::Slice: {
+        const SliceExpr& s = static_cast<const SliceExpr&>(e);
+        elemScanExpr(*s.object, false, sc);
+        if (s.start) elemScanExpr(*s.start, false, sc);
+        if (s.end) elemScanExpr(*s.end, false, sc);
+        if (s.step) elemScanExpr(*s.step, false, sc);
+        return;
+      }
+      case ExprKind::SliceSpec: {
+        const SliceSpecExpr& s = static_cast<const SliceSpecExpr&>(e);
+        if (s.start) elemScanExpr(*s.start, false, sc);
+        if (s.end) elemScanExpr(*s.end, false, sc);
+        if (s.step) elemScanExpr(*s.step, false, sc);
+        return;
+      }
+      case ExprKind::Field: {
+        const FieldExpr& f = static_cast<const FieldExpr&>(e);
+        sc.fields.insert(f.field);
+        elemScanExpr(*f.object, false, sc);
+        return;
+      }
+      case ExprKind::SafeNav: {
+        const SafeNavExpr& f = static_cast<const SafeNavExpr&>(e);
+        sc.fields.insert(f.field);
+        elemScanExpr(*f.object, false, sc);
+        return;
+      }
+      case ExprKind::ArrayLit:
+        for (const ExprPtr& el : static_cast<const ArrayLitExpr&>(e).elements)
+          elemScanExpr(*el, false, sc);
+        return;
+      case ExprKind::Tuple:
+        for (const ExprPtr& el : static_cast<const TupleExpr&>(e).elements)
+          elemScanExpr(*el, false, sc);
+        return;
+      case ExprKind::SetLit:
+        for (const ExprPtr& el : static_cast<const SetLitExpr&>(e).elements)
+          elemScanExpr(*el, false, sc);
+        return;
+      case ExprKind::MapLit:
+        for (const auto& kv : static_cast<const MapLitExpr&>(e).entries) {
+          elemScanExpr(*kv.first, false, sc);
+          elemScanExpr(*kv.second, false, sc);
+        }
+        return;
+      case ExprKind::Range: {
+        const RangeExpr& r = static_cast<const RangeExpr&>(e);
+        if (r.start) elemScanExpr(*r.start, false, sc);
+        if (r.end) elemScanExpr(*r.end, false, sc);
+        if (r.step) elemScanExpr(*r.step, false, sc);
+        return;
+      }
+      case ExprKind::Ternary: {
+        const TernaryExpr& t = static_cast<const TernaryExpr&>(e);
+        elemScanExpr(*t.cond, false, sc);
+        elemScanExpr(*t.thenValue, false, sc);
+        elemScanExpr(*t.elseValue, false, sc);
+        return;
+      }
+      case ExprKind::Lambda:
+        elemScanExpr(*static_cast<const LambdaExpr&>(e).body, false, sc);
+        return;
+      case ExprKind::Comprehension: {
+        const ComprehensionExpr& c = static_cast<const ComprehensionExpr&>(e);
+        elemScanExpr(*c.element, false, sc);
+        elemScanExpr(*c.iterable, false, sc);
+        if (c.condition) elemScanExpr(*c.condition, false, sc);
+        return;
+      }
+      case ExprKind::Match: {
+        const MatchExpr& m = static_cast<const MatchExpr&>(e);
+        elemScanExpr(*m.subject, false, sc);
+        for (const MatchArm& arm : m.arms) {
+          elemScanPattern(arm.pattern, sc);
+          if (arm.guard) elemScanExpr(*arm.guard, false, sc);
+          elemScanExpr(*arm.result, false, sc);
+        }
+        return;
+      }
+      case ExprKind::Try:
+        elemScanExpr(*static_cast<const TryExpr&>(e).operand, false, sc);
+        return;
+      default:
+        return;  // literals carry no Ident uses
+    }
+  }
+
+  void elemScanStmt(const Stmt& s, ElemArrScan& sc) {
+    switch (s.kind) {
+      case StmtKind::Let: {
+        const LetStmt& l = static_cast<const LetStmt&>(s);
+        sc.writes[l.name]++;
+        sc.initEk[l.name] =
+            l.init ? arrayElemKindOf(l.init->inferredType) : "";
+        if (l.init) elemScanExpr(*l.init, false, sc);
+        return;
+      }
+      case StmtKind::Assign: {
+        const AssignStmt& a = static_cast<const AssignStmt&>(s);
+        const Expr& t = *a.target;
+        if (t.kind == ExprKind::Ident) {
+          const std::string& nm = static_cast<const IdentExpr&>(t).name;
+          sc.writes[nm]++;
+          sc.initEk[nm] = a.value ? arrayElemKindOf(a.value->inferredType)
+                                  : "";
+          if (a.value) elemScanExpr(*a.value, false, sc);
+          return;
+        }
+        if (t.kind == ExprKind::Index) {
+          const IndexExpr& ix = static_cast<const IndexExpr&>(t);
+          if (ix.object->kind == ExprKind::Ident && a.value) {
+            const std::string& on =
+                static_cast<const IdentExpr&>(*ix.object).name;
+            if (a.binop != BinOp::Invalid) {
+              sc.bad.insert(on);  // compound index store: result type unproven
+            } else {
+              std::string vk = scalarKindOfT(a.value->inferredType);
+              if (vk.empty()) sc.bad.insert(on);
+              else sc.storeKinds[on].push_back(vk);
+            }
+            elemScanExpr(*ix.object, true, sc);
+            elemScanExpr(*ix.index, false, sc);
+            elemScanExpr(*a.value, false, sc);
+            return;
+          }
+        }
+        elemScanExpr(t, false, sc);
+        if (a.value) elemScanExpr(*a.value, false, sc);
+        return;
+      }
+      case StmtKind::Destructure: {
+        const DestructureStmt& d = static_cast<const DestructureStmt&>(s);
+        for (const std::string& nm : d.names) sc.writes[nm]++;
+        elemScanExpr(*d.value, false, sc);
+        return;
+      }
+      case StmtKind::Expr:
+        elemScanExpr(*static_cast<const ExprStmt&>(s).expr, false, sc);
+        return;
+      case StmtKind::Return:
+        if (static_cast<const ReturnStmt&>(s).value)
+          elemScanExpr(*static_cast<const ReturnStmt&>(s).value, false, sc);
+        return;
+      case StmtKind::Defer:
+        if (static_cast<const DeferStmt&>(s).body)
+          elemScanStmt(*static_cast<const DeferStmt&>(s).body, sc);
+        return;
+      case StmtKind::If: {
+        const IfStmt& is = static_cast<const IfStmt&>(s);
+        for (const auto& br : is.branches) {
+          elemScanExpr(*br.cond, false, sc);
+          elemScanStmts(br.body, sc);
+        }
+        elemScanStmts(is.elseBody, sc);
+        return;
+      }
+      case StmtKind::While: {
+        const WhileStmt& w = static_cast<const WhileStmt&>(s);
+        elemScanExpr(*w.cond, false, sc);
+        elemScanStmts(w.body, sc);
+        return;
+      }
+      case StmtKind::DoWhile: {
+        const DoWhileStmt& w = static_cast<const DoWhileStmt&>(s);
+        elemScanStmts(w.body, sc);
+        elemScanExpr(*w.cond, false, sc);
+        return;
+      }
+      case StmtKind::For: {
+        const ForStmt& f = static_cast<const ForStmt&>(s);
+        elemScanExpr(*f.iterable, false, sc);
+        elemScanStmts(f.body, sc);
+        return;
+      }
+      case StmtKind::Loop:
+        elemScanStmts(static_cast<const LoopStmt&>(s).body, sc);
+        return;
+      case StmtKind::FnDecl: case StmtKind::StructDecl:
+      case StmtKind::TraitDecl: case StmtKind::ImplDecl:
+      case StmtKind::TypeAlias: case StmtKind::Import:
+      case StmtKind::FromImport: case StmtKind::Break:
+      case StmtKind::Continue:
+        return;  // fn/method bodies are scanned via fnDecls_/methodFns_
+      case StmtKind::EnumDecl: {
+        const EnumDecl& en = static_cast<const EnumDecl&>(s);
+        for (const EnumVariant& v : en.variants)
+          if (v.value) elemScanExpr(*v.value, false, sc);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+  void elemScanStmts(const std::vector<StmtPtr>& stmts, ElemArrScan& sc) {
+    for (const StmtPtr& s : stmts) if (s) elemScanStmt(*s, sc);
+  }
+
+  void collectCleanElemArrays() {
+    cleanElemNames_.clear();
+    ElemArrScan sc;
+    for (const auto& p : fnDecls_)
+      if (p.first && !p.first->body.empty()) elemScanStmts(p.first->body, sc);
+    for (const auto& p : methodFns_)
+      if (p.first && !p.first->body.empty()) elemScanStmts(p.first->body, sc);
+    for (const auto& ts : topStmts_) elemScanStmt(*ts.stmt, sc);
+    if (entry_ && !entry_->body.empty()) elemScanStmts(entry_->body, sc);
+    // enum variant values live outside topStmts_ — scan them for escapes
+    for (const Module* mp : orderedModules()) {
+      if (!mp->program) continue;
+      for (const StmtPtr& s : mp->program->statements)
+        if (s->kind == StmtKind::EnumDecl) elemScanStmt(*s, sc);
+    }
+    for (const auto& kv : sc.writes) {
+      const std::string& name = kv.first;
+      if (kv.second != 1) continue;  // unbound or rebound
+      auto ekit = sc.initEk.find(name);
+      if (ekit == sc.initEk.end() || ekit->second.empty()) continue;
+      if (sc.bad.count(name) || sc.fields.count(name)) continue;
+      const std::string& ek = ekit->second;
+      bool ok = true;
+      auto sk = sc.storeKinds.find(name);
+      if (sk != sc.storeKinds.end())
+        for (const std::string& vk : sk->second)
+          if (vk != ek) { ok = false; break; }
+      if (ok) cleanElemNames_[name] = ek;
+    }
   }
 
   // ---- module/function collection ----------------------------------------------
@@ -1888,8 +2191,129 @@ class MlirDialectEmitter {
     return rdone;
   }
 
+  // Typed element load: `x[i]` where Sema proved the array's element type
+  // is Bool/Int64/Float64 (`ek` = "i1"/"i64"/"f64"). The runtime storage
+  // flags still gate every fast path — packed/boolb/f64 arrays can
+  // materialize to aval storage at any non-matching write, so the slow
+  // branch re-enters a_getitem and converts with the same unboxFromAval
+  // sequence typed consumers already use. Returns kind=="" to bail BEFORE
+  // anything is emitted (caller falls back to the aval path).
+  TypedVal emitIndexGetElem(const std::string& obj, const TypedVal& it,
+                            const std::string& ek) {
+    const char* lty = kindLLVMType(ek);
+    std::string lslow = nl(), ldone = nl();
+    std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
+    // B0: obj must be a heap pointer
+    std::string ip = isPtrAval(obj);
+    std::string g2 = nl(), g3 = nl();
+    fn_ << "  llvm.cond_br " << ip << ", ^" << g2 << ", ^" << lslow << "\n";
+    fn_ << "^" << g2 << ":\n";
+    std::string op = avalPayload(obj);
+    // type @0 i32 must be T_LIST(2) or T_TUPLE(3)
+    std::string tp = objField(op, 0);
+    std::string ty = ld(tp, "i32");
+    std::string c2 = nv(), c3 = nv(), e2 = nv(), e3 = nv(), islt = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    fn_ << "  " << c3 << " = llvm.mlir.constant(3 : i32) : i32\n";
+    fn_ << "  " << e2 << " = llvm.icmp \"eq\" " << ty << ", " << c2 << " : i32\n";
+    fn_ << "  " << e3 << " = llvm.icmp \"eq\" " << ty << ", " << c3 << " : i32\n";
+    fn_ << "  " << islt << " = llvm.or " << e2 << ", " << e3 << " : i1\n";
+    fn_ << "  llvm.cond_br " << islt << ", ^" << g3 << ", ^" << lslow << "\n";
+    fn_ << "^" << g3 << ":\n";
+    // len @4 u32 -> i64
+    std::string lp = objField(op, 4);
+    std::string len32 = ld(lp, "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    // normalize index (raw i64, no aval decode)
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv0 << ", " << z
+        << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv0 << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ", "
+        << iv0 << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z
+        << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len
+        << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lget4 = nl(), ig = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm
+        << " : i64), ^" << lslow << "\n";
+    fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
+    // flags @32 i32: the storage kind matching `ek` gets a raw load.
+    //   i1  -> ARR_F_BOOLB(16): iitems bytes
+    //   i64 -> ARR_F_PACKED(1):  iitems int64
+    //   f64 -> ARR_F_F64(4):     items aval words holding raw f64 bits
+    int fmask = ek == "i1" ? 16 : ek == "i64" ? 1 : 4;
+    std::string fl = objField(op, 32);
+    std::string flv = ld(fl, "i32");
+    std::string fm = nv(), fz = nv(), fhit = nv();
+    fn_ << "  " << fm << " = llvm.mlir.constant(" << fmask << " : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
+    std::string fhb = nv();
+    fn_ << "  " << fhb << " = llvm.icmp \"ne\" " << fhit << ", " << fz
+        << " : i32\n";
+    std::string lfast = nl(), ifa = nv();
+    fn_ << "  llvm.cond_br " << fhb << ", ^" << lfast << "(" << ig
+        << " : i64), ^" << lslow << "\n";
+    std::string rdone = nv();
+    // fast: raw element load -> ek-typed value
+    fn_ << "^" << lfast << "(" << ifa << ": i64):\n";
+    {
+      std::string raw;
+      if (ek == "i1") {
+        std::string ip2 = objField(op, 24);
+        std::string ipv = ld(ip2, "!llvm.ptr");
+        std::string p8 = nv();
+        fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << ifa
+            << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+        std::string by = ld(p8, "i8");
+        std::string zb8 = nv();
+        fn_ << "  " << zb8 << " = llvm.mlir.zero : i8\n";
+        raw = nv();
+        fn_ << "  " << raw << " = llvm.icmp \"ne\" " << by << ", " << zb8
+            << " : i8\n";
+      } else if (ek == "i64") {
+        std::string ip2 = objField(op, 24);
+        std::string ipv = ld(ip2, "!llvm.ptr");
+        std::string ep = elemPtr(ipv, ifa);
+        raw = ld(ep, "i64");
+      } else {  // f64: items @16 holds raw-double aval words
+        std::string ip2 = objField(op, 16);
+        std::string ipv = ld(ip2, "!llvm.ptr");
+        std::string ep = elemPtr(ipv, ifa);
+        std::string w = ld(ep, "i64");
+        raw = nv();
+        fn_ << "  " << raw << " = llvm.bitcast " << w << " : i64 to f64\n";
+      }
+      fn_ << "  llvm.br ^" << ldone << "(" << raw << " : " << lty << ")\n";
+    }
+    // slow: a_getitem + the same aval->scalar unbox typed consumers use
+    fn_ << "^" << lslow << ":\n";
+    {
+      std::string iav = boxToAval(it);
+      std::string av = callI64("a_getitem", {obj, iav});
+      TypedVal uv = unboxFromAval(av, ek);
+      fn_ << "  llvm.br ^" << ldone << "(" << uv.name << " : " << lty
+          << ")\n";
+    }
+    fn_ << "^" << ldone << "(" << rdone << ": " << lty << "):\n";
+    return {rdone, ek};
+  }
+
+  // `vt` is the value TypedVal: constant i64/bool values specialize the
+  // packed/boolb stores (no isInlineInt/bool-compare sequence needed).
   void emitIndexSetI64(const std::string& obj, const TypedVal& it,
-                       const std::string& val) {
+                       const TypedVal& vt) {
+    // val is boxed lazily inside each block that needs the aval form —
+    // the i64->packed and i1->boolb specializations never touch it, and a
+    // top-level box would emit a call LLVM cannot prove dead (a_i64n may
+    // allocate).
     std::string lslow = nl(), ldone = nl();
     std::string l2 = nl(), l3 = nl();
     std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
@@ -1960,9 +2384,19 @@ class MlirDialectEmitter {
       fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << is
           << " : i64), ^" << lunp << "(" << is << " : i64)\n";
     }
-    // packed: iitems @24 store decoded val (val must be inline int)
+    // packed: iitems @24. An i64-typed value IS the raw int64 — store it
+    // directly (int_val_full of its boxed form is identical), skipping
+    // isInlineInt + decodeInlineInt. Other kinds keep the aval checks.
     fn_ << "^" << lpk << "(" << isp << ": i64):\n";
-    {
+    if (vt.kind == "i64") {
+      std::string rv = vt.isConst ? c64(vt.iConst) : vt.name;
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, isp);
+      st(ep, "i64", rv);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    } else {
+      std::string val = boxToAval(vt);
       std::string viv = isInlineInt(val);
       std::string lsv = nl();
       fn_ << "  llvm.cond_br " << viv << ", ^" << lsv << ", ^"
@@ -1975,9 +2409,32 @@ class MlirDialectEmitter {
       st(ep, "i64", vv);
       fn_ << "  llvm.br ^" << ldone << "\n";
     }
-    // boolb: store byte when val is exactly A_TRUE/A_FALSE, else slow path
+    // boolb: i1-typed values store their bit directly; other constant
+    // non-bool values must materialize (a_setitem); aval values keep the
+    // A_TRUE/A_FALSE compare sequence.
     fn_ << "^" << lbb << "(" << isb << ": i64):\n";
-    {
+    if (vt.isConst && vt.kind != "i1") {
+      fn_ << "  llvm.br ^" << lslow << "\n";
+    } else if (vt.kind == "i1") {
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string p8 = nv();
+      fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << isb
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+      if (vt.isConst) {
+        std::string kb = i64c(vt.iConst ? 1 : 0);
+        std::string bi8 = nv();
+        fn_ << "  " << bi8 << " = llvm.trunc " << kb << " : i64 to i8\n";
+        st(p8, "i8", bi8);
+      } else {
+        std::string zi = nv(), bi8 = nv();
+        fn_ << "  " << zi << " = llvm.zext " << vt.name << " : i1 to i64\n";
+        fn_ << "  " << bi8 << " = llvm.trunc " << zi << " : i64 to i8\n";
+        st(p8, "i8", bi8);
+      }
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    } else {
+      std::string val = boxToAval(vt);
       // see above: materialize every constant before streaming the ops
       std::string tg = i64c((uint64_t)kAvalTag);
       std::string c4 = i64c(4), c6 = i64c(6), c0 = i64c(0), c1 = i64c(1);
@@ -2011,6 +2468,7 @@ class MlirDialectEmitter {
     // else items @16 store val raw.
     fn_ << "^" << lunp << "(" << isu << ": i64):\n";
     {
+      std::string val = boxToAval(vt);
       // reload flags (same address as before the branch)
       std::string fl2 = objField(op, 32);
       std::string fv2 = ld(fl2, "i32");
@@ -2039,10 +2497,35 @@ class MlirDialectEmitter {
     fn_ << "^" << lslow << ":\n";
     {
       std::string iav = boxToAval(it);
+      std::string val = boxToAval(vt);
       callI64("a_setitem", {obj, iav, val});
     }
     fn_ << "  llvm.br ^" << ldone << "\n";
     fn_ << "^" << ldone << ":\n";
+  }
+
+  // Index load/store dispatch: when the index expr is Sema-typed Int
+  // (evalExprT kind "i64") the raw scalar feeds the i64 fast path,
+  // skipping aval boxing + isInlineInt + decodeInlineInt. Every other
+  // kind takes the original aval path — evalExprT+boxToAval is exactly
+  // what evalExpr did, so semantics are unchanged.
+  std::string emitIndexLoad(const std::string& obj, const Expr& idxE) {
+    if (typed_) {
+      TypedVal it = evalExprT(idxE);
+      if (it.kind == "i64") return emitIndexGetI64(obj, it);
+      return emitIndexGet(obj, boxToAval(it));
+    }
+    return emitIndexGet(obj, evalExpr(idxE));
+  }
+  void emitIndexStore(const std::string& obj, const Expr& idxE,
+                      const TypedVal& vt) {
+    if (typed_) {
+      TypedVal it = evalExprT(idxE);
+      if (it.kind == "i64") { emitIndexSetI64(obj, it, vt); return; }
+      emitIndexSet(obj, boxToAval(it), boxToAval(vt));
+      return;
+    }
+    emitIndexSet(obj, evalExpr(idxE), boxToAval(vt));
   }
 
   // Stack-overflow guard. Linux fast path is fully inline: SP (approximated
@@ -3169,8 +3652,7 @@ class MlirDialectEmitter {
       } else if (t.kind == ExprKind::Index) {
         const IndexExpr& ix = static_cast<const IndexExpr&>(t);
         std::string obj = evalExpr(*ix.object);
-        std::string idx = evalExpr(*ix.index);
-        emitIndexSet(obj, idx, v);
+        emitIndexStore(obj, *ix.index, TypedVal{v, "aval"});
       } else if (t.kind == ExprKind::Field) {
         const FieldExpr& fx = static_cast<const FieldExpr&>(t);
         std::string obj = evalExpr(*fx.object);
@@ -3217,8 +3699,7 @@ class MlirDialectEmitter {
       }
     } else if (t.kind == ExprKind::Index) {
       const IndexExpr& ix = static_cast<const IndexExpr&>(t);
-      emitIndexSet(evalExpr(*ix.object), evalExpr(*ix.index),
-                   boxToAval(tv));
+      emitIndexStore(evalExpr(*ix.object), *ix.index, tv);
     } else if (t.kind == ExprKind::Field) {
       const FieldExpr& fx = static_cast<const FieldExpr&>(t);
       // module-global store: mod.name = v (mod is an A-module alias)
@@ -3672,7 +4153,7 @@ class MlirDialectEmitter {
       case ExprKind::Call: return evalCall(static_cast<const CallExpr&>(e));
       case ExprKind::Index: {
         const IndexExpr& ix = static_cast<const IndexExpr&>(e);
-        return emitIndexGet(evalExpr(*ix.object), evalExpr(*ix.index));
+        return emitIndexLoad(evalExpr(*ix.object), *ix.index);
       }
       case ExprKind::Field: {
         const FieldExpr& fx = static_cast<const FieldExpr&>(e);
@@ -3838,9 +4319,60 @@ class MlirDialectEmitter {
         if (!tv.kind.empty()) return tv;
         return {evalExprImpl(e), "aval"};
       }
+      case ExprKind::Index: {
+        const IndexExpr& ix = static_cast<const IndexExpr&>(e);
+        TypedVal tv = tryTypedIndexLoad(ix);
+        if (!tv.kind.empty()) return tv;
+        return {evalExprImpl(e), "aval"};
+      }
       default:
         return {evalExprImpl(e), "aval"};
     }
+  }
+
+  // Sema-proven element kind of `x[i]`'s object: "i1"/"i64"/"f64" for
+  // Array{Bool|Int64|Float64}, "" otherwise (untyped/dynamic/other kinds
+  // keep the aval path).
+  std::string indexElemKind(const Expr* obj) {
+    if (!obj || !obj->inferredType) return "";
+    TypePtr t = resolveType(obj->inferredType);
+    if (!t || t->kind != TypeKind::Array || !t->elem) return "";
+    TypePtr el = resolveType(t->elem);
+    if (!el) return "";
+    if (el->kind == TypeKind::Bool) return "i1";
+    if (el->kind == TypeKind::Int && el->bits == 64) return "i64";
+    if (el->kind == TypeKind::Float && el->bits == 64) return "f64";
+    return "";
+  }
+
+  // `x[i]` with a proven element kind and an i64 index: emits the raw
+  // element load (flag-guarded) returning a scalar TypedVal. Falls back
+  // to the aval index path when the object type or index kind doesn't
+  // qualify — evaluation order (object then index) is preserved either
+  // way, and nothing is emitted before the checks pass.
+  TypedVal tryTypedIndexLoad(const IndexExpr& ix) {
+    // Only bare-global `name[i]` reads qualify: the object must be an Ident
+    // resolving to a module global (no local binding shadows it) whose
+    // name the whole-program scan proved element-clean for this kind.
+    // Anything else keeps the aval path — inferred element types alone
+    // are not runtime-enforced.
+    if (ix.object->kind != ExprKind::Ident) return {"", ""};
+    const std::string& nm = static_cast<const IdentExpr&>(*ix.object).name;
+    if (lookup(nm)) return {"", ""};
+    if (globalSymFor(nm).empty()) return {"", ""};
+    std::string ek = indexElemKind(ix.object.get());
+    if (ek.empty()) return {"", ""};
+    auto ci = cleanElemNames_.find(nm);
+    if (ci == cleanElemNames_.end() || ci->second != ek) return {"", ""};
+    std::string obj = evalExpr(*ix.object);
+    if (failed_) return {"", "aval"};
+    TypedVal it = evalExprT(*ix.index);
+    if (failed_) return {"", "aval"};
+    if (it.kind != "i64") {
+      // same aval-index path emitIndexLoad would take for this index
+      return {emitIndexGet(obj, boxToAval(it)), "aval"};
+    }
+    return emitIndexGetElem(obj, it, ek);
   }
 
   // Attempt a typed-ABI direct call to a `__a_tc_<cname>` core. Every

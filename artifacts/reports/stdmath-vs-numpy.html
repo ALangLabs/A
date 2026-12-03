@@ -10,11 +10,8 @@
     --good:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#58a6ff;
   }
   * { box-sizing:border-box; }
-  body {
-    margin:0; background:var(--bg); color:var(--ink);
-    font:15px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    padding:40px 24px 80px;
-  }
+  body { margin:0; background:var(--bg); color:var(--ink); padding:40px 24px 80px;
+         font:15px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
   .wrap { max-width:1080px; margin:0 auto; }
   h1 { font-size:28px; margin:0 0 6px; letter-spacing:-.02em; }
   .sub { color:var(--dim); margin:0 0 28px; font-size:14px; }
@@ -24,36 +21,42 @@
   .card .v { font-size:26px; font-weight:600; margin-top:4px; font-variant-numeric:tabular-nums; }
   .card .n { font-size:12px; color:var(--dim); margin-top:2px; }
   h2 { font-size:17px; margin:34px 0 12px; }
-  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; overflow:hidden; }
   th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13.5px; }
   th { font-size:11.5px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); font-weight:600; }
   tr:last-child td { border-bottom:none; }
   td.g { font-weight:600; white-space:nowrap; }
   td.num { font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--dim); }
   .bar { background:#1d232c; border-radius:4px; height:7px; width:110px; overflow:hidden; }
-  .bar span { display:block; height:100%; background:var(--good); }
+  .bar span { display:block; height:100%; }
+  .bar .good { background:var(--good); } .bar .warn { background:var(--warn); } .bar .bad { background:var(--bad); }
   td.miss { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#c8d0da; }
   ul { margin:8px 0 0 18px; padding:0; }
-  li { margin:5px 0; }
+  li { margin:6px 0; }
   code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px;
          background:#1d232c; padding:1px 5px; border-radius:4px; }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
-  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--dim); margin-left:6px; }
   .ok { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .delta { color:var(--good); font-weight:600; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>A <code>std.math</code> vs NumPy 2.x</h1>
-  <p class="sub">API-surface and behaviour comparison, generated from the A tree at
-  <code>main</code> (b67a932 + build fix). NumPy column = curated <code>np.</code> namespace
-  across the routine groups listed below.</p>
+  <p class="sub">API-surface and behaviour comparison. NumPy column = curated <code>np.</code>
+  namespace across the routine groups below. Snapshot: <b>after the package-root wiring pass</b>
+  (was 78% before it).</p>
 
   <div class="cards">
-    <div class="card"><div class="k">A exports</div><div class="v">438</div><div class="n">names re-exported by <code>std:math</code></div></div>
-    <div class="card"><div class="k">NumPy covered</div><div class="v">248/317</div><div class="n">78% of the curated surface</div></div>
-    <div class="card"><div class="k">Whole groups at 100%</div><div class="v">4</div><div class="n">polynomial, set ops, random, trig/hyperbolic</div></div>
-    <div class="card"><div class="k">Biggest hole</div><div class="v">FFT</div><div class="n">implemented, not re-exported</div></div>
+    <div class="card"><div class="k">A exports</div><div class="v">474</div>
+      <div class="n">names re-exported by <code>std:math</code> <span class="delta">+36</span></div></div>
+    <div class="card"><div class="k">NumPy covered</div><div class="v">277/317</div>
+      <div class="n">87% of the curated surface <span class="delta">was 78%</span></div></div>
+    <div class="card"><div class="k">Whole groups at 100%</div><div class="v">7</div>
+      <div class="n">trig, rounding/logic, linalg, polynomial, set ops, random, signal</div></div>
+    <div class="card"><div class="k">Biggest hole now</div><div class="v">Creation</div>
+      <div class="n"><code>array</code>/<code>asarray</code>/<code>*_like</code></div></div>
   </div>
 
   <h2>Coverage by group</h2>
@@ -63,160 +66,142 @@
       <tr>
         <td class="g">Creation</td>
         <td class="num">18/34</td>
-        <td><div class="bar"><span style="width:53%"></span></div></td>
+        <td><div class="bar"><span class="bad" style="width:53%"></span></div></td>
         <td class="num">53%</td>
         <td class="miss">array asarray logspace geomspace diagflat tri vander fromfunction fromiter zeros_like ones_like empty_like full_like asarray_chkfinite asfortranarray asanyarray</td>
       </tr>
       <tr>
         <td class="g">Manipulation</td>
-        <td class="num">42/54</td>
-        <td><div class="bar"><span style="width:78%"></span></div></td>
-        <td class="num">78%</td>
-        <td class="miss">broadcast_arrays broadcast_shapes stack vstack hstack block pad resize put putmask size shape</td>
+        <td class="num">46/54</td>
+        <td><div class="bar"><span class="warn" style="width:85%"></span></div></td>
+        <td class="num">85%</td>
+        <td class="miss">broadcast_shapes block pad resize put putmask size shape</td>
       </tr>
       <tr>
         <td class="g">Elementwise</td>
         <td class="num">38/40</td>
-        <td><div class="bar"><span style="width:95%"></span></div></td>
+        <td><div class="bar"><span class="warn" style="width:95%"></span></div></td>
         <td class="num">95%</td>
         <td class="miss">true_divide fabs</td>
       </tr>
       <tr>
         <td class="g">Trig/hyperbolic</td>
         <td class="num">15/15</td>
-        <td><div class="bar"><span style="width:100%"></span></div></td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
         <td class="num">100%</td>
         <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Rounding/logic</td>
-        <td class="num">25/26</td>
-        <td><div class="bar"><span style="width:96%"></span></div></td>
-        <td class="num">96%</td>
-        <td class="miss">around</td>
+        <td class="num">26/26</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Reductions/stats</td>
         <td class="num">32/38</td>
-        <td><div class="bar"><span style="width:84%"></span></div></td>
+        <td><div class="bar"><span class="warn" style="width:84%"></span></div></td>
         <td class="num">84%</td>
         <td class="miss">searchsorted where unique nanmedian nanargmin nanargmax</td>
       </tr>
       <tr>
         <td class="g">Linear algebra</td>
-        <td class="num">16/27</td>
-        <td><div class="bar"><span style="width:59%"></span></div></td>
-        <td class="num">59%</td>
-        <td class="miss">pinv svd qr cholesky eig eigh eigvals eigvalsh matrix_rank cond slogdet</td>
+        <td class="num">27/27</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">FFT</td>
-        <td class="num">0/16</td>
-        <td><div class="bar"><span style="width:0%"></span></div></td>
-        <td class="num">0%</td>
-        <td class="miss">fft ifft fft2 ifft2 fftn ifftn rfft irfft rfft2 irfft2 rfftn irfftn fftfreq rfftfreq fftshift ifftshift</td>
+        <td class="num">10/16</td>
+        <td><div class="bar"><span class="bad" style="width:62%"></span></div></td>
+        <td class="num">62%</td>
+        <td class="miss">fftn ifftn rfft2 irfft2 rfftn irfftn</td>
       </tr>
       <tr>
         <td class="g">Polynomial</td>
         <td class="num">10/10</td>
-        <td><div class="bar"><span style="width:100%"></span></div></td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
         <td class="num">100%</td>
         <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Set ops</td>
         <td class="num">6/6</td>
-        <td><div class="bar"><span style="width:100%"></span></div></td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
         <td class="num">100%</td>
         <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Random</td>
         <td class="num">31/31</td>
-        <td><div class="bar"><span style="width:100%"></span></div></td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
         <td class="num">100%</td>
         <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Signal/windows</td>
-        <td class="num">10/13</td>
-        <td><div class="bar"><span style="width:77%"></span></div></td>
-        <td class="num">77%</td>
-        <td class="miss">convolve correlate trapezoid</td>
+        <td class="num">13/13</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">IO</td>
         <td class="num">5/7</td>
-        <td><div class="bar"><span style="width:71%"></span></div></td>
+        <td><div class="bar"><span class="bad" style="width:71%"></span></div></td>
         <td class="num">71%</td>
         <td class="miss">savez savez_compressed</td>
       </tr>
     </tbody>
   </table>
 
-  <h2>Verified at runtime (not just present)</h2>
+  <h2>Closed in the wiring pass</h2>
   <div class="panel">
-    <p>These were compiled and executed against the tree in this session:</p>
     <ul>
-      <li><code>math.det([[4,7],[2,6]])</code> → <code>10.0</code>, <code>math.inv</code> →
-          <code>[[0.6,-0.7],[-0.2,0.4]]</code> — matches <code>np.linalg</code>.</li>
-      <li><code>fft.rfft([1,2,3,4])</code> → re <code>[10,-2,-2]</code>, im <code>[0,2,0]</code> —
-          bit-for-bit <code>np.fft.rfft</code> (via <code>import std:math.fft</code> only).</li>
-      <li>Broadcasting: <code>(2,1)+(2,3)</code> → <code>(2,3)</code>; <code>keepdims</code> → <code>(2,1)</code>.</li>
-      <li><code>einsum("ij,jk->ik")</code> = <code>matmul</code> = <code>[[14,32],[32,77]]</code>;
-          <code>clip</code>, <code>norm</code>, <code>var_all</code>, <code>matmul</code> all match NumPy values.</li>
-      <li><code>kernel_ops.layer_norm</code> (native) 3&nbsp;ms vs pure-A <code>math.layernorm</code>
-          70&nbsp;ms on 262&nbsp;144 elements, identical results.</li>
+      <li><b class="ok">Reachability.</b> <code>decomp.astra</code>, <code>fft.astra</code> and
+        <code>signal.astra</code> were implemented and tested but never imported by
+        <code>numpy.astra</code>, so <code>math.svd(x)</code>/<code>math.rfft(x)</code> failed with
+        "Module '<code>__init__</code>' has no function '…'". All three are re-exported now:
+        linear algebra 16/27 → <b>27/27</b>, FFT 0/16 → <b>10/16</b>, signal 10/13 → <b>13/13</b>.</li>
+      <li><b class="ok">New implementations.</b> <code>slogdet</code> → <code>(sign, log|det|)</code>
+        from the LU diagonal in log space (singular → <code>(0.0, -inf)</code>);
+        <code>broadcast_arrays</code>, <code>stack</code>, <code>vstack</code>, <code>hstack</code>.</li>
+      <li><b class="ok">NumPy 2.x spellings.</b> <code>trapezoid</code>/<code>trapezoid_axis</code>
+        (with <code>trapz</code> kept for 1.x) and <code>around</code>. <code>around</code> uses
+        half-to-even on scalars too, so it matches NumPy exactly while the canonical scalar
+        <code>round</code> keeps its documented half-away-from-zero behaviour.</li>
+      <li><b class="ok">Defaults.</b> <code>convolve</code>/<code>convolve2d</code>/<code>correlate2d</code>
+        default to <code>mode="full"</code>, <code>correlate</code> to <code>"valid"</code>, as in
+        NumPy/scipy.</li>
     </ul>
   </div>
 
-  <h2>Real gaps, in priority order</h2>
+  <h2>Still open, in priority order</h2>
   <div class="panel">
     <ul>
-      <li><b class="bad">Reachability (cheapest fix, biggest payoff).</b>
-        <code>svd</code>, <code>qr</code>, <code>cholesky</code>, <code>pinv</code>,
-        <code>eig</code>/<code>eigh</code> exist in <code>stdlib/std/math/decomp.astra</code> and the whole
-        of <code>fft.astra</code>/<code>signal.astra</code> works, but neither module is re-exported
-        from <code>std:math</code>: <code>math.svd(x)</code> and <code>math.fft(x)</code> fail with
-        "Module '__init__' has no function '…'". Wiring the imports adds ~40 names and closes
-        the entire FFT group plus half of linear algebra.</li>
       <li><b class="warn">dtype model.</b> Storage is <code>[f64]</code> everywhere; NumPy's
-        <code>int8…int64/uint*/float16/32/complex/bool</code> promotion lattice is unmodelled.
-        A preserves int-ness only at reduction results (<code>sum_all([1,2,3])</code> is
-        <code>int</code>), and <code>bool</code> lists are a separate tagged representation.
-        The new <code>kernel_ops.dt_*</code> codecs round/pack f32/bf16/f16 but do not store them.</li>
-      <li><b class="warn">NumPy 2.0 drift.</b> A still exports pre-2.0 names:
-        <code>trapz</code> (NumPy: <code>trapezoid</code>), <code>in1d</code> (removed, use <code>isin</code>),
-        <code>row_stack</code> (removed, use <code>vstack</code>), and no <code>around</code> alias.</li>
-      <li><b class="warn">Argument strictness.</b> NumPy's <code>array_like</code> flexibility is absent:
-        <code>array_from_list</code> needs nested lists, <code>where_</code>/<code>argsort</code> require
-        <code>NDArray</code> (a 1-D <code>[float]</code> is rejected), and reductions require an
-        explicit <code>axis</code> (NumPy defaults to <code>None</code>) with separate
-        <code>*_all</code> scalar variants instead.</li>
-      <li><b class="ok">Beyond NumPy.</b> A adds a NumPy-free ML layer that NumPy has no equivalent for:
-        <code>softmax</code>, <code>log_softmax</code>, <code>layer_norm</code>,
-        <code>rms_norm</code>, <code>gelu</code>/<code>gelu_tanh</code>, <code>silu</code>,
-        <code>mish</code>, <code>elu</code>, <code>leaky_relu</code>, <code>softplus</code>,
-        <code>bias_relu</code>, <code>attention</code>/<code>attention_scores</code>,
-        <code>conv1d</code>, <code>max_pool1d</code>/<code>avg_pool1d</code>,
-        <code>quantize_int8</code>/<code>dequantize_int8</code>, plus <code>std.math.fast</code>'s
-        compensated <code>fsum</code>/<code>fdot</code> (Kahan) and ULP
-        <code>isclose</code> — all native.</li>
-    </ul>
-  </div>
-
-  <h2>Suggested next three commits</h2>
-  <div class="panel">
-    <ul>
-      <li><b>1.</b> Re-export <code>decomp</code>, <code>fft</code>, <code>signal</code> members from
-        <code>std/math/__init__.astra</code> and add golden cases — pure wiring, ~40 functions,
-        closes FFT (0/16) and most of <code>np.linalg</code>.</li>
-      <li><b>2.</b> Accept <code>[float]</code>/nested literals wherever <code>NDArray</code> is
-        required (a <code>to_ndarray</code> coercion in the builtin entry points), and give reductions
-        an <code>axis = -1</code>/flatten default that mirrors <code>axis=None</code>.</li>
-      <li><b>3.</b> Add the NumPy 2.0 aliases (<code>trapezoid</code>, <code>around</code>) and
-        deprecate <code>trapz</code>/<code>in1d</code>/<code>row_stack</code> so the surface tracks
-        current NumPy instead of 1.x.</li>
+        <code>int8…uint64/float16/32/complex/bool</code> promotion lattice is unmodelled.
+        Int-ness survives only at reduction results; bool lists are a separate tagged
+        representation. <code>kernel_ops.dt_*</code> codecs round/pack f32/bf16/f16 but do not
+        store them.</li>
+      <li><b class="warn">NumPy 2.0 removal path.</b> <code>in1d</code>, <code>row_stack</code> and
+        <code>trapz</code> are still exported as 1.x names (kept for compatibility; the 2.x
+        spellings now exist alongside).</li>
+      <li><b class="warn">Argument strictness.</b> No <code>array</code>/<code>asarray</code>
+        (use <code>array_from_list</code>/<code>ndarray(data, shape)</code>); <code>where_</code>/
+        <code>argsort</code> require an <code>NDArray</code>, not a 1-D <code>[float]</code>;
+        reductions require an explicit <code>axis</code> (NumPy defaults to <code>None</code>) with
+        separate <code>*_all</code> scalar variants.</li>
+      <li><b class="warn">FFT is 1-D/2-D.</b> No <code>fftn</code>/<code>ifftn</code>/
+        <code>rfftn</code>/<code>rfft2</code>; complex <code>eig</code> for n&gt;2 is dominant-pair
+        only; SVD loses precision on ill-conditioned input (normal equations).</li>
+      <li><b class="ok">Beyond NumPy.</b> <code>std.math.fast</code> (Kahan <code>fsum</code>/
+        <code>fdot</code>, ULP <code>isclose</code>, <code>fma</code>) and the native ML layer
+        (<code>softmax</code>, <code>layer_norm</code>, <code>rms_norm</code>, <code>gelu</code>,
+        <code>silu</code>, <code>attention</code>, <code>conv1d</code>, <code>quantize_int8</code>)
+        have no NumPy equivalent.</li>
     </ul>
   </div>
 </div>

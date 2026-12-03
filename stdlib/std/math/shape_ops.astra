@@ -198,6 +198,20 @@ fn broadcast_to(a: NDArray, shape: [i64]) -> NDArray:
         data.append(a.data[off])
     return NDArray(data, shape)
 
+fn broadcast_arrays(arrays: [NDArray]) -> [NDArray]:
+    # np.broadcast_arrays: every input expanded (read-only views in NumPy,
+    # materialized copies here) to the common broadcast shape.
+    if len(arrays) == 0:
+        return []
+    shapes = []
+    for a in arrays:
+        shapes.append(a.shape)
+    shape = broadcast_shapes_list(shapes)
+    out = []
+    for a in arrays:
+        out.append(broadcast_to(a, shape))
+    return out
+
 # --- stack / concatenate ---------------------------------------------------------
 
 fn stack_list(arrays: [NDArray], axis: i64) -> NDArray:
@@ -773,6 +787,32 @@ fn dstack(arrays: [NDArray]) -> NDArray:
 
 fn dstack2(a: NDArray, b: NDArray) -> NDArray:
     return dstack([a, b])
+
+# --- NumPy 2.x spelling aliases -----------------------------------------------------------
+
+fn stack(arrays: [NDArray], axis: i64 = 0) -> NDArray:
+    # np.stack(arrays, axis=0); same as stack_list but with NumPy's default.
+    return stack_list(arrays, axis)
+
+fn vstack(arrays: [NDArray]) -> NDArray:
+    # np.vstack: atleast_2d each, then concatenate along axis 0.
+    return row_stack(arrays)
+
+fn hstack(arrays: [NDArray]) -> NDArray:
+    # np.hstack: concatenate along axis 1 when every input is >= 2-D, else
+    # along axis 0 (NumPy builds this on concatenate + atleast_1d).
+    if len(arrays) == 0:
+        return NDArray([], [])
+    all2d = true
+    for a in arrays:
+        if len(a.shape) < 2:
+            all2d = false
+    if all2d:
+        return concatenate(arrays, 1)
+    arrs = []
+    for a in arrays:
+        arrs.append(atleast_1d(a))
+    return concatenate(arrs, 0)
 
 # --- tril / triu / fill_diagonal -----------------------------------------------------------------
 

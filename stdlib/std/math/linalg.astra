@@ -40,6 +40,7 @@ from "ndarray.astra" import NDArray, ndarray, zeros, eye, transpose, reshape, ra
 from "ndarray.astra" import _shape_size, _broadcast_shape, _ew_bin, _scalar_or_arr
 from "ndarray.astra" import _row_major_index
 from "reductions.astra" import sum as _esum
+from math import log as _mlog
 
 # --- small shape helpers ------------------------------------------------------
 
@@ -1031,6 +1032,32 @@ fn det(a: NDArray) -> f64:
     for i in 0..n:
         d = d * lu_m.data[i * n + i]
     return d
+
+fn slogdet(a: NDArray) -> (f64, f64):
+    # np.linalg.slogdet -> (sign, log|det|). Accumulated from the LU diagonal
+    # in log space so large/tiny determinants neither overflow nor underflow
+    # (np.linalg.det would return 0.0 or inf there).
+    _check(len(a.shape) == 2 and a.shape[0] == a.shape[1], "slogdet: input must be square 2-D")
+    n = a.shape[0]
+    if n == 0:
+        return (1.0, 0.0)
+    r = _lu(a)
+    lu_m = r[0]
+    sign = r[2] + 0.0
+    logabs = 0.0
+    i = 0
+    while i < n:
+        d = lu_m.data[i * n + i]
+        if d > 0.0:
+            logabs = logabs + _mlog(d)
+        elif d < 0.0:
+            sign = 0.0 - sign
+            logabs = logabs + _mlog(0.0 - d)
+        else:
+            # singular: np.linalg.slogdet returns (0.0, -inf)
+            return (0.0, 0.0 - 1e308 * 10.0)
+        i = i + 1
+    return (sign, logabs)
 
 fn inv(a: NDArray) -> NDArray:
     # inverse via LU + solve against the identity (Gauss elimination with
