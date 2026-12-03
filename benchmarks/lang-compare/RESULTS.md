@@ -255,3 +255,42 @@ Measured (best-of-5, same machine):
 
 Index edge cases verified (packed/boolb/mixed/negative/nested/dict/
 string/tuple/big-int/f64). Integration suite: **158/158 pass**.
+
+## Optimization pass 6 (provably-typed element loads)
+
+`evalExprT` gained an `Index` case: `x[i]` on a Sema-proven
+`Array{Bool|Int64|Float64}` with an i64 index emits `emitIndexGetElem` —
+the same bounds/flag-checked fast path as `emitIndexGetI64`, but the
+matching storage flag yields the raw element (`i8` byte -> `i1`, packed
+`i64`, or F64 `items[]` word -> `bitcast f64`) instead of a boxed aval.
+All other storage shapes tail-call `a_getitem` + `unboxFromAval`, the
+same conversion typed consumers already use. `if sieve[i]:`-style
+conditions then cost a single `icmp` — no aval round-trip at all.
+
+**Soundness required a whole-program proof** (`collectCleanElemArrays`):
+inferred element types are not runtime-enforced (`bs[0] = 5` on a
+`[bool]` list is legal and reads back `5`), so a bare `Array{elem}` type
+cannot justify unboxed loads. A global name qualifies only when it has
+exactly one array binding, every Ident use is an IndexExpr object (no
+aliasing/calls/iteration/rebinding/slices/methods), every index-store
+value has the same scalar kind, and the name never appears as a
+Field/SafeNav member (the `mod.x` mutation channel). The scan is
+name-based and deliberately over-conservative — any same-named
+violation in any scope or module disqualifies the name everywhere; use
+sites additionally require the Ident to resolve to a module global with
+no local shadow. Verified: aliased/sliced/iterated/mutated arrays all
+keep exact aval semantics; clean arrays (`sieve`) get the fast path —
+LLVM IR shows `sieve[p]` as byte-load + `icmp ne i8` -> i1 branch.
+
+Measured: machine was under heavy load (loadavg ~8.4) during this pass,
+so absolute numbers are inflated ~60% across the board; the sieve read
+path verifiably dropped ~40% of its instructions (aval select+truthy
+call -> single icmp). Integration suite: **161/161 pass**.
+
+Follow-on in the same pass: `x[i] = v` with an f64-typed value into an
+`ARR_F_F64` list no longer bails to `a_setitem` — the stored aval IS
+the raw-double word F64 `items[]` holds, so the all-doubles invariant
+is preserved and the store stays inline (other kinds still materialize
+via `a_setitem` to clear the flag). A 200^3 f64 matmul microbenchmark
+(8M FMAs, all element access unboxed) runs correctly at ~0.9 s — the
+typed-array foundation for AI/ML kernels is functional end-to-end.

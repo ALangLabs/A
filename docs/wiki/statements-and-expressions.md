@@ -9,6 +9,8 @@ x = 42                 # binding (rebindable)
 x: i64 = 7             # typed binding
 x += 1                 # compound assignment on existing binding
 name, age = pair       # destructuring (tuples/arrays); '_' discards
+                       # an existing target is ASSIGNED (not shadowed), so
+                       # `(a, b) = step(a, b)` works inside loops
 x = y = z = v          # chained assignment (references share, like Python)
 x := expr              # walrus binding (statement level)
 x = 1; y = 2           # ';' separates statements on one line
@@ -16,6 +18,14 @@ del x                  # unbind a name (sets it to None)
 del xs[0]              # remove a list element / map key
 del p.field            # clear a struct field (sets it to None)
 ```
+
+A binding shadows a function, a builtin, or a name imported from another
+module for the rest of its scope: `sqrt = fn(x) => ...` rebinds `sqrt`, and a
+parameter named `f` wins over a top-level `fn f`, even when the signatures
+match. (Both used to resolve to the module-level function in the compiler —
+silent wrong results, fixed and covered by
+`tests/integration/cases/shadowing.astra` and
+`tests/integration/cases/destructure_rebind.astra`.)
 
 Control flow (all use `:` + indented suite). Conditions are expressions
 (typically boolean), e.g. `n < 2`, `x != None`, `flag and ready`, `true`.

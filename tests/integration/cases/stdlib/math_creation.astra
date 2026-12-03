@@ -1,0 +1,48 @@
+# Creation, manipulation and nan-reduction surface, reached through
+# `import std:math` alone. Values cross-checked against NumPy:
+#   np.array([[1,2],[3,4]]), np.zeros_like/asarray, np.logspace(0,3,4)
+#   np.geomspace(1,1000,4), np.pad(np.tri(3),1), np.resize, np.block
+#   np.put/putmask, np.unique, np.searchsorted, np.nanmedian/nanargmin
+import std:math
+
+a = math.array([[1.0, 2.0], [3.0, 4.0]])
+print("array:", a.shape, a.data)
+print("array_flat:", math.array_flat([1.0, 2.0, 3.0]).shape)
+print("asarray (no copy):", math.asarray(a).data)
+print("asanyarray:", math.asanyarray(a).shape)
+
+print("zeros_like:", math.zeros_like(a).data)
+print("ones_like:", math.ones_like(a).data)
+print("full_like:", math.full_like(a, 7.0).data)
+print("empty_like:", math.empty_like(a).data)
+
+print("logspace:", math.logspace(0.0, 3.0, 4).data)
+print("geomspace:", math.geomspace(1.0, 1000.0, 4).data)
+print("diagflat:", math.diagflat(a).data)
+print("tri:", math.tri(3).data)
+print("tri k=1:", math.tri(2, 3, 1).data)
+print("vander:", math.vander(math.array_flat([1.0, 2.0, 3.0]), 3).data)
+print("fromiter:", math.fromiter([1.0, 2.0, 3.0], 2).data)
+print("fromfunction:", math.fromfunction(fn(i) => i * 2.0, [2, 3]).data)
+
+print("size/shape:", math.size(a), math.shape(a))
+print("broadcast_shapes:", math.broadcast_shapes([[3, 1], [1, 4]]))
+print("pad 1d:", math.pad(math.array_flat([1.0, 2.0, 3.0]), 1, 9.0).data)
+print("pad 2d:", math.pad(a, 1, 0.0).shape)
+print("pad_axis:", math.pad_axis(a, [1, 0], [0, 1], 0.0).shape)
+print("resize:", math.resize(math.array_flat([1.0, 2.0, 3.0]), [5]).data)
+print("block:", math.block([[a, a], [a, a]]).shape)
+
+b = math.array_flat([1.0, 2.0, 3.0])
+print("put:", math.put(math.copy(b), [0, 2], [8.0, 9.0]).data)
+print("putmask:", math.putmask(math.copy(b), [true, false, true], [7.0]).data)
+
+print("unique:", math.unique(math.array_flat([3.0, 1.0, 3.0, 2.0])).data)
+sx = math.array_flat([1.0, 3.0, 5.0])
+print("searchsorted:", math.searchsorted(sx, [0.0, 3.0, 6.0]).data)
+print("searchsorted right:", math.searchsorted(sx, [3.0], "right").data)
+
+nanv = math.pow(-1.0, 0.5)
+print("nanmedian:", math.nanmedian(math.array_flat([1.0, 3.0, 2.0, nanv])))
+print("nanargmin:", math.nanargmin(math.array_flat([2.0, nanv, 1.0])))
+print("nanargmax:", math.nanargmax(math.array_flat([2.0, nanv, 3.0])))

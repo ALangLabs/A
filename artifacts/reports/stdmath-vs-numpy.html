@@ -44,19 +44,18 @@
 <body>
 <div class="wrap">
   <h1>A <code>std.math</code> vs NumPy 2.x</h1>
-  <p class="sub">API-surface and behaviour comparison. NumPy column = curated <code>np.</code>
-  namespace across the routine groups below. Snapshot: <b>after the package-root wiring pass</b>
-  (was 78% before it).</p>
+  <p class="sub">API-surface and behaviour comparison against a curated <code>np.</code>
+  namespace. Snapshot: <b>after parity tranche 2</b> (78% → 87% → 99.7%).</p>
 
   <div class="cards">
-    <div class="card"><div class="k">A exports</div><div class="v">474</div>
-      <div class="n">names re-exported by <code>std:math</code> <span class="delta">+36</span></div></div>
-    <div class="card"><div class="k">NumPy covered</div><div class="v">277/317</div>
-      <div class="n">87% of the curated surface <span class="delta">was 78%</span></div></div>
-    <div class="card"><div class="k">Whole groups at 100%</div><div class="v">7</div>
-      <div class="n">trig, rounding/logic, linalg, polynomial, set ops, random, signal</div></div>
-    <div class="card"><div class="k">Biggest hole now</div><div class="v">Creation</div>
-      <div class="n"><code>array</code>/<code>asarray</code>/<code>*_like</code></div></div>
+    <div class="card"><div class="k">A exports</div><div class="v">524</div>
+      <div class="n">names re-exported by <code>std:math</code> <span class="delta">+86</span></div></div>
+    <div class="card"><div class="k">NumPy covered</div><div class="v">316/317</div>
+      <div class="n">99.7% of the curated surface <span class="delta">was 78%</span></div></div>
+    <div class="card"><div class="k">Groups at 100%</div><div class="v">12/13</div>
+      <div class="n">only <code>where</code> missing anywhere</div></div>
+    <div class="card"><div class="k">Unexpressible</div><div class="v">1</div>
+      <div class="n"><code>where</code> is a keyword — <code>where_</code></div></div>
   </div>
 
   <h2>Coverage by group</h2>
@@ -65,24 +64,24 @@
     <tbody>
       <tr>
         <td class="g">Creation</td>
-        <td class="num">18/34</td>
-        <td><div class="bar"><span class="bad" style="width:53%"></span></div></td>
-        <td class="num">53%</td>
-        <td class="miss">array asarray logspace geomspace diagflat tri vander fromfunction fromiter zeros_like ones_like empty_like full_like asarray_chkfinite asfortranarray asanyarray</td>
+        <td class="num">34/34</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Manipulation</td>
-        <td class="num">46/54</td>
-        <td><div class="bar"><span class="warn" style="width:85%"></span></div></td>
-        <td class="num">85%</td>
-        <td class="miss">broadcast_shapes block pad resize put putmask size shape</td>
+        <td class="num">54/54</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Elementwise</td>
-        <td class="num">38/40</td>
-        <td><div class="bar"><span class="warn" style="width:95%"></span></div></td>
-        <td class="num">95%</td>
-        <td class="miss">true_divide fabs</td>
+        <td class="num">40/40</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Trig/hyperbolic</td>
@@ -100,10 +99,10 @@
       </tr>
       <tr>
         <td class="g">Reductions/stats</td>
-        <td class="num">32/38</td>
-        <td><div class="bar"><span class="warn" style="width:84%"></span></div></td>
-        <td class="num">84%</td>
-        <td class="miss">searchsorted where unique nanmedian nanargmin nanargmax</td>
+        <td class="num">37/38</td>
+        <td><div class="bar"><span class="warn" style="width:97%"></span></div></td>
+        <td class="num">97%</td>
+        <td class="miss">where</td>
       </tr>
       <tr>
         <td class="g">Linear algebra</td>
@@ -114,10 +113,10 @@
       </tr>
       <tr>
         <td class="g">FFT</td>
-        <td class="num">10/16</td>
-        <td><div class="bar"><span class="bad" style="width:62%"></span></div></td>
-        <td class="num">62%</td>
-        <td class="miss">fftn ifftn rfft2 irfft2 rfftn irfftn</td>
+        <td class="num">16/16</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
       <tr>
         <td class="g">Polynomial</td>
@@ -149,59 +148,73 @@
       </tr>
       <tr>
         <td class="g">IO</td>
-        <td class="num">5/7</td>
-        <td><div class="bar"><span class="bad" style="width:71%"></span></div></td>
-        <td class="num">71%</td>
-        <td class="miss">savez savez_compressed</td>
+        <td class="num">7/7</td>
+        <td><div class="bar"><span class="good" style="width:100%"></span></div></td>
+        <td class="num">100%</td>
+        <td class="miss">—</td>
       </tr>
     </tbody>
   </table>
 
-  <h2>Closed in the wiring pass</h2>
+  <h2>Closed since the first audit</h2>
   <div class="panel">
     <ul>
-      <li><b class="ok">Reachability.</b> <code>decomp.astra</code>, <code>fft.astra</code> and
-        <code>signal.astra</code> were implemented and tested but never imported by
-        <code>numpy.astra</code>, so <code>math.svd(x)</code>/<code>math.rfft(x)</code> failed with
-        "Module '<code>__init__</code>' has no function '…'". All three are re-exported now:
-        linear algebra 16/27 → <b>27/27</b>, FFT 0/16 → <b>10/16</b>, signal 10/13 → <b>13/13</b>.</li>
-      <li><b class="ok">New implementations.</b> <code>slogdet</code> → <code>(sign, log|det|)</code>
-        from the LU diagonal in log space (singular → <code>(0.0, -inf)</code>);
-        <code>broadcast_arrays</code>, <code>stack</code>, <code>vstack</code>, <code>hstack</code>.</li>
-      <li><b class="ok">NumPy 2.x spellings.</b> <code>trapezoid</code>/<code>trapezoid_axis</code>
-        (with <code>trapz</code> kept for 1.x) and <code>around</code>. <code>around</code> uses
-        half-to-even on scalars too, so it matches NumPy exactly while the canonical scalar
-        <code>round</code> keeps its documented half-away-from-zero behaviour.</li>
-      <li><b class="ok">Defaults.</b> <code>convolve</code>/<code>convolve2d</code>/<code>correlate2d</code>
-        default to <code>mode="full"</code>, <code>correlate</code> to <code>"valid"</code>, as in
-        NumPy/scipy.</li>
+      <li><b class="ok">Reachability (78% → 87%).</b> <code>decomp.astra</code>,
+        <code>fft.astra</code> and <code>signal.astra</code> were implemented and tested
+        but never imported by <code>numpy.astra</code>, so <code>math.svd(x)</code> /
+        <code>math.rfft(x)</code> failed with "Module '<code>__init__</code>' has no
+        function '…'".</li>
+      <li><b class="ok">Creation, manipulation, IO (87% → 99.7%).</b>
+        <code>array</code>/<code>asarray</code>/<code>asanyarray</code>/<code>asarray_chkfinite</code>/
+        <code>asfortranarray</code>, the <code>*_like</code> family, <code>logspace</code>,
+        <code>geomspace</code>, <code>diagflat</code>, <code>tri</code>, <code>vander</code>,
+        <code>fromiter</code>, <code>fromfunction</code>; <code>stack</code>,
+        <code>vstack</code>, <code>hstack</code>, <code>block</code>, <code>pad</code>,
+        <code>pad_axis</code>, <code>resize</code>, <code>put</code>, <code>putmask</code>,
+        <code>broadcast_arrays</code>, <code>broadcast_shapes</code>, <code>size</code>,
+        <code>shape</code>; <code>savez</code>, <code>savez_compressed</code>,
+        <code>loadz</code>, <code>loadz_names</code>.</li>
+      <li><b class="ok">Numeric surface.</b> <code>true_divide</code>, <code>fabs</code>,
+        <code>unique</code>, <code>searchsorted</code>, <code>nanmedian</code>,
+        <code>nanargmin</code>, <code>nanargmax</code>, <code>slogdet</code>,
+        <code>trapezoid</code>/<code>trapezoid_axis</code>, <code>around</code>
+        (half-to-even, unlike the scalar <code>round</code>), and N-D transforms
+        <code>fftn</code>/<code>ifftn</code>/<code>rfftn</code>/<code>irfftn</code>/
+        <code>rfft2</code>/<code>irfft2</code>.</li>
+      <li><b class="ok">Two silent-wrong-result codegen bugs fixed</b> (found while
+        building this surface): a parameter/local named like an imported function
+        called the <i>imported</i> function whenever the signature matched
+        (<code>g(sq, 3.0)</code> → 103.0 instead of 9.0), and
+        <code>(a, b) = f(x)</code> to already-bound variables was dropped inside
+        loops (returned the initial values). Both are now regression cases:
+        <code>shadowing.astra</code>, <code>destructure_rebind.astra</code>.</li>
     </ul>
   </div>
 
-  <h2>Still open, in priority order</h2>
+  <h2>Deliberate differences from NumPy</h2>
   <div class="panel">
     <ul>
-      <li><b class="warn">dtype model.</b> Storage is <code>[f64]</code> everywhere; NumPy's
+      <li><b class="warn">dtype model.</b> Storage is <code>[f64]</code> throughout; NumPy's
         <code>int8…uint64/float16/32/complex/bool</code> promotion lattice is unmodelled.
-        Int-ness survives only at reduction results; bool lists are a separate tagged
-        representation. <code>kernel_ops.dt_*</code> codecs round/pack f32/bf16/f16 but do not
-        store them.</li>
-      <li><b class="warn">NumPy 2.0 removal path.</b> <code>in1d</code>, <code>row_stack</code> and
-        <code>trapz</code> are still exported as 1.x names (kept for compatibility; the 2.x
-        spellings now exist alongside).</li>
-      <li><b class="warn">Argument strictness.</b> No <code>array</code>/<code>asarray</code>
-        (use <code>array_from_list</code>/<code>ndarray(data, shape)</code>); <code>where_</code>/
-        <code>argsort</code> require an <code>NDArray</code>, not a 1-D <code>[float]</code>;
-        reductions require an explicit <code>axis</code> (NumPy defaults to <code>None</code>) with
-        separate <code>*_all</code> scalar variants.</li>
-      <li><b class="warn">FFT is 1-D/2-D.</b> No <code>fftn</code>/<code>ifftn</code>/
-        <code>rfftn</code>/<code>rfft2</code>; complex <code>eig</code> for n&gt;2 is dominant-pair
-        only; SVD loses precision on ill-conditioned input (normal equations).</li>
-      <li><b class="ok">Beyond NumPy.</b> <code>std.math.fast</code> (Kahan <code>fsum</code>/
-        <code>fdot</code>, ULP <code>isclose</code>, <code>fma</code>) and the native ML layer
-        (<code>softmax</code>, <code>layer_norm</code>, <code>rms_norm</code>, <code>gelu</code>,
-        <code>silu</code>, <code>attention</code>, <code>conv1d</code>, <code>quantize_int8</code>)
-        have no NumPy equivalent.</li>
+        Int-ness survives only at reduction results; bool lists are a tagged
+        representation. <code>kernel_ops.dt_*</code> codecs round/pack f32/bf16/f16 but do
+        not store them.</li>
+      <li><b class="warn">Static typing instead of <code>array_like</code>.</b> A has no
+        runtime tag for list nesting depth, so <code>array</code> is 2-D and
+        <code>array_flat</code> is 1-D (a 1-D literal passed to <code>array</code> is a
+        clear compile error, not a silent shape guess). Reductions take an explicit
+        <code>axis</code> with separate <code>*_all</code> scalar variants.</li>
+      <li><b class="warn">Accuracy caveats.</b> <code>svd</code> uses normal equations
+        (loses ~half the digits when ill-conditioned), <code>eig</code> for n&gt;2 is the
+        dominant pair, <code>rfft</code> is a full complex FFT, <code>fft</code> is
+        ~1 ulp off NumPy's exact twiddles, <code>around</code> is half-to-even while the
+        canonical scalar <code>round</code> stays half-away-from-zero.</li>
+      <li><b class="ok">Beyond NumPy.</b> <code>std.math.fast</code> (Kahan
+        <code>fsum</code>/<code>fdot</code>, ULP <code>isclose</code>, <code>fma</code>)
+        and the native ML layer (<code>softmax</code>/<code>log_softmax</code>/<code>layer_norm</code>/
+        <code>rms_norm</code>/<code>gelu</code>/<code>silu</code>/<code>attention</code>/
+        <code>conv1d</code>/<code>quantize_int8</code>) have no NumPy equivalent —
+        measured 3 ms vs 70 ms for <code>layer_norm</code> on 262144 elements.</li>
     </ul>
   </div>
 </div>

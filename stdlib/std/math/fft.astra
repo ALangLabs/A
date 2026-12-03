@@ -361,3 +361,179 @@ fn fft_auto(re: NDArray, im: NDArray) -> (NDArray, NDArray):
         dre.append(0.0)
         dim.append(0.0)
     return fft(NDArray(dre, [n]), NDArray(dim, [n]))
+
+# --- N-D transforms -----------------------------------------------------------------
+
+fn _fft_axis_nd(re: NDArray, im: NDArray, axis: i64, inverse: bool) -> (NDArray, NDArray):
+    # 1-D FFT along one axis of an N-D array, using C-order stride arithmetic
+    # (the stride of `axis` is `inner`, the product of the trailing extents).
+    shape = re.shape
+    nd = len(shape)
+    ax = axis
+    if ax < 0:
+        ax = ax + nd
+    if ax < 0 or ax >= nd:
+        panic("fftn: axis out of range")
+        return (NDArray([], [0]), NDArray([], [0]))
+    alen = shape[ax]
+    inner = 1
+    k = ax + 1
+    while k < nd:
+        inner = inner * shape[k]
+        k = k + 1
+    outer = 1
+    k = 0
+    while k < ax:
+        outer = outer * shape[k]
+        k = k + 1
+    dre = []
+    for v in re.data:
+        dre.append(v)
+    dim = []
+    for v in im.data:
+        dim.append(v)
+    o = 0
+    while o < outer:
+        j = 0
+        while j < inner:
+            vr = []
+            vi = []
+            i = 0
+            while i < alen:
+                off = (o * alen + i) * inner + j
+                vr.append(dre[off])
+                vi.append(dim[off])
+                i = i + 1
+            (tr, ti) = _fft1_lists(vr, vi, inverse)
+            i = 0
+            while i < alen:
+                off = (o * alen + i) * inner + j
+                dre[off] = tr[i]
+                dim[off] = ti[i]
+                i = i + 1
+            j = j + 1
+        o = o + 1
+    return (NDArray(dre, shape), NDArray(dim, shape))
+
+fn fftn(re: NDArray, im: NDArray) -> (NDArray, NDArray):
+    # np.fft.fftn: the 1-D FFT applied along every axis (separable)
+    nd = len(re.shape)
+    if nd == 0:
+        return (re, im)
+    cr = re
+    ci = im
+    ax = 0
+    while ax < nd:
+        (cr, ci) = _fft_axis_nd(cr, ci, ax, false)
+        ax = ax + 1
+    return (cr, ci)
+
+fn ifftn(re: NDArray, im: NDArray) -> (NDArray, NDArray):
+    # np.fft.ifftn: 1/n_total normalisation accumulates across the per-axis
+    # inverse transforms, exactly like NumPy.
+    nd = len(re.shape)
+    if nd == 0:
+        return (re, im)
+    cr = re
+    ci = im
+    ax = 0
+    while ax < nd:
+        (cr, ci) = _fft_axis_nd(cr, ci, ax, true)
+        ax = ax + 1
+    return (cr, ci)
+
+fn _half_last(re: NDArray, im: NDArray) -> (NDArray, NDArray):
+    # keep bins 0..n//2 of the LAST axis (what rfftn returns)
+    shape = re.shape
+    nd = len(shape)
+    n = shape[nd - 1]
+    m = n // 2 + 1
+    outer = 1
+    k = 0
+    while k < nd - 1:
+        outer = outer * shape[k]
+        k = k + 1
+    oshape = []
+    k = 0
+    while k < nd - 1:
+        oshape.append(shape[k])
+        k = k + 1
+    oshape.append(m)
+    dr = []
+    di = []
+    o = 0
+    while o < outer:
+        j = 0
+        while j < m:
+            dr.append(re.data[o * n + j])
+            di.append(im.data[o * n + j])
+            j = j + 1
+        o = o + 1
+    return (NDArray(dr, oshape), NDArray(di, oshape))
+
+fn rfftn(re: NDArray) -> (NDArray, NDArray):
+    # np.fft.rfftn: full complex FFT, then keep the non-negative half of the
+    # last axis (deviation: computes the full transform, output identical).
+    (cr, ci) = fftn(re, zeros(re.shape))
+    return _half_last(cr, ci)
+
+fn _expand_last(re: NDArray, im: NDArray, n: i64) -> (NDArray, NDArray):
+    # rebuild the full length-n spectrum of the last axis from rfft bins via
+    # Hermitian symmetry: X[n - j] = conj(X[j])
+    shape = re.shape
+    nd = len(shape)
+    m = shape[nd - 1]
+    outer = 1
+    k = 0
+    while k < nd - 1:
+        outer = outer * shape[k]
+        k = k + 1
+    fshape = []
+    k = 0
+    while k < nd - 1:
+        fshape.append(shape[k])
+        k = k + 1
+    fshape.append(n)
+    dr = []
+    di = []
+    o = 0
+    while o < outer:
+        j = 0
+        while j < n:
+            src = j
+            sign = 1.0
+            if j >= m:
+                src = n - j
+                sign = 0.0 - 1.0
+            if src < 0 or src >= m:
+                src = 0
+            dr.append(re.data[o * m + src])
+            di.append(sign * im.data[o * m + src])
+            j = j + 1
+        o = o + 1
+    return (NDArray(dr, fshape), NDArray(di, fshape))
+
+fn irfftn(re: NDArray, im: NDArray, n: i64 = -1) -> NDArray:
+    # np.fft.irfftn: `n` is the reconstructed length of the last axis
+    # (default -1 = the even length 2*(m-1) that produced m bins)
+    nd = len(re.shape)
+    if nd == 0:
+        return re
+    m = re.shape[nd - 1]
+    nn = n
+    if nn < 0:
+        nn = 2 * (m - 1)
+    (fr, fi) = _expand_last(re, im, nn)
+    return ifftn(fr, fi)[0]
+
+fn rfft2(re: NDArray) -> (NDArray, NDArray):
+    # np.fft.rfft2: half spectrum along the last axis only
+    return rfftn(re)
+
+fn irfft2(re: NDArray, im: NDArray, s: [i64] = []) -> NDArray:
+    # np.fft.irfft2; `s` is the reconstructed shape (only the last extent is
+    # used; the leading extents are already fixed by the spectrum).
+    nn = -1
+    if len(s) > 0:
+        nn = s[len(s) - 1]
+    return irfftn(re, im, nn)

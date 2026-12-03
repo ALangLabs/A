@@ -1,0 +1,5 @@
+outside loop: (10.0, 15.0)
+in loop: (10.0, 15.0)
+self referencing: (16.0, 24.0)
+fresh in loop: 12.0
+typed rebind: 10.0

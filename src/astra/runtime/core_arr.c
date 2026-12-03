@@ -103,6 +103,42 @@ void arr_try_pack(AArr *a) {
     arr_to_packed(a);
 }
 
+/* One-shot scalar densification for freshly built literals whose element
+   kind the emitter proved statically: all-bool -> BOOLB bytes, all-int ->
+   PACKED i64, all-double -> F64 raw words. Single O(n) scan; leaves the
+   array untouched when elements are mixed or non-scalar. */
+aval arr_try_scalar(aval v) {
+    AObj *o = obj_of(v);
+    if (!o || o->type != T_LIST) return v;
+    AArr *a = (AArr *)o;
+    if (arr_packed(a) || arr_boolb(a) || (a->flags & ARR_F_F64) ||
+        !a->items || a->h.len == 0)
+        return v;
+    uint64_t n = a->h.len;
+    int all_bool = 1, all_int = 1, all_dbl = 1;
+    for (uint64_t i = 0; i < n; ++i) {
+        aval e = a->items[i];
+        if (e != A_TRUE && e != A_FALSE) all_bool = 0;
+        if (!is_int_val(e)) all_int = 0;
+        if (!a_is_double(e)) all_dbl = 0;
+        if (!all_bool && !all_int && !all_dbl) return v;
+    }
+    if (all_bool) {
+        uint8_t *bb = (uint8_t *)xmalloc((size_t)n);
+        for (uint64_t i = 0; i < n; ++i) bb[i] = (a->items[i] == A_TRUE) ? 1 : 0;
+        free(a->items);
+        a->items = NULL;
+        a->iitems = (int64_t *)bb;
+        arr_iitems_raw(a);
+        a->flags |= ARR_F_BOOLB;
+    } else if (all_int) {
+        arr_to_packed(a);
+    } else if (all_dbl) {
+        arr_f64_mark(a);   /* items stays avals; flag marks raw-double bits */
+    }
+    return v;
+}
+
 aval arr_elem(const AArr *a, uint64_t i) {
     if (arr_boolb(a))
         return ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;

@@ -9,6 +9,8 @@
 
 from "ndarray.astra" import NDArray
 from "ndarray.astra" import _shape_size
+from "ndarray.astra" import zeros, ones, empty, full
+from math import pow as _npow, log as _nlog, exp as _nexp
 
 # --- copy ---------------------------------------------------------------------
 
@@ -184,3 +186,226 @@ fn mgrid(shape: [i64]) -> NDArray:
             data[axis * total + ax] = tc[axis]
             ax = ax + 1
     return NDArray(data, outshape)
+
+# --- NumPy 2.x aliases: array / asarray / asanyarray ------------------------------
+# NumPy names its universal constructor `array`/`asarray` and infers rank from
+# the literal. A has no runtime tag for list nesting depth (type() reports
+# "array" for every list), so rank is carried by the parameter type: the
+# 2-D/3-D/1-D entry points share NumPy's names with an explicit rank suffix.
+# Use `array` for the common 2-D nested literal, `array_flat` for 1-D.
+
+fn array(rows: [[f64]]) -> NDArray:
+    # np.array(<2-D literal>)
+    return asarray_list(rows)
+
+fn array_flat(xs: [f64]) -> NDArray:
+    # np.array(<1-D literal>)
+    return asarray_flat(xs)
+
+fn array_nested3(cubes: [[[f64]]]) -> NDArray:
+    # np.array(<3-D literal>)
+    return asarray_nested3(cubes)
+
+fn asarray(a: NDArray) -> NDArray:
+    # np.asarray: no copy when the input already is an NDArray.
+    return a
+
+fn asanyarray(a: NDArray) -> NDArray:
+    # subclasses are not modelled, so asanyarray is exactly asarray
+    return a
+
+# --- asarray_chkfinite ------------------------------------------------------------
+
+fn _chkfinite(name: str, a: NDArray) -> bool:
+    i = 0
+    n = len(a.data)
+    while i < n:
+        v = a.data[i]
+        # nan: v != v; inf: v * 0.0 is nan. Neither is allowed.
+        if v != v or v * 0.0 != 0.0:
+            panic(name + ": array must not contain infs or NaNs")
+            return false
+        i = i + 1
+    return true
+
+fn asarray_chkfinite(a: NDArray) -> NDArray:
+    # np.asarray_chkfinite: like asarray but panics on inf/nan.
+    _chkfinite("asarray_chkfinite", a)
+    return a
+
+fn asarray_chkfinite_flat(xs: [f64]) -> NDArray:
+    a = asarray_flat(xs)
+    _chkfinite("asarray_chkfinite", a)
+    return a
+
+fn asarray_chkfinite_list(rows: [[f64]]) -> NDArray:
+    a = asarray_list(rows)
+    _chkfinite("asarray_chkfinite", a)
+    return a
+
+fn asfortranarray(a: NDArray) -> NDArray:
+    # column-major storage is not modelled (every NDArray is C-contiguous), so
+    # this is a deep copy — same deviation as ascontiguousarray.
+    return copy(a)
+
+# --- *_like constructors ----------------------------------------------------------
+
+fn zeros_like(a: NDArray) -> NDArray:
+    # np.zeros_like; dtype is always f64 here, so only the shape is inherited
+    return zeros(a.shape)
+
+fn ones_like(a: NDArray) -> NDArray:
+    return ones(a.shape)
+
+fn empty_like(a: NDArray) -> NDArray:
+    # np.empty_like leaves the buffer uninitialised; A allocates zeroed
+    # buffers, so this is zeros_like (documented deviation: reproducible).
+    return empty(a.shape)
+
+fn full_like(a: NDArray, v: f64) -> NDArray:
+    return full(a.shape, v)
+
+# --- logspace / geomspace ---------------------------------------------------------
+
+fn logspace(start: f64, stop: f64, num: i64 = 50, base: f64 = 10.0) -> NDArray:
+    # np.logspace: `num` points from base**start to base**stop, endpoints
+    # included, evenly spaced in the exponent.
+    if num <= 0:
+        return NDArray([], [0])
+    data = []
+    if num == 1:
+        data.append(_npow(base, start))
+        return NDArray(data, [1])
+    step = (stop - start) / (num - 1 + 0.0)
+    i = 0
+    while i < num:
+        data.append(_npow(base, start + step * (i + 0.0)))
+        i = i + 1
+    return NDArray(data, [num])
+
+fn geomspace(start: f64, stop: f64, num: i64 = 50) -> NDArray:
+    # np.geomspace: `num` points spaced evenly in log space; start/stop must
+    # be the same sign and nonzero (NumPy raises; A panics).
+    if num <= 0:
+        return NDArray([], [0])
+    neg = false
+    a = start
+    b = stop
+    if a < 0.0 and b < 0.0:
+        neg = true
+        a = 0.0 - a
+        b = 0.0 - b
+    if a <= 0.0 or b <= 0.0:
+        panic("geomspace: start and stop must be the same sign and nonzero")
+        return NDArray([], [0])
+    la = _nlog(a)
+    lb = _nlog(b)
+    data = []
+    if num == 1:
+        v = _nexp(la)
+        if neg: v = 0.0 - v
+        data.append(v)
+        return NDArray(data, [1])
+    step = (lb - la) / (num - 1 + 0.0)
+    i = 0
+    while i < num:
+        v = _nexp(la + step * (i + 0.0))
+        if neg: v = 0.0 - v
+        data.append(v)
+        i = i + 1
+    return NDArray(data, [num])
+
+# --- diagflat / tri / vander -----------------------------------------------------
+
+fn diagflat(a: NDArray) -> NDArray:
+    # np.diagflat: flatten the input, then place it on the diagonal of a
+    # square matrix.
+    n = len(a.data)
+    data = []
+    total = n * n
+    i = 0
+    while i < total:
+        data.append(0.0)
+        i = i + 1
+    i = 0
+    while i < n:
+        data[i * n + i] = a.data[i]
+        i = i + 1
+    return NDArray(data, [n, n])
+
+fn diagflat_flat(xs: [f64]) -> NDArray:
+    return diagflat(asarray_flat(xs))
+
+fn tri(N: i64, M: i64 = -1, k: i64 = 0) -> NDArray:
+    # np.tri: 1s at and below the k-th diagonal, 0s above.
+    cols = M
+    if cols < 0:
+        cols = N
+    if N <= 0 or cols <= 0:
+        return NDArray([], [N if N > 0 else 0, cols if cols > 0 else 0])
+    data = []
+    i = 0
+    while i < N:
+        j = 0
+        while j < cols:
+            if j <= i + k:
+                data.append(1.0)
+            else:
+                data.append(0.0)
+            j = j + 1
+        i = i + 1
+    return NDArray(data, [N, cols])
+
+fn vander(x: NDArray, N: i64 = -1, increasing: bool = false) -> NDArray:
+    # np.vander: Vandermonde matrix of a 1-D x; columns are descending powers
+    # x**(N-1) ... x**0, or ascending when increasing=true.
+    n = len(x.data)
+    cols = N
+    if cols < 0:
+        cols = n
+    if n == 0 or cols <= 0:
+        return NDArray([], [n, cols if cols > 0 else 0])
+    data = []
+    i = 0
+    while i < n:
+        j = 0
+        while j < cols:
+            e = cols - 1 - j
+            if increasing:
+                e = j
+            v = 1.0
+            t = 0
+            while t < e:
+                v = v * x.data[i]
+                t = t + 1
+            data.append(v)
+            j = j + 1
+        i = i + 1
+    return NDArray(data, [n, cols])
+
+# --- fromiter / fromfunction -----------------------------------------------------
+
+fn fromiter(xs: [f64], count: i64 = -1) -> NDArray:
+    # np.fromiter: build a 1-D array from an iterator; `count` truncates
+    # (-1 = take everything).
+    n = len(xs)
+    if count >= 0 and count < n:
+        n = count
+    data = []
+    i = 0
+    while i < n:
+        data.append(xs[i])
+        i = i + 1
+    return NDArray(data, [n])
+
+fn fromfunction(f: fn(i64) -> f64, shape: [i64]) -> NDArray:
+    # np.fromfunction: build an array by calling `f` once per element. NumPy
+    # passes index *arrays*; A passes the flat C-order index (documented
+    # deviation) so the callback stays a plain i64 -> f64 function.
+    n = _shape_size(shape)
+    data = []
+    i = 0
+    while i < n:
+        data.append(f(i))
+        i = i + 1
+    return NDArray(data, shape)

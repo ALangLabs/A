@@ -1,0 +1,52 @@
+# `(a, b) = f(x)` must ASSIGN when a and b already exist.
+# Regression: the destructure statement created a fresh binding in the
+# innermost scope, so a destructuring update inside a loop body was silently
+# dropped and the variables kept their initial values.
+fn pair(x: f64) -> (f64, f64):
+    return (x * 2.0, x * 3.0)
+
+fn outside_loop() -> (f64, f64):
+    a = 0.0
+    b = 0.0
+    (a, b) = pair(5.0)
+    return (a, b)
+
+fn in_loop() -> (f64, f64):
+    a = 0.0
+    b = 0.0
+    i = 0
+    while i < 3:
+        (a, b) = pair(5.0)
+        i = i + 1
+    return (a, b)
+
+fn self_referencing() -> (f64, f64):
+    a = 1.0
+    b = 1.0
+    i = 0
+    while i < 3:
+        (a, b) = pair(a + i + 0.0)
+        i = i + 1
+    return (a, b)
+
+fn fresh_in_loop() -> f64:
+    total = 0.0
+    i = 0
+    while i < 3:
+        (x, y) = pair(1.0 + i + 0.0)
+        total = total + x
+        i = i + 1
+    return total
+
+# typed bindings must survive the assignment (f64 slots, not aval words)
+fn typed_rebind() -> f64:
+    lo = 0.0
+    hi = 0.0
+    (lo, hi) = pair(2.0)
+    return lo + hi
+
+print("outside loop:", outside_loop())
+print("in loop:", in_loop())
+print("self referencing:", self_referencing())
+print("fresh in loop:", fresh_in_loop())
+print("typed rebind:", typed_rebind())

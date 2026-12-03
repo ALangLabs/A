@@ -545,3 +545,14 @@ fn trim_zeros(a: NDArray) -> NDArray:
         for i in 0..block:
             data.append(a.data[base + i])
     return NDArray(data, newshape)
+
+# --- NumPy 2.x spelling: put / putmask -------------------------------------------
+
+fn put(a: NDArray, indices: [i64], values: [f64]) -> NDArray:
+    # np.put(a, ind, v): writes into the FLATTENED array, out-of-range panics
+    # (mode "raise"); `values` cycles when shorter than `indices`.
+    return put_flat(a, indices, values, "raise")
+
+fn putmask(a: NDArray, mask: [bool], values: [f64]) -> NDArray:
+    # np.putmask: like place(), values are cycled over the masked positions.
+    return place(a, mask, values)

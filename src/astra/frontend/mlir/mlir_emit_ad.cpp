@@ -656,6 +656,13 @@ class MlirDialectEmitter {
     }
     return nullptr;
   }
+  // const variant for analysis helpers (resolveCallFn): does a local/param
+  // binding shadow this name in the current function?
+  bool hasLocal(const std::string& name) const {
+    for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
+      if (it->find(name) != it->end()) return true;
+    return false;
+  }
   void bindLocal(const std::string& name, const std::string& aval) {
     std::string slot = allocaI64();
     store(slot, aval);
@@ -890,16 +897,40 @@ class MlirDialectEmitter {
   // always the safe direction. Use sites additionally require the Ident
   // to resolve to a module global (no local binding shadows it).
   std::unordered_map<std::string, std::string> cleanElemNames_;
+  // Per-body variant for fn-local arrays: a local can't be named outside
+  // its own body, so the escape/store-kind proof only needs that body's
+  // statements. Keyed by the FnDecl being emitted; synthetic contexts
+  // (lambdas, parfors, thunks) use throwaway FnDecls that never match.
+  std::unordered_map<const FnDecl*, std::unordered_map<std::string, std::string>>
+      cleanLocalElem_;
+  const FnDecl* curFnDecl_ = nullptr;
+
+  // Element-kind classifier shared by the clean-array proof and the
+  // use-site gate. "i64"/"f64" name the RUNTIME storage kind (packed i64 /
+  // raw-double word), not the semantic bit width — so any Int/Float maps
+  // regardless of bits. Still-unresolved numeric type variables count too:
+  // int/float literals infer as Var{Integer|Floating} and may never receive
+  // a concrete link, but their constraint already fixes the storage kind.
+  static std::string elemScalarKindOf(TypePtr t) {
+    if (!t) return "";
+    t = resolveType(t);
+    if (!t) return "";
+    switch (t->kind) {
+      case TypeKind::Bool: return "i1";
+      case TypeKind::Int: return "i64";
+      case TypeKind::Float: return "f64";
+      case TypeKind::Var:
+        if (t->constraint == Constraint::Integer) return "i64";
+        if (t->constraint == Constraint::Floating) return "f64";
+        return "";
+      default: return "";
+    }
+  }
 
   static std::string arrayElemKindOf(const TypePtr& t) {
     TypePtr r = resolveType(t);
     if (!r || r->kind != TypeKind::Array || !r->elem) return "";
-    TypePtr el = resolveType(r->elem);
-    if (!el) return "";
-    if (el->kind == TypeKind::Bool) return "i1";
-    if (el->kind == TypeKind::Int && el->bits == 64) return "i64";
-    if (el->kind == TypeKind::Float && el->bits == 64) return "f64";
-    return "";
+    return elemScalarKindOf(r->elem);
   }
 
   struct ElemArrScan {
@@ -908,9 +939,12 @@ class MlirDialectEmitter {
     std::unordered_map<std::string, std::vector<std::string>> storeKinds;
     std::unordered_set<std::string> bad;
     std::unordered_set<std::string> fields;
+    bool sawLambda = false;  // lambda captures every in-scope local by value
   };
 
   void elemScanPattern(const Pattern& p, ElemArrScan& sc) {
+    if (p.kind == Pattern::Kind::Binding && !p.name.empty())
+      sc.writes[p.name]++;  // match capture rebinds the name
     if (p.value) elemScanExpr(*p.value, false, sc);
     if (p.rangeStart) elemScanExpr(*p.rangeStart, false, sc);
     if (p.rangeEnd) elemScanExpr(*p.rangeEnd, false, sc);
@@ -1007,6 +1041,7 @@ class MlirDialectEmitter {
         return;
       }
       case ExprKind::Lambda:
+        sc.sawLambda = true;
         elemScanExpr(*static_cast<const LambdaExpr&>(e).body, false, sc);
         return;
       case ExprKind::Comprehension: {
@@ -1063,7 +1098,7 @@ class MlirDialectEmitter {
             if (a.binop != BinOp::Invalid) {
               sc.bad.insert(on);  // compound index store: result type unproven
             } else {
-              std::string vk = scalarKindOfT(a.value->inferredType);
+              std::string vk = elemScalarKindOf(a.value->inferredType);
               if (vk.empty()) sc.bad.insert(on);
               else sc.storeKinds[on].push_back(vk);
             }
@@ -1117,6 +1152,7 @@ class MlirDialectEmitter {
       }
       case StmtKind::For: {
         const ForStmt& f = static_cast<const ForStmt&>(s);
+        if (!f.var.empty()) sc.writes[f.var]++;  // loop var rebinds the name
         elemScanExpr(*f.iterable, false, sc);
         elemScanStmts(f.body, sc);
         return;
@@ -1126,10 +1162,21 @@ class MlirDialectEmitter {
         return;
       case StmtKind::FnDecl: case StmtKind::StructDecl:
       case StmtKind::TraitDecl: case StmtKind::ImplDecl:
-      case StmtKind::TypeAlias: case StmtKind::Import:
-      case StmtKind::FromImport: case StmtKind::Break:
+      case StmtKind::TypeAlias: case StmtKind::Break:
       case StmtKind::Continue:
         return;  // fn/method bodies are scanned via fnDecls_/methodFns_
+      case StmtKind::Import: {
+        const ImportStmt& im = static_cast<const ImportStmt&>(s);
+        if (!im.alias.empty()) sc.bad.insert(im.alias);
+        else if (!im.bareName.empty()) sc.bad.insert(im.bareName);
+        return;
+      }
+      case StmtKind::FromImport: {
+        const FromImportStmt& fi = static_cast<const FromImportStmt&>(s);
+        for (const auto& it : fi.items)
+          sc.bad.insert(it.alias.empty() ? it.name : it.alias);
+        return;
+      }
       case StmtKind::EnumDecl: {
         const EnumDecl& en = static_cast<const EnumDecl&>(s);
         for (const EnumVariant& v : en.variants)
@@ -1173,6 +1220,40 @@ class MlirDialectEmitter {
           if (vk != ek) { ok = false; break; }
       if (ok) cleanElemNames_[name] = ek;
     }
+    // Per-body proofs for fn-local arrays. A body's local `xs` is only
+    // visible inside that body, so a fresh scan of just its statements is
+    // sufficient — PROVIDED the body contains no lambda: evalLambda captures
+    // every in-scope local's aval into the closure env unconditionally, and
+    // an escaping closure could mutate the array invisibly to the scan.
+    cleanLocalElem_.clear();
+    auto scanBody = [&](const FnDecl* fn) {
+      if (!fn || fn->body.empty()) return;
+      ElemArrScan ls;
+      elemScanStmts(fn->body, ls);
+      if (ls.sawLambda) return;
+      // Params are bound before the body runs: a param reassigned exactly
+      // once still exposes the caller's value to earlier uses, so param
+      // names can never qualify as clean locals.
+      std::unordered_set<std::string> pnames;
+      for (const ParamDecl& pr : fn->params) pnames.insert(pr.name);
+      for (const auto& kv : ls.writes) {
+        const std::string& name = kv.first;
+        if (kv.second != 1 || pnames.count(name)) continue;
+        auto ekit = ls.initEk.find(name);
+        if (ekit == ls.initEk.end() || ekit->second.empty()) continue;
+        if (ls.bad.count(name) || ls.fields.count(name)) continue;
+        const std::string& ek = ekit->second;
+        bool ok = true;
+        auto sk = ls.storeKinds.find(name);
+        if (sk != ls.storeKinds.end())
+          for (const std::string& vk : sk->second)
+            if (vk != ek) { ok = false; break; }
+        if (ok) cleanLocalElem_[fn][name] = ek;
+      }
+    };
+    for (const auto& p : fnDecls_) scanBody(p.first);
+    for (const auto& p : methodFns_) scanBody(p.first);
+    if (entry_) scanBody(entry_);
   }
 
   // ---- module/function collection ----------------------------------------------
@@ -1468,6 +1549,7 @@ class MlirDialectEmitter {
   // ---- functions ------------------------------------------------------------------
   void beginFunction(const std::string& sym, const FnDecl* fn) {
     curModuleId_ = fn->moduleId;
+    curFnDecl_ = fn;
     curFnName_ = (fn && !fn->name.empty()) ? fn->name : sym;
     curFnFile_ = (fn && fn->moduleId >= 0 &&
                   fn->moduleId < (int)graph_.modules.size())
@@ -2465,24 +2547,31 @@ class MlirDialectEmitter {
       fn_ << "  llvm.br ^" << ldone << "\n";
     }
     // unpacked: reject F64 lists and pointer values (region barrier),
-    // else items @16 store val raw.
+    // else items @16 store val raw. An f64-typed value IS the raw-double
+    // aval F64 items hold, so it may store into F64 lists directly (the
+    // all-doubles invariant is preserved); every other kind must
+    // materialize via a_setitem to clear ARR_F_F64.
     fn_ << "^" << lunp << "(" << isu << ": i64):\n";
     {
       std::string val = boxToAval(vt);
-      // reload flags (same address as before the branch)
-      std::string fl2 = objField(op, 32);
-      std::string fv2 = ld(fl2, "i32");
-      std::string f4b = nv(), fzb = nv();
-      fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
-      fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
-      std::string ff = nv(), ffb = nv();
-      fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
-      fn_ << "  " << ffb << " = llvm.icmp \"ne\" " << ff << ", " << fzb
-          << " : i32\n";
       std::string vptr = isPtrAval(val);
       std::string lstor = nl(), lchk = nl();
-      fn_ << "  llvm.cond_br " << ffb << ", ^" << lslow << ", ^" << lchk
-          << "\n";
+      if (vt.kind == "f64") {
+        fn_ << "  llvm.br ^" << lchk << "\n";
+      } else {
+        // reload flags (same address as before the branch)
+        std::string fl2 = objField(op, 32);
+        std::string fv2 = ld(fl2, "i32");
+        std::string f4b = nv(), fzb = nv();
+        fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
+        fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
+        std::string ff = nv(), ffb = nv();
+        fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
+        fn_ << "  " << ffb << " = llvm.icmp \"ne\" " << ff << ", " << fzb
+            << " : i32\n";
+        fn_ << "  llvm.cond_br " << ffb << ", ^" << lslow << ", ^" << lchk
+            << "\n";
+      }
       fn_ << "^" << lchk << ":\n";
       fn_ << "  llvm.cond_br " << vptr << ", ^" << lslow << ", ^" << lstor
           << "\n";
@@ -2835,6 +2924,8 @@ class MlirDialectEmitter {
     if (!c.callee || c.callee->kind != ExprKind::Ident) return nullptr;
     const std::string& name = static_cast<const IdentExpr&>(*c.callee).name;
     if (name == "cast") return nullptr;
+    // A local/param binding shadows any same-named function declaration.
+    if (hasLocal(name)) return nullptr;
     auto fn = fnCnames_.find(name);
     if (fn == fnCnames_.end()) return nullptr;
     auto fit = fnByCname_.find(fn->second);
@@ -2995,6 +3086,7 @@ class MlirDialectEmitter {
                           const std::vector<std::string>& pkinds,
                           const std::string& retkind) {
     curModuleId_ = fn->moduleId;
+    curFnDecl_ = fn;
     curFnName_ = (!fn->name.empty()) ? fn->name : sym;
     curFnFile_ = (fn->moduleId >= 0 && fn->moduleId < (int)graph_.modules.size())
                      ? graph_.at(fn->moduleId).path
@@ -3357,7 +3449,9 @@ class MlirDialectEmitter {
       bool svf = inFnBody_; inFnBody_ = true;
       bool sve = inEntryBody_; inEntryBody_ = true;
       int svm = curModuleId_; curModuleId_ = entry_->moduleId;
+      const FnDecl* scdf = curFnDecl_; curFnDecl_ = entry_;
       emitStatements(entry_->body);
+      curFnDecl_ = scdf;
       curModuleId_ = svm; inFnBody_ = svf; inEntryBody_ = sve;
     }
     endFunction();
@@ -3552,7 +3646,12 @@ class MlirDialectEmitter {
         std::string v = evalExpr(*d.value);
         for (size_t i = 0; i < d.names.size(); ++i) {
           if (d.names[i] == "_") continue;
-          bindLocal(d.names[i], emitIndexGet(v, avalInt((std::int64_t)i)));
+          std::string elem = emitIndexGet(v, avalInt((std::int64_t)i));
+          // Rebinding an existing name must ASSIGN it: bindLocal() would
+          // create a fresh slot in the innermost scope, so `(a, b) = f(x)`
+          // inside a loop body silently left the outer a/b untouched.
+          if (lookup(d.names[i])) storeBinding(d.names[i], elem);
+          else bindLocal(d.names[i], elem);
         }
         break;
       }
@@ -4201,6 +4300,11 @@ class MlirDialectEmitter {
           std::string ev = evalExpr(*el);
           callI64("a_list_append", {list, ev});  // in-place; returns A_NONE
         }
+        // Proven scalar element kind: densify storage once (boolb bytes /
+        // packed i64 / F64 raw words). arr_try_scalar re-verifies at
+        // runtime, so a wrong guess can only cost the scan.
+        if (!arrayElemKindOf(al.inferredType).empty())
+          callI64("arr_try_scalar", {list});
         return list;
       }
       case ExprKind::Tuple: {
@@ -4331,18 +4435,13 @@ class MlirDialectEmitter {
   }
 
   // Sema-proven element kind of `x[i]`'s object: "i1"/"i64"/"f64" for
-  // Array{Bool|Int64|Float64}, "" otherwise (untyped/dynamic/other kinds
+  // scalar-element arrays, "" otherwise (untyped/dynamic/other kinds
   // keep the aval path).
   std::string indexElemKind(const Expr* obj) {
     if (!obj || !obj->inferredType) return "";
     TypePtr t = resolveType(obj->inferredType);
     if (!t || t->kind != TypeKind::Array || !t->elem) return "";
-    TypePtr el = resolveType(t->elem);
-    if (!el) return "";
-    if (el->kind == TypeKind::Bool) return "i1";
-    if (el->kind == TypeKind::Int && el->bits == 64) return "i64";
-    if (el->kind == TypeKind::Float && el->bits == 64) return "f64";
-    return "";
+    return elemScalarKindOf(t->elem);
   }
 
   // `x[i]` with a proven element kind and an i64 index: emits the raw
@@ -4358,12 +4457,23 @@ class MlirDialectEmitter {
     // are not runtime-enforced.
     if (ix.object->kind != ExprKind::Ident) return {"", ""};
     const std::string& nm = static_cast<const IdentExpr&>(*ix.object).name;
-    if (lookup(nm)) return {"", ""};
-    if (globalSymFor(nm).empty()) return {"", ""};
     std::string ek = indexElemKind(ix.object.get());
     if (ek.empty()) return {"", ""};
-    auto ci = cleanElemNames_.find(nm);
-    if (ci == cleanElemNames_.end() || ci->second != ek) return {"", ""};
+    if (lookup(nm)) {
+      // Local binding: the per-body proof for the fn being emitted must
+      // cover this name with the same element kind. Synthetic emission
+      // contexts (lambdas/parfors/thunks) run under throwaway FnDecls
+      // that never match, so they always take the aval path.
+      if (!curFnDecl_) return {"", ""};
+      auto fit = cleanLocalElem_.find(curFnDecl_);
+      if (fit == cleanLocalElem_.end()) return {"", ""};
+      auto li = fit->second.find(nm);
+      if (li == fit->second.end() || li->second != ek) return {"", ""};
+    } else {
+      if (globalSymFor(nm).empty()) return {"", ""};
+      auto ci = cleanElemNames_.find(nm);
+      if (ci == cleanElemNames_.end() || ci->second != ek) return {"", ""};
+    }
     std::string obj = evalExpr(*ix.object);
     if (failed_) return {"", "aval"};
     TypedVal it = evalExprT(*ix.index);
@@ -4391,6 +4501,11 @@ class MlirDialectEmitter {
       // `cast` is a parser-desugared pseudo-call handled specially by
       // evalCall; never route it through the typed ABI.
       if (cid.name == "cast") return {"", ""};
+      // A local/param binding shadows any same-named function declaration.
+      // Without this, `fn g(f: fn(f64) -> f64, v: f64) -> f64: return f(v)`
+      // silently called the module-level `f` through the typed ABI whenever
+      // its signature happened to match (wrong results, no diagnostic).
+      if (lookup(cid.name)) return {"", ""};
       auto fn = fnCnames_.find(cid.name);
       if (fn == fnCnames_.end()) return {"", ""};
       auto fit = fnByCname_.find(fn->second);
@@ -5200,6 +5315,8 @@ class MlirDialectEmitter {
     fn_ << "^" << lend << ":\n";
     terminated_ = false;
     (void)doAppend;
+    if (!cp.isSet && !arrayElemKindOf(cp.inferredType).empty())
+      acc = callI64("arr_try_scalar", {acc});
     return acc;
   }
 
@@ -5455,7 +5572,12 @@ class MlirDialectEmitter {
     if (b.op == "or" || b.op == "||" || b.binop == BinOp::Or)
       return logicExpr(*b.lhs, *b.rhs, false);
     if (b.binop == BinOp::Coalesce) return coalesceExpr(*b.lhs, *b.rhs);
-    return emitBinOp(b.binop, evalExpr(*b.lhs), evalExpr(*b.rhs), b.opSpan);
+    std::string r = emitBinOp(b.binop, evalExpr(*b.lhs), evalExpr(*b.rhs), b.opSpan);
+    // `[scalar] * n` list repeats: densify the fresh list's storage when
+    // Sema proved the element kind (runtime re-verifies homogeneity).
+    if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty())
+      r = callI64("arr_try_scalar", {r});
+    return r;
   }
 
   // `l ?? r`: l is None -> r, else a_unwrap(l) (Some/Ok payload or l itself)
@@ -6353,6 +6475,15 @@ class MlirDialectEmitter {
         int bid = builtinIdForBuiltin(c.builtinId);
         if (bid >= 0) return callBuiltin(bid, evalArgs());
       }
+      // A local, param, or module-level binding shadows from-imported names,
+      // builtin aliases, and same-named functions from other modules. This
+      // must run first: `f` imported by some other module (e.g. randomgen's
+      // Fisher-Snedecor `f`) used to capture calls to a local `f`.
+      {
+        bool isG = false;
+        std::string fv = bindingValue(id.name, isG);
+        if (!fv.empty()) return callValue(fv, evalArgs());
+      }
       auto ama = aModuleFnAliases_.find(id.name);
       if (ama != aModuleFnAliases_.end()) {
         auto cit = fnDeclCnames_.find(ama->second);
@@ -6367,10 +6498,6 @@ class MlirDialectEmitter {
         int bid = builtinRuntimeId(ba->second);
         if (bid >= 0) return callBuiltin(bid, evalArgs());
       }
-      // locals/globals shadow same-named fns from other modules
-      bool isG = false;
-      std::string fv = bindingValue(id.name, isG);
-      if (!fv.empty()) return callValue(fv, evalArgs());
       auto fn = fnCnames_.find(id.name);
       if (fn != fnCnames_.end()) {
         auto fit = fnByCname_.find(fn->second);

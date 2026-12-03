@@ -31,9 +31,11 @@
   <h2>Reports</h2>
   <a class="card" href="reports/stdmath-vs-numpy.html">
     <div class="t">A <code>std.math</code> vs NumPy 2.x</div>
-    <div class="d">API-surface parity by routine group (438 A exports, 248/317 of the curated
-      NumPy namespace), verified runtime results, and the real gaps: unexported
-      <code>svd</code>/<code>qr</code>/<code>eig</code>/FFT, f64-only storage, NumPy 2.0 name drift.</div>
+    <div class="d">API-surface parity by routine group (524 A exports, 316/317 of the curated
+      NumPy namespace — only <code>where</code> is unexpressible, it is a keyword), verified
+      runtime results, the two silent-wrong-result codegen bugs found while building it, and
+      the deliberate deviations: f64-only storage, static typing instead of
+      <code>array_like</code>, accuracy caveats.</div>
     <div class="p">reports/stdmath-vs-numpy.html</div>
   </a>
 </div>

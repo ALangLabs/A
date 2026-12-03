@@ -1043,3 +1043,161 @@ fn unique_sorted(a: NDArray) -> NDArray:
             prev = v
             have_prev = true
     return NDArray(data, [len(data)])
+
+# --- NumPy 2.x spelling: size / shape / broadcast_shapes -------------------------
+
+fn size(a: NDArray) -> i64:
+    # np.size(a) with axis=None -> total number of elements
+    return _shape_size(a.shape)
+
+fn shape(a: NDArray) -> [i64]:
+    # np.shape(a) -> tuple of extents (a copy, so mutating it is safe)
+    out = []
+    for d in a.shape:
+        out.append(d)
+    return out
+
+fn broadcast_shapes(shapes: [[i64]]) -> [i64]:
+    # np.broadcast_shapes(*shapes); A has no varargs, so pass a list
+    return broadcast_shapes_list(shapes)
+
+# --- pad -------------------------------------------------------------------------
+
+fn pad(a: NDArray, pad_width: i64, value: f64 = 0.0) -> NDArray:
+    # np.pad(a, w, mode="constant", constant_values=v): the same width on
+    # every side; for per-axis widths use pad_axis.
+    if pad_width < 0:
+        panic("pad: pad_width must be >= 0")
+    nd = len(a.shape)
+    if pad_width == 0:
+        return copy(a)
+    if nd == 1:
+        n = a.shape[0]
+        out = []
+        i = 0
+        while i < pad_width:
+            out.append(value)
+            i = i + 1
+        i = 0
+        while i < n:
+            out.append(a.data[i])
+            i = i + 1
+        i = 0
+        while i < pad_width:
+            out.append(value)
+            i = i + 1
+        return NDArray(out, [n + 2 * pad_width])
+    if nd == 2:
+        rows = a.shape[0]
+        cols = a.shape[1]
+        nrows = rows + 2 * pad_width
+        ncols = cols + 2 * pad_width
+        out = []
+        i = 0
+        while i < nrows * ncols:
+            out.append(value)
+            i = i + 1
+        i = 0
+        while i < rows:
+            j = 0
+            while j < cols:
+                out[(i + pad_width) * ncols + j + pad_width] = a.data[i * cols + j]
+                j = j + 1
+            i = i + 1
+        return NDArray(out, [nrows, ncols])
+    panic("pad: only 1-D/2-D supported")
+    return NDArray([], [0])
+
+fn pad_axis(a: NDArray, before: [i64], after: [i64], value: f64 = 0.0) -> NDArray:
+    # np.pad(a, [(b0, a0), (b1, a1), ...]): per-axis constant padding, 1-D/2-D.
+    nd = len(a.shape)
+    if nd == 1:
+        b = 0
+        af = 0
+        if len(before) > 0:
+            b = before[0]
+        if len(after) > 0:
+            af = after[0]
+        n = a.shape[0]
+        out = []
+        i = 0
+        while i < b:
+            out.append(value)
+            i = i + 1
+        i = 0
+        while i < n:
+            out.append(a.data[i])
+            i = i + 1
+        i = 0
+        while i < af:
+            out.append(value)
+            i = i + 1
+        return NDArray(out, [b + n + af])
+    if nd == 2:
+        rows = a.shape[0]
+        cols = a.shape[1]
+        b0 = 0
+        b1 = 0
+        a0 = 0
+        a1 = 0
+        if len(before) > 0:
+            b0 = before[0]
+        if len(before) > 1:
+            b1 = before[1]
+        if len(after) > 0:
+            a0 = after[0]
+        if len(after) > 1:
+            a1 = after[1]
+        nrows = b0 + rows + a0
+        ncols = b1 + cols + a1
+        out = []
+        i = 0
+        while i < nrows * ncols:
+            out.append(value)
+            i = i + 1
+        i = 0
+        while i < rows:
+            j = 0
+            while j < cols:
+                out[(i + b0) * ncols + j + b1] = a.data[i * cols + j]
+                j = j + 1
+            i = i + 1
+        return NDArray(out, [nrows, ncols])
+    panic("pad_axis: only 1-D/2-D supported")
+    return NDArray([], [0])
+
+# --- resize / block ---------------------------------------------------------------
+
+fn resize(a: NDArray, newshape: [i64]) -> NDArray:
+    # np.resize: the data repeats cyclically when growing and truncates when
+    # shrinking (this is np.resize, NOT ndarray.resize which zero-fills).
+    n = _shape_size(newshape)
+    m = len(a.data)
+    if n <= 0:
+        return NDArray([], newshape)
+    data = []
+    if m == 0:
+        i = 0
+        while i < n:
+            data.append(0.0)
+            i = i + 1
+        return NDArray(data, newshape)
+    i = 0
+    while i < n:
+        data.append(a.data[i % m])
+        i = i + 1
+    return NDArray(data, newshape)
+
+fn block(arrays: [[NDArray]]) -> NDArray:
+    # np.block for a rectangular grid of 2-D blocks: concatenate each row of
+    # blocks along axis 1, then stack the rows along axis 0. (NumPy also nests
+    # arbitrarily deep — pass pre-concatenated rows for that.)
+    nr = len(arrays)
+    if nr == 0:
+        return NDArray([], [])
+    rows = []
+    i = 0
+    while i < nr:
+        rows.append(concatenate(arrays[i], 1))
+        i = i + 1
+    return concatenate(rows, 0)

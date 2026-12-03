@@ -353,6 +353,7 @@ int arr_packed(const AArr *a);
 int arr_boolb(const AArr *a);
 void arr_ensure_aval(AArr *a);
 void arr_try_pack(AArr *a);
+aval arr_try_scalar(aval v);
 void arr_push_int(AArr *a, aval v);
 aval arr_elem(const AArr *a, uint64_t i);
 void arr_shrink(AArr *a);

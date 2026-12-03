@@ -1,0 +1,5 @@
+param shadows global: 9.0
+global via alias: 103.0
+local shadows builtin: 1004.0
+param shadows import: 25.0
+param shadows imported f: [1.0, 2.0, 3.0]

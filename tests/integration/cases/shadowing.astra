@@ -1,0 +1,39 @@
+# Local and parameter bindings must shadow same-named functions.
+# `import std:math` matters here: it brings randomgen's `f` (Fisher-Snedecor)
+# into the alias table, which used to capture every later call to a local `f`.
+import std:math
+
+
+# Regression: `f` is both a parameter and a module-level function (randomgen's
+# Fisher-Snedecor `f`), and the typed backend used to resolve the CALL to the
+# global whenever the signature happened to match — silently returning 103.0
+# instead of 9.0, with no diagnostic.
+fn f(x: f64) -> f64:
+    return x + 100.0
+
+fn sq(x: f64) -> f64:
+    return x * x
+
+fn apply_named(f: fn(f64) -> f64, v: f64) -> f64:
+    # `f` here is the parameter, not the global fn above
+    return f(v)
+
+print("param shadows global:", apply_named(sq, 3.0))
+
+# the global is still reachable through a different name
+alias = f
+print("global via alias:", alias(3.0))
+
+# a local fn value shadows a native builtin
+sqrt = fn(x: f64) => x + 1000.0
+print("local shadows builtin:", sqrt(4.0))
+
+# ... and a param shadows an imported module member of the same name
+fn apply_member(k: fn(f64) -> f64, v: f64) -> f64:
+    return k(v)
+
+print("param shadows import:", apply_member(sq, 5.0))
+
+# the same shape as np.array's fromfunction callback: the module-level `f`
+# from randomgen must not capture the parameter
+print("param shadows imported f:", math.fromfunction(fn(i) => i + 1.0, [3]).data)

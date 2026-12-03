@@ -1187,7 +1187,9 @@ class MlirEmitter {
         std::string v = evalExpr(*d.value);
         for (size_t i = 0; i < d.names.size(); ++i) {
           if (d.names[i] == "_") continue;
-          bindLocal(d.names[i], callI64("a_getitem", {v, avalInt((std::int64_t)i)}));
+          std::string elem = callI64("a_getitem", {v, avalInt((std::int64_t)i)});
+          if (lookup(d.names[i])) storeBinding(d.names[i], elem);
+          else bindLocal(d.names[i], elem);
         }
         break;
       }
@@ -2909,6 +2911,15 @@ class MlirEmitter {
         int bid = builtinIdForBuiltin(c.builtinId);
         if (bid >= 0) return callBuiltin(bid, evalArgs());
       }
+      // A local, param, or module-level binding shadows from-imported names,
+      // builtin aliases, and same-named functions from other modules. This
+      // must run first: `f` imported by some other module (e.g. randomgen's
+      // Fisher-Snedecor `f`) used to capture calls to a local `f`.
+      {
+        bool isG = false;
+        std::string fv = bindingValue(id.name, isG);
+        if (!fv.empty()) return callValue(fv, evalArgs());
+      }
       auto ama = aModuleFnAliases_.find(id.name);
       if (ama != aModuleFnAliases_.end()) {
         auto cit = fnDeclCnames_.find(ama->second);
@@ -2923,10 +2934,6 @@ class MlirEmitter {
         int bid = builtinRuntimeId(ba->second);
         if (bid >= 0) return callBuiltin(bid, evalArgs());
       }
-      // locals/globals shadow same-named fns from other modules
-      bool isG = false;
-      std::string fv = bindingValue(id.name, isG);
-      if (!fv.empty()) return callValue(fv, evalArgs());
       auto fn = fnCnames_.find(id.name);
       if (fn != fnCnames_.end()) {
         auto fit = fnByCname_.find(fn->second);

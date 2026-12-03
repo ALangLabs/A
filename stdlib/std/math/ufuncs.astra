@@ -1101,3 +1101,30 @@ fn nan_to_num_full(a: NDArray, nanv: f64, posinf: f64, neginf: f64) -> NDArray:
     # np.nan_to_num with explicit replacement values.
     d = _nan_to_num_map(a.data, nanv, posinf, neginf)
     return NDArray(d, a.shape)
+
+# --- NumPy 2.x aliases: true_divide / fabs ---------------------------------------
+
+fn true_divide(a: NDArray, b: NDArray) -> NDArray:
+    # np.true_divide == np.divide; A's only division is the f64 (true) one.
+    return divide(a, b)
+
+fn true_divide_scalar(a: NDArray, s: f64) -> NDArray:
+    return divide_scalar(a, s)
+
+fn rtrue_divide_scalar(s: f64, a: NDArray) -> NDArray:
+    return rdivide_scalar(s, a)
+
+fn fabs(x: any) -> any:
+    # np.fabs == np.absolute for real values. Dual dispatch: ufuncs.astra's
+    # own helpers call the scalar `fabs` (prelude), so this name has to keep
+    # working on f64 as well as on NDArray.
+    if isinstance(x, NDArray):
+        return absolute(x)
+    if x < 0.0:
+        return 0.0 - x
+    return x
+
+fn fabs_scalar(x: f64) -> f64:
+    if x < 0.0:
+        return 0.0 - x
+    return x

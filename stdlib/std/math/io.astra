@@ -381,3 +381,92 @@ fn save_text(fname: str, a: NDArray) -> str:
 fn load_text(fname: str) -> NDArray:
     """Alias of loadtxt."""
     return loadtxt(fname)
+
+# --- savez / savez_compressed -----------------------------------------------------
+
+fn savez(fname: str, names: [str], arrays: [NDArray]) -> str:
+    """np.savez equivalent in A's single-file *text* container:
+
+        # A-npz-text-v1
+        # n=<k>
+        # name=<name> shape=d0,d1,...
+        <one '%.17g' value per line, C order>
+        ... repeated per array
+
+    (NumPy writes a zip of .npy members; A keeps one readable text file.)
+    """
+    n = len(names)
+    if len(arrays) < n:
+        n = len(arrays)
+    parts = []
+    parts.append("# A-npz-text-v1")
+    parts.append("# n=" + str(n))
+    i = 0
+    while i < n:
+        dims = []
+        for d in arrays[i].shape:
+            dims.append(str(d))
+        parts.append("# name=" + names[i] + " shape=" + ",".join(dims))
+        for v in arrays[i].data:
+            parts.append("%.17g" % v)
+        i = i + 1
+    text = "\n".join(parts) + "\n"
+    write_file(fname, text)
+    return text
+
+fn savez_compressed(fname: str, names: [str], arrays: [NDArray]) -> str:
+    """np.savez_compressed: A's container is plain text of a fixed size, so
+    this writes the same bytes as savez (documented deviation: no deflate)."""
+    return savez(fname, names, arrays)
+
+fn loadz_names(fname: str) -> [str]:
+    """Member names of a savez() container, in file order."""
+    text = read_file(fname)
+    lines = text.split("\n")
+    if len(lines) < 1 or lines[0] != "# A-npz-text-v1":
+        panic("loadz: not an A-npz-text file")
+        return []
+    out = []
+    for ln in lines:
+        if ln.startswith("# name="):
+            rest = ln[7..]
+            eq = rest.find(" shape=")
+            if eq >= 0:
+                out.append(rest[0..eq])
+    return out
+
+fn loadz(fname: str) -> [NDArray]:
+    """Inverse of savez(): one NDArray per member, in the same order."""
+    text = read_file(fname)
+    lines = text.split("\n")
+    if len(lines) < 1 or lines[0] != "# A-npz-text-v1":
+        panic("loadz: not an A-npz-text file")
+        return []
+    out = []
+    cur_shape = []
+    cur_data = []
+    started = false
+    for ln in lines:
+        s = ln.strip()
+        if len(s) == 0:
+            continue
+        if s.startswith("# name="):
+            if started:
+                out.append(NDArray(cur_data, cur_shape))
+            rest = s[7..]
+            eq = rest.find(" shape=")
+            shapestr = ""
+            if eq >= 0:
+                shapestr = rest[eq + 7..]
+            cur_shape = _parse_i64_list(shapestr, ",")
+            cur_data = []
+            started = true
+            continue
+        if s.startswith("#"):
+            continue
+        if started:
+            for t in _tokens_of(s, " "):
+                cur_data.append(_token_float(t, true))
+    if started:
+        out.append(NDArray(cur_data, cur_shape))
+    return out

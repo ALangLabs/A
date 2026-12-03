@@ -306,3 +306,77 @@ Still open from that audit, in priority order: `array`/`asarray` (A needs
 `array_from_list`/`ndarray`), `*_like` constructors, `pad`/`put`/`resize`,
 `unique`/`where`/`searchsorted`/`nanmedian`, dtype storage other than f64, and
 the `trapz`/`in1d`/`row_stack` deprecation path.
+
+### Two silent-wrong-result codegen bugs (accuracy)
+
+Both produced *valid* programs with *wrong* numbers and no diagnostic, so they
+are the worst class of bug for an ML/Numerics language. Both are fixed in the
+MLIR emitters (`mlir_emit_ad.cpp` typed `a`-dialect path and `mlir_emit.cpp`
+boxed llvm-dialect path) and covered by runnable cases.
+
+1. **Parameters and locals did not shadow imports.** `evalCall`'s
+   ident-callee path consulted `aModuleFnAliases_` / `pyMemberAliases_` /
+   `builtinAliases_` *before* `bindingValue`, and `aModuleFnAliases_` is never
+   cleared per module, so any `from … import f` anywhere in the program leaked
+   the name globally. With `import std:math` loaded, randomgen's
+   Fisher-Snedecor `f` captured every call to a local/param named `f`:
+
+   ```a
+   fn f(x: f64) -> f64: return x + 100.0
+   fn g(f: fn(f64) -> f64, v: f64) -> f64: return f(v)
+   g(sq, 3.0)   # was 103.0, now 9.0
+   ```
+
+   The local/global check now runs first (matching `Sema::inferCall`, which
+   already resolved locals first — only codegen disagreed).
+   `tests/integration/cases/shadowing.astra`.
+
+2. **Destructuring to existing variables was dropped inside loops.**
+   `StmtKind::Destructure` always called `bindLocal`, which allocates a fresh
+   slot in the *innermost* scope. Inside a `while` body that slot lived in the
+   loop scope, so the enclosing variables never changed:
+
+   ```a
+   a = 0.0; b = 0.0
+   i = 0
+   while i < 3:
+       (a, b) = pair(5.0)   # silently a no-op for the outer a/b
+       i = i + 1
+   # was (0.0, 0.0), now (10.0, 15.0)
+   ```
+
+   An already-visible name is now assigned (`storeBinding`, which keeps typed
+   f64 slots typed) and only a genuinely new name is bound.
+   `tests/integration/cases/destructure_rebind.astra`.
+
+### NumPy parity tranche 2: 316/317 of the curated surface (parity, §2.3)
+
+Additive stdlib work, all reachable from `import std:math` alone (438 → 524
+package-root exports) and cross-checked against NumPy/scipy:
+
+- **creation**: `array`/`array_flat`/`array_nested3`, `asarray`, `asanyarray`,
+  `asarray_chkfinite(_flat/_list)`, `asfortranarray`, `zeros_like`,
+  `ones_like`, `empty_like`, `full_like`, `logspace`, `geomspace`, `diagflat`,
+  `tri`, `vander`, `fromiter`, `fromfunction` (flat C-order index callback —
+  NumPy passes index arrays; documented deviation).
+- **manipulation**: `stack`, `vstack`, `hstack`, `block`, `pad`, `pad_axis`,
+  `resize` (np.resize cyclic-repeat semantics), `put`, `putmask`,
+  `broadcast_arrays`, `broadcast_shapes`, `size`, `shape`.
+- **elementwise**: `true_divide` (+ scalar/rscalar) and `fabs`
+  (dual-dispatched: ufuncs.astra's own helpers call the scalar `fabs`, so the
+  NumPy name has to accept both f64 and NDArray).
+- **stats**: `unique` (sorted, flattened), `searchsorted` (binary search,
+  side=left/right), `nanmedian`, `nanargmin`, `nanargmax`.
+- **FFT**: `fftn`/`ifftn` (separable, stride-based axis transforms so it works
+  for any rank), `rfftn`/`irfftn` (Hermitian-symmetry expansion, `n` for the
+  reconstructed last extent) and the 2-D spellings `rfft2`/`irfft2`.
+- **IO**: `savez`, `savez_compressed` (same bytes — the container is text),
+  `loadz`, `loadz_names`.
+
+Remaining, by design: `where` (a keyword — `where_` is the spelling) and the
+documented deviations (`[f64]`-only storage, 1-D/2-D `pad`, dominant-pair
+`eig` for n>2, normal-equations `svd`, full-FFT `rfft`).
+
+Verified: `A_NO_CACHE=1 tests/integration/run_tests.sh build/a` → 164/164
+passed (uncached); ctest 6/6; every `stdlib/std/math/_check_*.astra` and
+`selftest.astra` pass.

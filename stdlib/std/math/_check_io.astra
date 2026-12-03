@@ -4,7 +4,7 @@
 # any failure (non-zero exit).
 
 from "ndarray.astra" import NDArray, array_from_list, array2string, zeros
-from "io.astra" import savetxt, loadtxt, loadtxt_delim, loadtxt_cols, fromstring, frombuffer, tofile, fromfile, genfromtxt, array_str, array_repr, tobytes, ndarray_to_bytes, save, load, save_text, load_text
+from "io.astra" import savetxt, loadtxt, loadtxt_delim, loadtxt_cols, fromstring, frombuffer, tofile, fromfile, genfromtxt, array_str, array_repr, tobytes, ndarray_to_bytes, save, load, save_text, load_text, savez, savez_compressed, loadz, loadz_names
 
 TMP = "/tmp/a_numpy_io_check"
 
@@ -155,7 +155,32 @@ entry main():
     stl = load_text(TMP + "_st.txt")
     all_ok = _assert_arr_eq("save_text/load_text", stl, [1.5, 2.25, -3.0, 4.0, 0.5, 6.125], [2, 3]) and all_ok
 
+    # savez / loadz: multi-array text container (np.savez analogue)
+    savez(TMP + "_z.npz", ["a", "v"], [a, v])
+    zn = loadz_names(TMP + "_z.npz")
+    okz = len(zn) == 2 and zn[0] == "a" and zn[1] == "v"
+    if okz:
+        print("ok   savez/loadz_names")
+    else:
+        print("FAIL savez/loadz_names got=" + str(zn))
+    all_ok = okz and all_ok
+    za = loadz(TMP + "_z.npz")
+    all_ok = _assert_arr_eq("savez/loadz[0]", za[0], [1.5, 2.25, -3.0, 4.0, 0.5, 6.125], [2, 3]) and all_ok
+    all_ok = _assert_arr_eq("savez/loadz[1]", za[1], [1.0, 2.5, -4.0], [3]) and all_ok
+    # savez_compressed writes the same bytes (documented: no deflate)
+    savez_compressed(TMP + "_zc.npz", ["a"], [a])
+    zc = read_file(TMP + "_zc.npz")
+    zp = read_file(TMP + "_z.npz")
+    okc = zc.startswith("# A-npz-text-v1")
+    if okc:
+        print("ok   savez_compressed")
+    else:
+        print("FAIL savez_compressed header")
+    all_ok = okc and all_ok
+
     # cleanup temp files
+    remove_file(TMP + "_z.npz")
+    remove_file(TMP + "_zc.npz")
     remove_file(TMP + "_2d.txt")
     remove_file(TMP + "_ws.txt")
     remove_file(TMP + "_1d.txt")
