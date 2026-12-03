@@ -151,10 +151,7 @@ StmtPtr Parser::parseFor() {
   for (std::size_t i = 0; i < names.size(); ++i) {
     auto idx = std::make_unique<IndexExpr>();
     idx->span = stmt->span;
-    auto obj = std::make_unique<IdentExpr>();
-    obj->name = "__for_unpack";
-    obj->span = stmt->span;
-    idx->object = std::move(obj);
+    idx->object = makeIdent("__for_unpack", stmt->span);
     auto lit = std::make_unique<IntLitExpr>();
     lit->value = static_cast<std::int64_t>(i);
     lit->span = stmt->span;
@@ -164,10 +161,7 @@ StmtPtr Parser::parseFor() {
     asg->op = "=";
     asg->binop = BinOp::Invalid;
     asg->opSpan = stmt->span;
-    auto tgt = std::make_unique<IdentExpr>();
-    tgt->name = names[i];
-    tgt->span = nameSpans[i];
-    asg->target = std::move(tgt);
+    asg->target = makeIdent(names[i], nameSpans[i]);
     asg->value = std::move(idx);
     pre.push_back(std::move(asg));
   }
@@ -234,12 +228,7 @@ StmtPtr Parser::parseDel() {
   expect(Tok::KwDel, "'del'");
   auto target = parseExpression();
   Span span = Span::join(start, previousSpan());
-  auto noneLit = [&]() {
-    auto n = std::make_unique<IdentExpr>();
-    n->name = "None";
-    n->span = span;
-    return n;
-  };
+  auto noneLit = [&]() { return makeIdent("None", span); };
   if (auto* idx = dynamic_cast<IndexExpr*>(target.get())) {
     // del xs[i]  ->  xs.remove_at(i)
     auto call = std::make_unique<CallExpr>();
@@ -390,10 +379,7 @@ StmtPtr Parser::parseSimpleStatement() {
         } else {
           s->target = std::move(chainTargets[i - 1]);
         }
-        auto src = std::make_unique<IdentExpr>();
-        src->name = names[i];
-        src->span = s->target->span;
-        s->value = std::move(src);
+        s->value = makeIdent(names[i], s->target->span);
         pendingStmts_.push_back(std::move(s));
       }
       expectNewline();

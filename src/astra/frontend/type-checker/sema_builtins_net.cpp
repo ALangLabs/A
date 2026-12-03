@@ -168,37 +168,18 @@ TypePtr Sema::checkBuiltinNet(const std::string& name, CallExpr& call) {
     return typeInt(64, true);
   }
 
-  if (name == "net_recv_body" || name == "net_recv_body_all") {
-    bool all = name == "net_recv_body_all";
-    std::size_t hi = all ? 2u : 3u;
-    if (call.args.size() < (all ? 1u : 2u) || call.args.size() > hi) {
-      builtinArityError(name, call, static_cast<int>(hi));
-      inferCallArgTypes(call);
-      return typeTuple({typeOptional(typeString()), typeBytes()});
-    }
-    requireInteger(inferExpr(*call.args[0].value), call.args[0].value->span,
-                   "The socket handle");
-    std::size_t prefixAt = all ? 1u : 2u;
-    if (!all)
-      requireInteger(inferExpr(*call.args[1].value), call.args[1].value->span,
-                     "The byte count");
-    if (call.args.size() > prefixAt) {
-      TypePtr pre = inferExpr(*call.args[prefixAt].value);
-      if (resolveType(pre)->kind != TypeKind::Bytes)
-        checkArgAgainst(*call.args[prefixAt].value, typeArray(typeInt(64, true)),
-                        "as the buffered body prefix");
-    }
-    return typeTuple({typeOptional(typeString()), typeBytes()});
-  }
-
-  if (name == "net_recv_buf" || name == "net_recv_buf_all") {
-    bool all = name == "net_recv_buf_all";
-    std::size_t lo = all ? 1u : 2u;
-    std::size_t hi = all ? 2u : 3u;
+  // net_recv_body/_all return (body, leftover); net_recv_buf/_all return
+  // just the Bytes payload. Arity and argument checks are identical.
+  if (name == "net_recv_body" || name == "net_recv_body_all" ||
+      name == "net_recv_buf" || name == "net_recv_buf_all") {
+    const bool all = name == "net_recv_body_all" || name == "net_recv_buf_all";
+    const bool body = name == "net_recv_body" || name == "net_recv_body_all";
+    const std::size_t lo = all ? 1u : 2u;
+    const std::size_t hi = all ? 2u : 3u;
     if (call.args.size() < lo || call.args.size() > hi) {
       builtinArityError(name, call, static_cast<int>(hi));
       inferCallArgTypes(call);
-      return typeBytes();
+      return body ? typeTuple({typeOptional(typeString()), typeBytes()}) : typeBytes();
     }
     requireInteger(inferExpr(*call.args[0].value), call.args[0].value->span,
                    "The socket handle");
@@ -212,10 +193,10 @@ TypePtr Sema::checkBuiltinNet(const std::string& name, CallExpr& call) {
         checkArgAgainst(*call.args[prefixAt].value, typeArray(typeInt(64, true)),
                         "as the buffered body prefix");
     }
-    return typeBytes();
+    return body ? typeTuple({typeOptional(typeString()), typeBytes()}) : typeBytes();
   }
 
-  if (name == "net_recv_exact") {
+  if (name == "net_recv_exact" || name == "net_recv_bytes") {
     if (call.args.size() != 2) {
       builtinArityError(name, call, 2);
       inferCallArgTypes(call);
@@ -224,20 +205,8 @@ TypePtr Sema::checkBuiltinNet(const std::string& name, CallExpr& call) {
     requireInteger(inferExpr(*call.args[0].value), call.args[0].value->span,
                    "The socket handle");
     requireInteger(inferExpr(*call.args[1].value), call.args[1].value->span,
-                   "The byte count");
-    return typeArray(typeInt(64, true));
-  }
-
-  if (name == "net_recv_bytes") {
-    if (call.args.size() != 2) {
-      builtinArityError(name, call, 2);
-      inferCallArgTypes(call);
-      return typeArray(typeInt(64, true));
-    }
-    requireInteger(inferExpr(*call.args[0].value), call.args[0].value->span,
-                   "The socket handle");
-    requireInteger(inferExpr(*call.args[1].value), call.args[1].value->span,
-                   "The maximum byte count");
+                   name == "net_recv_exact" ? "The byte count"
+                                            : "The maximum byte count");
     return typeArray(typeInt(64, true));
   }
 

@@ -123,14 +123,24 @@ std::string Analyzer::firstBorrower(const std::string& name, const std::string& 
     return {};
   }
 
-void Analyzer::requireNotBorrowed(const std::string& name, const std::string& action, Span span,
-                          const std::string& except) {
-    const std::string borrower = firstBorrower(name, except);
-    if (borrower.empty()) return;
+bool Analyzer::isSharedBorrow(const std::string& name) const {
+    auto kind = borrowKind_.find(name);
+    return kind != borrowKind_.end() && kind->second == BorrowKind::Shared;
+  }
+
+void Analyzer::reportBorrowConflict(const std::string& name, const std::string& action,
+                                    Span span, const std::string& borrower) const {
     sink_.error(span,
                 "Cannot " + action + " '" + name + "' while '" + borrower + "' borrows it.",
                 "Let '" + borrower +
                     "' go out of scope (or reassign it) before modifying the value's storage.");
+  }
+
+void Analyzer::requireNotBorrowed(const std::string& name, const std::string& action, Span span,
+                          const std::string& except) {
+    const std::string borrower = firstBorrower(name, except);
+    if (borrower.empty()) return;
+    reportBorrowConflict(name, action, span, borrower);
   }
 
 std::string Analyzer::firstSharedBorrower(const std::string& name,
@@ -149,10 +159,7 @@ void Analyzer::requireNotSharedBorrowed(const std::string& name, const std::stri
                                         Span span, const std::string& except) {
     const std::string borrower = firstSharedBorrower(name, except);
     if (borrower.empty()) return;
-    sink_.error(span,
-                "Cannot " + action + " '" + name + "' while '" + borrower + "' borrows it.",
-                "Let '" + borrower +
-                    "' go out of scope (or reassign it) before modifying the value's storage.");
+    reportBorrowConflict(name, action, span, borrower);
   }
 
 }  // namespace a::detail

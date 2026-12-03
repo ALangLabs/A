@@ -31,11 +31,11 @@
 #include <vector>
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/TargetRegistry.h"
-#include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/CodeGen.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/TargetSelect.h"
@@ -208,26 +208,9 @@ int prepareGpuOffload(mlir::ModuleOp module, const std::string& objPath,
   }
   level = std::max(0, std::min(3, level));
 
-  // Same opt pipeline as the host path.
-  {
-    llvm::PassBuilder pb;
-    llvm::LoopAnalysisManager lam;
-    llvm::FunctionAnalysisManager fam;
-    llvm::CGSCCAnalysisManager cgam;
-    llvm::ModuleAnalysisManager mam;
-    pb.registerLoopAnalyses(lam);
-    pb.registerFunctionAnalyses(fam);
-    pb.registerCGSCCAnalyses(cgam);
-    pb.registerModuleAnalyses(mam);
-    pb.crossRegisterProxies(lam, fam, cgam, mam);
-    llvm::ModulePassManager mpm =
-        pb.buildPerModuleDefaultPipeline(
-            level == 0   ? llvm::OptimizationLevel::O0
-            : level == 1 ? llvm::OptimizationLevel::O1
-            : level == 3 ? llvm::OptimizationLevel::O3
-                         : llvm::OptimizationLevel::O2);
-    mpm.run(*devLLVM, mam);
-  }
+  // Same opt pipeline as the host path (shared helper; no host
+  // target-cpu/features attrs — this is device code).
+  runOptPipeline(*devLLVM, level);
 
   const std::string cpu = deviceCPU(triple);
   std::string feats;

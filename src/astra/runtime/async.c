@@ -98,6 +98,7 @@ typedef struct AFib {
     int wait_fd;
     short wait_events;
     int wait_revents;        /* filled by scheduler before wake          */
+    int wait_slot;           /* pollfd index, set by the scheduler build */
     /* blocking-pool wait */
     void *job;               /* ABlockJob* (opaque here)                 */
     void *task_result;
@@ -524,6 +525,7 @@ int a_fib_wait_fd(int fd, short events, int64_t timeout_ms) {
     f->wait_fd = fd;
     f->wait_events = events;
     f->wait_revents = 0;
+    f->wait_slot = -1;
     f->wake_ms = timeout_ms >= 0 ? fib_now_ms() + timeout_ms : INT64_MAX;
     f->state = FIB_WAIT_FD;
     f->sp = (void *)__builtin_frame_address(0);
@@ -591,31 +593,42 @@ static void sched_run(void) {
         for (AFib *f = g_fibs; f; f = f->next_all)
             if (f->state == FIB_WAIT_FD) ++cap;
         struct pollfd *pfds = (struct pollfd *)malloc(cap * sizeof(struct pollfd));
-        AFib ***waiters = (AFib ***)malloc(cap * sizeof(AFib **));
         int np = 0;
+        int pipe_slot = -1;
         if (g_wake_pipe[0] >= 0) {
+            pipe_slot = np;
             pfds[np].fd = g_wake_pipe[0];
             pfds[np].events = POLLIN;
             pfds[np].revents = 0;
-            waiters[np] = NULL;
             ++np;
         }
-        /* group WAIT_FD fibers by fd: one pollfd per distinct fd, and a
-           small list of fibers per slot (chains via next_wait are NOT
-           used — fibers are matched by scanning g_fibs after poll). */
+        /* group WAIT_FD fibers by fd through a small open-addressed map:
+           O(fibers) instead of the old O(fibers x fds) nested scan. Each
+           fiber records its slot so dispatch needs no second lookup. */
+        size_t hcap = 16;
+        while (hcap < cap * 2) hcap <<= 1;
+        int *hk = (int *)malloc(hcap * sizeof(int));
+        int *hs = (int *)malloc(hcap * sizeof(int));
+        unsigned char *ho = (unsigned char *)calloc(hcap, 1);
         for (AFib *f = g_fibs; f; f = f->next_all) {
             if (f->state != FIB_WAIT_FD) continue;
-            int slot = -1;
-            for (int k = (g_wake_pipe[0] >= 0 ? 1 : 0); k < np; ++k)
-                if (pfds[k].fd == f->wait_fd) { slot = k; break; }
-            if (slot < 0) {
-                slot = np++;
-                pfds[slot].fd = f->wait_fd;
-                pfds[slot].events = 0;
-                pfds[slot].revents = 0;
+            size_t h = ((uint32_t)f->wait_fd * UINT32_C(2654435761)) & (hcap - 1);
+            while (ho[h] && hk[h] != f->wait_fd) h = (h + 1) & (hcap - 1);
+            if (!ho[h]) {
+                ho[h] = 1;
+                hk[h] = f->wait_fd;
+                hs[h] = np;
+                pfds[np].fd = f->wait_fd;
+                pfds[np].events = 0;
+                pfds[np].revents = 0;
+                ++np;
             }
-            pfds[slot].events |= f->wait_events;
+            pfds[hs[h]].events |= f->wait_events;
+            f->wait_slot = hs[h];
         }
+        free(hk);
+        free(hs);
+        free(ho);
         for (int k = 0; k < np; ++k)
             if (!pfds[k].events) pfds[k].events = POLLIN | POLLOUT;
 
@@ -644,10 +657,7 @@ static void sched_run(void) {
         }
 
         /* ---- dispatch ---- */
-        int pipe_ready = 0;
-        for (int i = 0; i < np; ++i)
-            if (waiters[i] == NULL && (pfds[i].revents & POLLIN))
-                pipe_ready = 1;
+        int pipe_ready = pipe_slot >= 0 && (pfds[pipe_slot].revents & POLLIN);
         if (pipe_ready) {
             if (g_wake_pipe[0] >= 0) {
                 char buf[256];
@@ -660,9 +670,7 @@ static void sched_run(void) {
         now = fib_now_ms();
         for (AFib *f = g_fibs; f; f = f->next_all) {
             if (f->state == FIB_WAIT_FD) {
-                short rev = 0;
-                for (int k = 0; k < np; ++k)
-                    if (pfds[k].fd == f->wait_fd) { rev = pfds[k].revents; break; }
+                short rev = pfds[f->wait_slot].revents;
                 if (rev & f->wait_events) {
                     f->wait_revents = rev & (f->wait_events | POLLERR |
                                             POLLHUP | POLLNVAL);
@@ -679,7 +687,6 @@ static void sched_run(void) {
         }
 
         free(pfds);
-        free(waiters);
 
         /* ---- run next ready fiber ---- */
         AFib *f = fib_ready_pop();

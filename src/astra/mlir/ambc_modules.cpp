@@ -644,8 +644,6 @@ int ambcModulesLoad(const std::string& pkgDir,
   // AmbcModules guarantees `module` is destroyed before `context`.
   pkg.context = std::move(ctx);
   pkg.module = std::move(modules.front());
-  pkg.initOrder = initOrder;
-  pkg.entryModule = meta.entry;
   return 0;
 }
 

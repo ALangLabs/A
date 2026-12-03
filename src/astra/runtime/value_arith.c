@@ -254,7 +254,39 @@ static aval repeat_arr(aval listv, int64_t n) {
         out->flags |= ARR_F_PACKED;
         return mkobj(&out->h);
     }
+    if (!is_tuple && arr_boolb(a)) {
+        /* byte-packed bool source: repeat the byte pattern directly */
+        out->items = NULL;
+        out->iitems = (int64_t *)xmalloc((size_t)total);
+        arr_iitems_raw(out);
+        uint8_t *bb = (uint8_t *)out->iitems;
+        const uint8_t *sb = (const uint8_t *)a->iitems;
+        for (uint64_t i = 0; i < (uint64_t)n; ++i)
+            memcpy(bb + i * len, sb, (size_t)len);
+        out->flags |= ARR_F_BOOLB;
+        return mkobj(&out->h);
+    }
     arr_ensure_aval(a);
+    if (!is_tuple) {
+        /* all-bool aval source: emit byte-packed storage (8x smaller) */
+        int all_bool = 1;
+        for (uint64_t i = 0; i < len; ++i)
+            if (a->items[i] != A_TRUE && a->items[i] != A_FALSE) {
+                all_bool = 0;
+                break;
+            }
+        if (all_bool) {
+            out->items = NULL;
+            out->iitems = (int64_t *)xmalloc((size_t)total);
+            arr_iitems_raw(out);
+            uint8_t *bb = (uint8_t *)out->iitems;
+            for (uint64_t i = 0; i < (uint64_t)n; ++i)
+                for (uint64_t j = 0; j < len; ++j)
+                    bb[i * len + j] = (a->items[j] == A_TRUE) ? 1 : 0;
+            out->flags |= ARR_F_BOOLB;
+            return mkobj(&out->h);
+        }
+    }
     out->items = (aval *)xmalloc((size_t)total * sizeof(aval));
     for (uint64_t i = 0; i < (uint64_t)n; ++i)
         memcpy(out->items + i * len, a->items, (size_t)len * sizeof(aval));

@@ -1,0 +1,15 @@
+# Compiled benchmark binaries (regenerate with ./run.sh)
+fib_a
+floatloop_a
+sieve_a
+sumloop_a
+sieve_typed0
+sumloop_typed0
+fib_cpp
+floatloop_cpp
+sieve_cpp
+sumloop_cpp
+fib_rs
+floatloop_rs
+sieve_rs
+sumloop_rs

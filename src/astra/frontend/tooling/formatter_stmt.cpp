@@ -208,7 +208,8 @@ void Formatter::emitStruct(const StructDecl& decl, int level, int nextLine, int&
   }
 
 void Formatter::emitEnum(const EnumDecl& decl, int level, int nextLine, int& lastLine) {
-    emitHeader("enum " + decl.name + ":", level, decl.span, lastLine);
+    emitHeader("enum " + decl.name + typeParamsText(decl.typeParams) + ":", level,
+               decl.span, lastLine);
     emitDocstring(decl.doc, level + 1);
     if (decl.variants.empty()) {
       output_ += indentText(level + 1) + "pass\n";
@@ -220,6 +221,17 @@ void Formatter::emitEnum(const EnumDecl& decl, int level, int nextLine, int& las
       emitLeadingComments(variant.span.line, level + 1, lastLine);
       ensureGap(variant.span.line, lastLine);
       std::string text = variant.name;
+      if (!variant.fields.empty()) {
+        // payload (algebraic) variant: `Some(value: T)`
+        text += "(";
+        for (std::size_t f = 0; f < variant.fields.size(); ++f) {
+          if (f) text += ", ";
+          const FieldDecl& field = variant.fields[f];
+          text += field.name;
+          if (field.type) text += ": " + typeText(field.type.get());
+        }
+        text += ")";
+      }
       if (variant.value) text += " = " + exprText(*variant.value, 0, level + 1);
       emitDocstring(variant.doc, level + 1);
       output_ += indentText(level + 1) + text + '\n';

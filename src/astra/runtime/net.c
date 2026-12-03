@@ -391,6 +391,18 @@ aval bi_net_send(uint64_t n, aval *argv) {
     return mkint_full((int64_t)off);
 }
 
+/* Shared recv_status update for the blocking read paths: OK on data, EOF
+   on orderly shutdown, timeout/err otherwise. */
+static void net_note_recv(NetSock *s, net_ssize_t r) {
+    if (r > 0) {
+        s->recv_status = NET_RX_OK;
+    } else if (r == 0) {
+        s->recv_status = NET_RX_EOF;
+    } else {
+        s->recv_status = net_err_wouldblock() ? NET_RX_TIMEOUT : NET_RX_ERR;
+    }
+}
+
 aval bi_net_recv(uint64_t n, aval *argv) {
     want_args("net.recv", n, 2, 2);
     NetSock *s = net_sock_get(argv[0], "net.recv");
@@ -408,13 +420,7 @@ aval bi_net_recv(uint64_t n, aval *argv) {
         r = recv(s->fd, buf, (size_t)maxb, 0);
     }
 #endif
-    if (r > 0) {
-        s->recv_status = NET_RX_OK;
-    } else if (r == 0) {
-        s->recv_status = NET_RX_EOF;
-    } else {
-        s->recv_status = net_err_wouldblock() ? NET_RX_TIMEOUT : NET_RX_ERR;
-    }
+    net_note_recv(s, r);
     if (r <= 0) { free(buf); return a_str_new("", 0); }
     aval out = a_str_new(buf, (uint64_t)r);
     free(buf);
@@ -908,12 +914,11 @@ static char *net_bytes_in(aval v, uint64_t *len) {
 }
 
 static aval net_bytes_out(const char *buf, uint64_t len) {
-    /* Packed int storage: one allocation, no per-byte tagged values. */
+    /* Packed int storage: one allocation, no per-byte tagged values and
+       no second copy (a_list_take_i64 adopts the buffer). */
     int64_t *items = (int64_t *)xmalloc((len ? len : 1) * sizeof(int64_t));
     for (uint64_t i = 0; i < len; ++i) items[i] = (unsigned char)buf[i];
-    aval out = a_list_from_i64(items, len);
-    free(items);
-    return out;
+    return a_list_take_i64(items, len);
 }
 
 aval bi_net_send_bytes(uint64_t n, aval *argv) {
@@ -949,13 +954,7 @@ aval bi_net_recv_bytes(uint64_t n, aval *argv) {
     net_ssize_t r = s->ssl ? net_ssl_read(s->ssl, buf, (int)maxb)
                            : recv(s->fd, buf, (size_t)maxb, 0);
 #endif
-    if (r > 0) {
-        s->recv_status = NET_RX_OK;
-    } else if (r == 0) {
-        s->recv_status = NET_RX_EOF;
-    } else {
-        s->recv_status = net_err_wouldblock() ? NET_RX_TIMEOUT : NET_RX_ERR;
-    }
+    net_note_recv(s, r);
     aval out = r > 0 ? net_bytes_out(buf, (uint64_t)r) : net_bytes_out("", 0);
     free(buf);
     return out;
@@ -1136,12 +1135,15 @@ aval bi_net_recv_body(uint64_t n, aval *argv) {
         if (r <= 0) break;
         got += (size_t)r;
     }
-    if (got == (size_t)want && a_utf8_valid(dst, got)) {
+    /* Validate once: the fast path needs it for the full read, the slow
+       path reuses the same result for the short/invalid fallback. */
+    int utf8_ok = a_utf8_valid(dst, got);
+    if (got == (size_t)want && utf8_ok) {
         aval parts[2] = { sv, a_bytes_new(0) };
         return a_tuple_new(2, parts);
     }
     aval parts[2];
-    if (a_utf8_valid(dst, got)) {
+    if (utf8_ok) {
         parts[0] = got == (uint64_t)want ? sv : a_str_new(dst, got);
         parts[1] = a_bytes_new(0);
     } else {

@@ -120,16 +120,24 @@ void LanguageServer::didChange(const Value* params) {
     const Value* el = end->find("line");
     const Value* ec = end->find("character");
     if (!sl || !sc || !el || !ec) { document->text = text->asString(); continue; }
-    // Convert (utf-16 line/character) to byte offsets.
+    // Convert (utf-16 line/character) to byte offsets. Line-start offsets
+    // are computed once per change instead of rescanning the text per call.
+    std::vector<std::size_t> lineStarts(1, 0);
+    for (std::size_t i = 0; i < document->text.size(); ++i) {
+      if (document->text[i] == '\n') lineStarts.push_back(i + 1);
+    }
     auto offsetOf = [&](int line0, int char0) -> std::size_t {
-      std::string lineContent = lineText(document->text, line0 + 1);
-      int byteCol0 = utf16ToByteColumn(lineContent, char0);
-      std::size_t pos = 0;
-      for (int l = 0; l < line0; ++l) {
-        std::size_t nl = document->text.find('\n', pos);
-        if (nl == std::string::npos) return document->text.size();
-        pos = nl + 1;
+      if (line0 < 0) return 0;
+      if (line0 >= static_cast<int>(lineStarts.size())) {
+        return document->text.size();
       }
+      const std::size_t pos = lineStarts[static_cast<std::size_t>(line0)];
+      std::size_t end = document->text.find('\n', pos);
+      if (end == std::string::npos) end = document->text.size();
+      std::size_t lineEnd = end;
+      if (lineEnd > pos && document->text[lineEnd - 1] == '\r') --lineEnd;
+      const std::string lineContent = document->text.substr(pos, lineEnd - pos);
+      const int byteCol0 = utf16ToByteColumn(lineContent, char0);
       return pos + static_cast<std::size_t>(byteCol0);
     };
     std::size_t s = offsetOf(static_cast<int>(sl->asInt()), static_cast<int>(sc->asInt()));
@@ -176,16 +184,8 @@ void LanguageServer::didClose(const Value* params) {
 // layout tokens and use half-open containment so the point belongs to the
 // token that starts there; matches resolveAt's identifier-only semantics.
 const Token* LanguageServer::tokenAt(const std::vector<Token>& tokens, int line, int byteColumn) const {
-  for (const Token& token : tokens) {
-    if (token.kind == Tok::Eof || token.kind == Tok::Newline || token.kind == Tok::Indent ||
-        token.kind == Tok::Dedent) {
-      continue;
-    }
-    if (token.span.line != line) continue;
-    if (byteColumn < token.span.col || byteColumn >= token.span.endCol) continue;
-    return &token;
-  }
-  return nullptr;
+  const int index = tokenIndexAt(tokens, line, byteColumn);
+  return index < 0 ? nullptr : &tokens[static_cast<std::size_t>(index)];
 }
 
 int LanguageServer::tokenIndexAt(const std::vector<Token>& tokens, int line, int byteColumn) const {
@@ -216,6 +216,37 @@ int LanguageServer::tokenIndexBefore(const std::vector<Token>& tokens, int line,
   }
   return best;
 }
+
+namespace {
+
+// Dedent common leading whitespace (like Python textwrap.dedent) and join
+// docstring lines; shared by extractDocstring and extractDocstringAbove.
+std::string joinDocLines(const std::vector<std::string>& docLines) {
+  std::size_t minIndent = std::string::npos;
+  for (std::size_t i = 1; i < docLines.size(); ++i) {
+    const std::string& l = docLines[i];
+    const std::size_t nb = l.find_first_not_of(" \t\r\n");
+    if (nb != std::string::npos) {
+      if (minIndent == std::string::npos || nb < minIndent) minIndent = nb;
+    }
+  }
+  if (minIndent == std::string::npos) minIndent = 0;
+
+  std::string result;
+  for (std::size_t i = 0; i < docLines.size(); ++i) {
+    std::string l = docLines[i];
+    while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back();
+    if (i > 0 && l.size() >= minIndent) l = l.substr(minIndent);
+    if (i == 0 && trimLine(l).empty()) continue;
+    if (!result.empty()) result += "\n";
+    result += l;
+  }
+  while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' '))
+    result.pop_back();
+  return result;
+}
+
+}  // namespace
 
 std::string LanguageServer::extractDocstringAbove(const std::string& source, int declLine) const {
   // Look backward from line immediately above declLine for closing """ or '''.
@@ -267,29 +298,7 @@ std::string LanguageServer::extractDocstringAbove(const std::string& source, int
   }
   if (!foundOpen) return {};
   std::reverse(docLines.begin(), docLines.end());
-
-  std::size_t minIndent = std::string::npos;
-  for (std::size_t i = 1; i < docLines.size(); ++i) {
-    const std::string& l = docLines[i];
-    const std::size_t nb = l.find_first_not_of(" \t\r\n");
-    if (nb != std::string::npos) {
-      if (minIndent == std::string::npos || nb < minIndent) minIndent = nb;
-    }
-  }
-  if (minIndent == std::string::npos) minIndent = 0;
-
-  std::string result;
-  for (std::size_t i = 0; i < docLines.size(); ++i) {
-    std::string l = docLines[i];
-    while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back();
-    if (i > 0 && l.size() >= minIndent) l = l.substr(minIndent);
-    if (i == 0 && trimLine(l).empty()) continue;
-    if (!result.empty()) result += "\n";
-    result += l;
-  }
-  while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' '))
-    result.pop_back();
-  return result;
+  return joinDocLines(docLines);
 }
 
 std::string LanguageServer::extractDocstring(const std::string& source, int startLine) const {
@@ -341,32 +350,7 @@ std::string LanguageServer::extractDocstring(const std::string& source, int star
   }
 
   if (!foundStart || docLines.empty()) return {};
-
-  // Dedent common leading whitespace (like Python textwrap.dedent)
-  std::size_t minIndent = std::string::npos;
-  for (std::size_t i = 1; i < docLines.size(); ++i) {
-    const std::string& l = docLines[i];
-    const std::size_t nb = l.find_first_not_of(" \t\r\n");
-    if (nb != std::string::npos) {
-      if (minIndent == std::string::npos || nb < minIndent) minIndent = nb;
-    }
-  }
-  if (minIndent == std::string::npos) minIndent = 0;
-
-  std::string result;
-  for (std::size_t i = 0; i < docLines.size(); ++i) {
-    std::string l = docLines[i];
-    while (!l.empty() && (l.back() == '\r' || l.back() == '\n')) l.pop_back();
-    if (i > 0 && l.size() >= minIndent) {
-      l = l.substr(minIndent);
-    }
-    if (i == 0 && trimLine(l).empty()) continue;
-    if (!result.empty()) result += "\n";
-    result += l;
-  }
-  while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' '))
-    result.pop_back();
-  return result;
+  return joinDocLines(docLines);
 }
 
 std::string LanguageServer::docCommentText(const Compilation& compilation, const FileIndex& file,

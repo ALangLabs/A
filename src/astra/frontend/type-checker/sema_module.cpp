@@ -191,9 +191,18 @@ SemaResult Sema::analyzeParallel(int jobs) {
     std::mutex mergeMutex;
     std::atomic<std::size_t> next{0};
     std::vector<std::thread> workers;
+    // Fresh type variables get globally-unique varIds: unify() treats equal
+    // varIds as the same variable, so each worker draws from its own strided
+    // slice of the id space instead of sharing nextVarId_. The stride leaves
+    // ~1M ids per worker; cap the worker count so the ranges cannot overflow
+    // int (varId is int).
+    constexpr int kWorkerVarStride = 1 << 20;
+    // 2047 * 2^20 stays below INT32_MAX (varId is int).
+    constexpr int kMaxVarWorkers = 2047;
     int threads = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(jobs), n));
+    threads = std::min(threads, kMaxVarWorkers);
     for (int t = 0; t < threads; ++t) {
-      workers.emplace_back([this, &next, &mergeMutex] {
+      workers.emplace_back([this, &next, &mergeMutex, t] {
         Sema worker(graph_, sink_);
         worker.functionsByName_ = functionsByName_;
         worker.structsByName_ = structsByName_;
@@ -206,7 +215,7 @@ SemaResult Sema::analyzeParallel(int jobs) {
         worker.structModules_ = structModules_;
         worker.moduleStates_ = moduleStates_;
         worker.moduleExports_ = moduleExports_;
-        worker.nextVarId_ = nextVarId_;
+        worker.nextVarId_ = nextVarId_ + t * kWorkerVarStride;
         worker.typeVariables_ = typeVariables_;
         worker.typeAliases_ = typeAliases_;
         while (true) {

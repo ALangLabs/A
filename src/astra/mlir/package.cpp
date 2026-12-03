@@ -258,6 +258,22 @@ int precompilePackageModules(const std::string& packageDirOrFile,
   // carry the same typed scalar ops `a run`/`a build` emit.
   const bool typed = mlirTypedEmissionEnabled();
 
+  // The entry fn's body statements (entry.mlir) and the module-level
+  // support ops merged into the entry module's .ambc come from ONE
+  // runEntryBody pass — the emitEntryBody*/emitEntrySupport* pair each
+  // ran the whole entry-body emission and discarded half the result.
+  std::string entryBodyText, entrySupportText, entryEmitError;
+  const bool entryEmitted = typed
+      ? emitEntryBodyAndSupportMLIRDialect(graph, *compiled.sema,
+                                           entryBodyText, entrySupportText,
+                                           entryEmitError)
+      : emitEntryBodyAndSupportMLIR(graph, *compiled.sema, entryBodyText,
+                                    entrySupportText, entryEmitError);
+  if (!entryEmitted) {
+    err << "error: entry-body emission failed: " << entryEmitError << "\n";
+    return kCErr;
+  }
+
   // Emit + serialize each module. Iterate the deque (load order); ids are
   // dense 0..n-1 so they index ambcFiles/sourcePaths directly.
   for (const Module& m : graph.modules) {
@@ -289,33 +305,20 @@ int precompilePackageModules(const std::string& packageDirOrFile,
     // (literal globals, lambda/parfor helpers, auto-vivified globals)
     // into its .ambc so the entry.mlir statements' symbol references
     // resolve when the consumer links the per-module units.
-    // emitEntrySupportMLIR is deterministic with emitEntryBodyMLIR —
-    // both runs mint identical "__a_e" symbol names.
-    if (id == graph.entry) {
-      std::string supportText, supportError;
-      const bool supportEmitted = typed
-          ? emitEntrySupportMLIRDialect(graph, *compiled.sema, supportText,
-                                        supportError)
-          : emitEntrySupportMLIR(graph, *compiled.sema, supportText,
-                                 supportError);
-      if (!supportEmitted) {
-        err << "error: entry-body support emission failed for '" << m.path
-            << "': " << supportError << "\n";
+    // entrySupportText was produced by the same runEntryBody pass as
+    // entryBodyText, so symbol names match by construction.
+    if (id == graph.entry && !entrySupportText.empty()) {
+      std::string supParseError;
+      mlir::OwningOpRef<mlir::ModuleOp> supportModule =
+          parseMlirText(ctx, entrySupportText, supParseError);
+      if (!supportModule) {
+        err << "error: failed to parse entry-body support MLIR for '"
+            << m.path << "': " << supParseError << "\n";
         return kCErr;
       }
-      if (!supportText.empty()) {
-        std::string supParseError;
-        mlir::OwningOpRef<mlir::ModuleOp> supportModule =
-            parseMlirText(ctx, supportText, supParseError);
-        if (!supportModule) {
-          err << "error: failed to parse entry-body support MLIR for '"
-              << m.path << "': " << supParseError << "\n";
-          return kCErr;
-        }
-        moveModuleOps(*module, *supportModule);
-        dedupLlvmFuncOps(*module);
-        dedupLlvmGlobalOps(*module);
-      }
+      moveModuleOps(*module, *supportModule);
+      dedupLlvmFuncOps(*module);
+      dedupLlvmGlobalOps(*module);
     }
 
     const std::string fileName =
@@ -335,24 +338,15 @@ int precompilePackageModules(const std::string& packageDirOrFile,
   // entry.mlir: the entry fn's body statements (no func wrapper), which
   // the .ambc consumer splices verbatim into its synthesized
   // __a_main_body after the __a_m<id>_init calls. Empty when the graph
-  // has no entry fn.
+  // has no entry fn. Emitted once above together with the support doc.
   {
-    std::string entryBody, entryBodyError;
-    const bool entryEmitted = typed
-        ? emitEntryBodyMLIRDialect(graph, *compiled.sema, entryBody,
-                                   entryBodyError)
-        : emitEntryBodyMLIR(graph, *compiled.sema, entryBody, entryBodyError);
-    if (!entryEmitted) {
-      err << "error: entry-body emission failed: " << entryBodyError << "\n";
-      return kCErr;
-    }
     std::ofstream entryFile(outRoot / "entry.mlir",
                             std::ios::binary | std::ios::trunc);
     if (!entryFile) {
       err << "error: cannot write '" << (outRoot / "entry.mlir") << "'\n";
       return kCErr;
     }
-    entryFile << entryBody;
+    entryFile << entryBodyText;
     if (!entryFile) {
       err << "error: failed writing '" << (outRoot / "entry.mlir") << "'\n";
       return kCErr;

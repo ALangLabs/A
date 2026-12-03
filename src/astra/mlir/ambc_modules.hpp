@@ -75,10 +75,6 @@ struct AmbcModules {
   /// __a_main_body, __a_gc_root_mark and main (or the a_test_main harness
   /// `main` when loaded with testMode=true).
   mlir::OwningOpRef<mlir::ModuleOp> module;
-  /// Module ids in ambc.meta `init_order` (the __a_m<id>_init call order).
-  std::vector<int> initOrder;
-  /// Entry module id from ambc.meta (`entry=`).
-  int entryModule = -1;
 };
 
 /// Loads `<pkgDir>/ambc.meta`, reads every listed `.ambc` via

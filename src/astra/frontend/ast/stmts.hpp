@@ -180,6 +180,13 @@ struct FnDecl : Stmt {
   // (LLVM NVPTX/AMDGPU targets) instead of host code.
   enum class OffloadKind { None, Kernel, Device };
   OffloadKind offload = OffloadKind::None;
+  // Mojo-style inlining control. Contextual keyword before `fn`:
+  //   always_inline fn ...   -> LLVM `alwaysinline`
+  //   noinline fn ...        -> LLVM `noinline`
+  //   inline fn ...          -> LLVM `inlinehint`
+  // Default leaves the optimizer's own heuristics in place.
+  enum class InlineHint { Default, Always, Never, Hint };
+  InlineHint inlineHint = InlineHint::Default;
   // Docstring attached from a string-literal statement inside an enclosing
   // type/impl body (methods only). Top-level and body docstrings are recovered
   // from the statement stream instead.

@@ -11,8 +11,7 @@
 # Installed layout: .apm/packages/<import_name>/ where import_name maps
 # '-' -> '_' so `import hello_lib` works with the -I flag apm passes.
 
-from "util.astra" import join, dirname, basename, is_dir, is_file, exists, copy_dir, list_paths, make_dirs, remove_all, read_text, write_text, shell, q, downloading, fail
-from "manifest.astra" import load_manifest, mf_get
+from "util.astra" import join, dirname, is_dir, is_file, copy_dir, list_paths, make_dirs, remove_all, shell, q, downloading, fail
 
 """classify_source(source) -> "local", "git", or "http"."""
 fn classify_source(source: String):
@@ -124,16 +123,4 @@ fn fetch_with_kind(source: String, kind: String, base_dir: String, dest: String)
         else:
             fetch(source, dest)
 
-"""package_manifest_dir(dest) -> directory holding the package manifest."""
-fn package_manifest_dir(dest: String):
-    if is_file(join(dest, "apm.json")):
-        return dest
-    return dirname(dest)
 
-"""read_package_name(dest, fallback_name) -> package name from installed tree."""
-fn read_package_name(dest: String, fallback_name: String):
-    d = package_manifest_dir(dest)
-    if is_file(join(d, "apm.json")):
-        m = load_manifest(join(d, "apm.json"))
-        return mf_get(m, "name", fallback_name)
-    return fallback_name

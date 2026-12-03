@@ -234,6 +234,7 @@ void Lexer::emitNewline() {
   token.span.col = col_;
   token.span.endLine = line_;
   token.span.endCol = col_ + 1;
+  token.span.fileId = fileId_;
   tokens_.push_back(std::move(token));
 }
 
@@ -278,6 +279,7 @@ bool Lexer::handleLineStart() {
     token.span.col = indentCol;
     token.span.endLine = indentLine;
     token.span.endCol = indentCol + 1;
+    token.span.fileId = fileId_;
     tokens_.push_back(std::move(token));
   } else if (indent < indentStack_.back()) {
     while (!indentStack_.empty() && indent < indentStack_.back()) {
@@ -288,6 +290,7 @@ bool Lexer::handleLineStart() {
       token.span.col = col_;
       token.span.endLine = line_;
       token.span.endCol = col_ + 1;
+      token.span.fileId = fileId_;
       tokens_.push_back(std::move(token));
     }
     if (indentStack_.empty() || indent != indentStack_.back()) {
@@ -540,8 +543,6 @@ std::vector<Token> Lexer::tokenize() {
       }
     }
   }
-
-  for (auto& token : tokens_) token.span.fileId = fileId_;
 
   if (inlineMode_) {
     Token eof;

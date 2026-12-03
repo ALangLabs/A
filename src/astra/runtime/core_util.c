@@ -14,18 +14,14 @@
 /* A-level call frames for panic tracebacks (Python-style). Codegen emits
    a_frame_push() in every function prologue and a_frame_pop() on every
    return path; panicf() then prints the live stack, oldest frame first. */
-typedef struct {
-    const char *name;
-    const char *file;
-    int line;
-    unsigned has_region;
-} AFrame;
-
 /* A_RT_TLS: pool workers pushing frames concurrently must not share the
-   traceback stack (rt_pool.c safety contract). */
-static A_RT_TLS AFrame *g_frames;
-static A_RT_TLS size_t g_nframes;
-static A_RT_TLS size_t g_capframes;
+   traceback stack (rt_pool.c safety contract). Non-static + declared in
+   a_runtime_internal.h: the MLIR emitter inlines the push/pop fast path
+   against these globals (slow paths stay here as a_frame_guard /
+   a_frame_grow / a_region_leave). */
+A_RT_TLS AFrame *g_frames = NULL;
+A_RT_TLS size_t g_nframes = 0;
+A_RT_TLS size_t g_capframes = 0;
 
 /* --------------------------------------------------------------- */
 /* native stack-overflow guard                                     */
@@ -43,11 +39,15 @@ static A_RT_TLS size_t g_capframes;
 #endif
 
 #if defined(__linux__) && !defined(__TINYC__)
-static A_RT_TLS char *g_stack_lo;      /* lowest usable address */
+/* Non-static + declared in a_runtime_internal.h: the MLIR emitter inlines
+   the stack-guard fast path against these (uninit / fiber / no-bounds
+   cases still call a_frame_guard, which owns g_stack_probe and
+   stack_guard_init). */
+A_RT_TLS char *g_stack_lo;      /* lowest usable address */
 static A_RT_TLS size_t g_stack_size;   /* usable size in bytes */
-static A_RT_TLS int g_stack_have_bounds;
+A_RT_TLS int g_stack_have_bounds;
 #endif
-static A_RT_TLS int g_stack_guard_init;
+A_RT_TLS int g_stack_guard_init;
 static A_RT_TLS char *g_stack_probe;   /* shallowest observed SP */
 
 /* Source line of the statement currently executing. Generated code stores
@@ -142,7 +142,7 @@ static A_RT_NOINLINE void stack_guard_init(uintptr_t sp) {
 #endif
 }
 
-static void stack_guard_check(void) {
+void a_frame_guard(void) {
     uintptr_t sp = (uintptr_t)__builtin_frame_address(0);
 #if A_FIBERS
     /* Inside a fiber the SP lives on the fiber's malloc'd stack, not the
@@ -177,14 +177,16 @@ static void stack_guard_check(void) {
    the conservative GC can always see the aval stored there. */
 void a_pin_slot(void *p) { (void)p; }
 
+void a_frame_grow(void) {
+    size_t ncap = g_capframes ? g_capframes * 2 : 64;
+    AFrame *nf = (AFrame *)xrealloc(g_frames, ncap * sizeof(AFrame));
+    g_frames = nf;
+    g_capframes = ncap;
+}
+
 void a_frame_push(const char *name, const char *file, int line) {
-    stack_guard_check();
-    if (g_nframes == g_capframes) {
-        size_t ncap = g_capframes ? g_capframes * 2 : 64;
-        AFrame *nf = (AFrame *)xrealloc(g_frames, ncap * sizeof(AFrame));
-        g_frames = nf;
-        g_capframes = ncap;
-    }
+    a_frame_guard();
+    if (g_nframes == g_capframes) a_frame_grow();
     AFrame *f = &g_frames[g_nframes];
     f->name = name;
     f->file = file;

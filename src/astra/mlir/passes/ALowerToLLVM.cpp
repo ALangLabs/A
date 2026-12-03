@@ -43,6 +43,7 @@
 #include "ALowerToLLVM.hpp"
 
 #include "../pipeline.hpp" // for a::registerADialect (dynamic dialect reg)
+#include "mlir/mlir_util.hpp" // shared aval encoding constants
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
@@ -66,6 +67,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace a {
@@ -124,6 +126,15 @@ using mlir::ValueRange;
 /// Dialect namespace of the A dialect (see docs/mlir-architecture.md).
 constexpr llvm::StringLiteral kADialectName = "a";
 
+// Names already known to resolve to a function symbol (llvm.func, a.func
+// pending lowering, or an llvm.func decl this pass created). A name's
+// function-ness is stable for a whole run — a.func lowers to llvm.func
+// keeping its name and symbols are never renamed — so
+// ensureLLVMFuncDecl can skip the O(symbols) SymbolTable rebuild on repeat
+// lookups. Cleared at the top of runOnOperation; std::string keys because
+// callee StringRefs may point into caller-owned storage.
+thread_local std::unordered_set<std::string> t_funcLikeNames;
+
 //===----------------------------------------------------------------------===//
 // Type lowering
 //===----------------------------------------------------------------------===//
@@ -173,7 +184,9 @@ LogicalResult lowerType(Type type, Type &result) {
   type.print(os);
   os.flush();
   const std::string &s = spelling;
-  auto contains = [&s](llvm::StringRef sub) { return s.find(sub.str()) != std::string::npos; };
+  auto contains = [&s](llvm::StringRef sub) {
+    return s.find(sub.data(), 0, sub.size()) != std::string::npos;
+  };
 
   if (contains("ptr") || contains("pointer")) {
     result = LLVMPointerType::get(ctx);
@@ -221,22 +234,16 @@ bool isLLVMPointer(Type t) {
 // to what the text emitter produces today.
 //===----------------------------------------------------------------------===//
 
-constexpr std::int64_t kAvalTag = -281474976710656LL;  // 0xFFFF000000000000
-constexpr std::int64_t kInlineLim = INT64_C(1) << 46;
-constexpr std::uint64_t kAvalPayloadMask = 0x0000FFFFFFFFFFFFULL;
-constexpr std::int64_t kAvalNone = kAvalTag | 0x2;
-constexpr std::int64_t kAvalNaNCanon = 9221120237041090560LL;
-// Aval bool small constants (a_runtime.h A_TRUE/A_FALSE). Used when an
-// unboxed i1/!a.bool crosses the boxed argv ABI boundary.
-constexpr std::int64_t kAvalTrue = kAvalTag | 0x6;
-constexpr std::int64_t kAvalFalse = kAvalTag | 0x4;
-
-/// Tagged inline-int aval encoding (a_mkint for |v| < 2^46).
-std::int64_t avalIntEncode(std::int64_t v) {
-  std::uint64_t p = ((std::uint64_t)v << 1) | 1ULL;
-  p &= kAvalPayloadMask;
-  return (std::int64_t)(kAvalTag | (std::int64_t)p);
-}
+// Aval NaN-box constants shared with the frontend emitters
+// (frontend/mlir/mlir_util.hpp).
+using mlirutil::avalIntEncode;
+using mlirutil::kAvalFalse;
+using mlirutil::kAvalNaNCanon;
+using mlirutil::kAvalNone;
+using mlirutil::kAvalPayloadMask;
+using mlirutil::kAvalTag;
+using mlirutil::kAvalTrue;
+using mlirutil::kInlineLim;
 
 /// i64 constant op helper.
 Value emitI64Const(OpBuilder &b, Location loc, std::int64_t v) {
@@ -393,17 +400,23 @@ llvm::StringRef getCalleeNameAttr(Operation *op, std::string &storage) {
 LogicalResult ensureLLVMFuncDecl(ModuleOp module, llvm::StringRef name,
                                  ArrayRef<Type> argTypes,
                                  ArrayRef<Type> resultTypes, Location loc) {
+  if (t_funcLikeNames.count(name.str()))
+    return success();
   Operation *sym = mlir::SymbolTable::lookupSymbolIn(module.getOperation(),
                                                    name);
   if (sym) {
     if (sym->getName().getDialect() &&
         sym->getName().getDialect()->getNamespace() == "llvm" &&
-        sym->getName().getStringRef() == "llvm.func")
+        sym->getName().getStringRef() == "llvm.func") {
+      t_funcLikeNames.insert(name.str());
       return success();
+    }
     if (sym->getName().getDialect() &&
         sym->getName().getDialect()->getNamespace() == kADialectName &&
-        sym->getName().getStringRef() == "a.func")
+        sym->getName().getStringRef() == "a.func") {
+      t_funcLikeNames.insert(name.str());
       return success(); // lowered later in this same pass
+    }
     sym->emitError("a-lower-to-llvm: call target `")
         << name << "` is not a function";
     return failure();
@@ -426,6 +439,7 @@ LogicalResult ensureLLVMFuncDecl(ModuleOp module, llvm::StringRef name,
   OpBuilder b(module.getOperation());
   b.setInsertionPointToStart(&module.getBodyRegion().front());
   b.create<LLVMFuncOp>(loc, name, fty);
+  t_funcLikeNames.insert(name.str());
   return success();
 }
 
@@ -1124,11 +1138,9 @@ int aConstKind(Operation *op) {
 }
 
 /// Emit `llvm.mlir.constant` of an i64 aval payload.
+/// (Identical to emitI64Const; kept name documents intent at call sites.)
 Value emitAvalConst(OpBuilder &b, Location loc, std::int64_t avalBits) {
-  MLIRContext *ctx = loc.getContext();
-  Type i64Ty = IntegerType::get(ctx, 64);
-  return b.create<ConstantOp>(loc, i64Ty,
-                              mlir::IntegerAttr::get(i64Ty, avalBits));
+  return emitI64Const(b, loc, avalBits);
 }
 
 /// Emit a call to `a_i64n(i64) -> i64` for out-of-inline-range ints.
@@ -1994,6 +2006,7 @@ void ALowerToLLVMPass::getDependentDialects(
 
 void ALowerToLLVMPass::runOnOperation() {
   ModuleOp module = getOperation();
+  t_funcLikeNames.clear();
 
   // Pre-pass: rebuild region block-argument types for a.for/a.while/a.if/a.func
   // so that ops nested inside those regions see lowered (i64/llvm) types when

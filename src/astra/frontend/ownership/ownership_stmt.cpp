@@ -129,8 +129,7 @@ void Analyzer::analyzeAssign(const AssignStmt& assign) {
         return;
       }
       // Compound assignment mutates the value through the binding.
-      auto kind = borrowKind_.find(ident.name);
-      if (kind != borrowKind_.end() && kind->second == BorrowKind::Shared) {
+      if (isSharedBorrow(ident.name)) {
         sink_.error(assign.opSpan,
                     "Cannot modify '" + ident.name + "' through a shared borrow.",
                     "Use borrow_mut to obtain a mutable borrow.");
@@ -147,8 +146,7 @@ void Analyzer::analyzeAssign(const AssignStmt& assign) {
     }
     const std::string root = rootIdentName(*assign.target);
     if (!root.empty()) {
-      auto kind = borrowKind_.find(root);
-      if (kind != borrowKind_.end() && kind->second == BorrowKind::Shared) {
+      if (isSharedBorrow(root)) {
         sink_.error(assign.opSpan,
                     "Cannot modify '" + root + "' through a shared borrow.",
                     "Use borrow_mut to obtain a mutable borrow.");

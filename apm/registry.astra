@@ -18,8 +18,8 @@
 # for `apm publish` (publishing to a URL is rejected).
 
 import json
-from "util.astra" import read_text, write_text, is_file, dirname, downloading, fail, ob, cb
-from "manifest.astra" import json_esc, deps_json
+from "util.astra" import read_text, is_file, dirname, downloading, fail, ob, cb
+from "manifest.astra" import json_esc, deps_json, mf_deps
 from "semver.astra" import max_satisfying
 
 """load_registry(path) -> parsed index (downloads http(s) URLs first)."""
@@ -109,27 +109,12 @@ fn reg_source(reg, name: String, version: String):
         return ""
     return t!
 
-"""_collect_dep(deps, k, out) -> copy one deps entry into out when string."""
-fn _collect_dep(deps, k: String, out):
-    s = json.as_str(json.get(deps, k))
-    if s == None:
-        return None
-    out[k] = s!
-    return None
-
 """reg_deps(reg, name, version) -> {String: String} deps of a release."""
 fn reg_deps(reg, name: String, version: String):
-    out = {}
     r = reg_release(reg, name, version)
     if r == None:
-        return out
-    d = json.get(r, "dependencies")
-    if d == None:
-        return out
-    deps = d!
-    for k in json.keys(deps):
-        _collect_dep(deps, k, out)
-    return out
+        return {}
+    return mf_deps(r, "dependencies")
 
 """reg_best_version(reg, name, spec) -> highest satisfying version, or ""."""
 fn reg_best_version(reg, name: String, spec: String):
@@ -147,36 +132,6 @@ fn reg_kind(reg, name: String, version: String):
     if t == None:
         return "local"
     return t!
-
-"""save_registry(path, reg) -> write index back (local registries only)."""
-fn save_registry(path: String, reg):
-    if path.startswith("http://") or path.startswith("https://"):
-        fail("cannot publish to a remote registry URL")
-    pkgs = json.get(reg, "packages")
-    reg_name = json.as_str(json.get(reg, "name"))
-    if reg_name == None:
-        reg_name = "apm-registry"
-    out = ob() + "\n  \"name\": \"" + json_esc(reg_name) + "\",\n  \"version\": 1,\n  \"packages\": " + ob()
-    first_pkg = true
-    if pkgs != None:
-        for name in json.keys(pkgs):
-            if not first_pkg:
-                out += ","
-            first_pkg = false
-            e = json.get(pkgs, name)
-            out += "\n    \"" + json_esc(name) + "\": " + ob() + "\"description\": \"" + json_esc(reg_description(reg, name)) + "\", \"versions\": " + ob()
-            vs = json.get(e, "versions")
-            first_v = true
-            if vs != None:
-                for ver in sorted(json.keys(vs)):
-                    if not first_v:
-                        out += ","
-                    first_v = false
-                    out += "\n      \"" + json_esc(ver) + "\": " + ob() + "\"source\": \"" + json_esc(reg_source(reg, name, ver)) + "\", \"kind\": \"" + json_esc(reg_kind(reg, name, ver)) + "\", \"description\": \"" + json_esc(reg_description(reg, name)) + "\", \"dependencies\": " + deps_json(reg_deps(reg, name, ver)) + cb()
-            out += "\n    " + cb() + "\n    " + cb()
-            out += "\n  " + cb() + "\n"
-    out += cb() + "\n"
-    write_text(path, out)
 
 """reg_model(reg) -> [Package(name, desc, [Release...]), ...]"""
 class Package:

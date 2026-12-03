@@ -181,6 +181,25 @@ void initMLIRBackend() {
   initLLVM();
 }
 
+void runOptPipeline(llvm::Module& mod, int level) {
+  llvm::PassBuilder pb;
+  // Register all standard analyses + instrumentation callbacks so the
+  // pipeline's PassInstrumentationAnalysis queries succeed (same setup
+  // `opt` performs before running the per-module pipeline).
+  llvm::LoopAnalysisManager lam;
+  llvm::FunctionAnalysisManager fam;
+  llvm::CGSCCAnalysisManager cgam;
+  llvm::ModuleAnalysisManager mam;
+  pb.registerLoopAnalyses(lam);
+  pb.registerFunctionAnalyses(fam);
+  pb.registerCGSCCAnalyses(cgam);
+  pb.registerModuleAnalyses(mam);
+  pb.crossRegisterProxies(lam, fam, cgam, mam);
+  llvm::ModulePassManager mpm =
+      pb.buildPerModuleDefaultPipeline(optLevel(level));
+  mpm.run(mod, mam);
+}
+
 int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
                        int optLevelArg, const std::string& objPath,
                        std::ostream& err) {
@@ -255,22 +274,19 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
   // The module pass manager must outlive the run; the analysis manager is
   // owned by the pass manager via the ModuleAnalysisManager parameter.
   if (level > 0) {
-    llvm::PassBuilder pb;
-    // Register all standard analyses + instrumentation callbacks so the
-    // pipeline's PassInstrumentationAnalysis queries succeed (same setup
-    // `opt` performs before running the per-module pipeline).
-    llvm::LoopAnalysisManager lam;
-    llvm::FunctionAnalysisManager fam;
-    llvm::CGSCCAnalysisManager cgam;
-    llvm::ModuleAnalysisManager mam;
-    pb.registerLoopAnalyses(lam);
-    pb.registerFunctionAnalyses(fam);
-    pb.registerCGSCCAnalyses(cgam);
-    pb.registerModuleAnalyses(mam);
-    pb.crossRegisterProxies(lam, fam, cgam, mam);
-    llvm::ModulePassManager mpm =
-        pb.buildPerModuleDefaultPipeline(optLevel(level));
-    mpm.run(*llvmMod, mam);
+    // Give opt-time analyses (TTI, vectorization cost models) the host
+    // CPU/features, matching `opt -mcpu=native` on the subprocess path.
+    // Codegen already receives them via createTargetMachine below.
+    {
+      const std::string cpu = hostCPU();
+      const std::string feats = hostFeatures();
+      for (llvm::Function& f : llvmMod->functions()) {
+        if (f.isDeclaration()) continue;
+        f.addFnAttr("target-cpu", cpu);
+        if (!feats.empty()) f.addFnAttr("target-features", feats);
+      }
+    }
+    runOptPipeline(*llvmMod, level);
   }
 
   // (c) TargetMachine -> .o (llc -filetype=obj -mcpu=native -fp-contract=fast).

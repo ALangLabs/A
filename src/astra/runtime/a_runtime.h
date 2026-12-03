@@ -220,6 +220,31 @@ enum {
     /* batched matmul + batched vec-mat einsum kernels (appended so
        existing builtin ids stay stable) */
     A_BI_LINALG_BMM, A_BI_LINALG_EINSUM2,
+    /* kernel_ops dense-array kernels (appended so existing builtin ids
+       stay stable) */
+    A_BI_KERNELS_FUSED_ADD, A_BI_KERNELS_FUSED_SUB, A_BI_KERNELS_FUSED_MUL, A_BI_KERNELS_FUSED_DIV,
+    A_BI_KERNELS_FUSED_MUL_ADD, A_BI_KERNELS_FUSED_SCALE, A_BI_KERNELS_FUSED_CLAMP, A_BI_KERNELS_DOT,
+    A_BI_KERNELS_REDUCE_SUM, A_BI_KERNELS_REDUCE_MAX, A_BI_KERNELS_REDUCE_MIN, A_BI_KERNELS_REDUCE_MEAN,
+    A_BI_KERNELS_REDUCE_ARGMAX, A_BI_KERNELS_REDUCE_ARGMIN, A_BI_KERNELS_MATVEC, A_BI_KERNELS_MATMUL,
+    A_BI_KERNELS_TRANSPOSE, A_BI_KERNELS_RELU, A_BI_KERNELS_SIGMOID, A_BI_KERNELS_TANH,
+    A_BI_KERNELS_NORMALIZE, A_BI_KERNELS_BIAS_RELU, A_BI_KERNELS_SOFTMAX, A_BI_KERNELS_SOFTMAX_ROWS,
+    A_BI_KERNELS_FUSED_POW, A_BI_KERNELS_FUSED_MIN, A_BI_KERNELS_FUSED_MAX, A_BI_KERNELS_FUSED_SQRT,
+    A_BI_KERNELS_FUSED_EXP, A_BI_KERNELS_FUSED_LOG, A_BI_KERNELS_FUSED_RECIPROCAL, A_BI_KERNELS_REDUCE_PROD,
+    A_BI_KERNELS_REDUCE_VAR, A_BI_KERNELS_REDUCE_STD, A_BI_KERNELS_REDUCE_NORM, A_BI_KERNELS_OUTER,
+    A_BI_KERNELS_EYE, A_BI_KERNELS_ZEROS, A_BI_KERNELS_ONES, A_BI_KERNELS_FULL,
+    A_BI_KERNELS_TRACE, A_BI_KERNELS_DIAG, A_BI_KERNELS_RESHAPE, A_BI_KERNELS_GELU,
+    A_BI_KERNELS_SILU, A_BI_KERNELS_ELU, A_BI_KERNELS_LEAKY_RELU, A_BI_KERNELS_SOFTPLUS,
+    A_BI_KERNELS_MISH, A_BI_KERNELS_RMS_NORM, A_BI_KERNELS_LAYER_NORM, A_BI_KERNELS_LAYER_NORM_ROWS,
+    A_BI_KERNELS_ATTENTION_SCORES, A_BI_KERNELS_ATTENTION, A_BI_KERNELS_CONV1D, A_BI_KERNELS_MAX_POOL1D,
+    A_BI_KERNELS_AVG_POOL1D, A_BI_KERNELS_QUANTIZE_INT8, A_BI_KERNELS_DEQUANTIZE_INT8,
+    A_BI_KERNELS_LOG_SOFTMAX,
+    /* low-precision dtype codecs, fused training kernels, and transposed
+       products used by the std:ml autograd layer */
+    A_BI_KERNELS_DT_ROUND, A_BI_KERNELS_DT_ROUND_ARR, A_BI_KERNELS_DT_BITS,
+    A_BI_KERNELS_DT_BITS_ARR, A_BI_KERNELS_DT_FROM_BITS, A_BI_KERNELS_DT_FROM_BITS_ARR,
+    A_BI_KERNELS_DT_NAME, A_BI_KERNELS_DT_ITEMSIZE,
+    A_BI_KERNELS_LINEAR, A_BI_KERNELS_MATMUL_NT, A_BI_KERNELS_MATMUL_TN,
+    A_BI_KERNELS_COLSUM,
     A_BI_COUNT
 };
 
@@ -316,9 +341,15 @@ static inline aval a_sub(aval l, aval r) {
 static inline aval a_mul(aval l, aval r) {
     if (a_is_int(l) && a_is_int(r)) {
         int64_t a = a_int_val(l), b = a_int_val(r);
-        if (a == 0 || b == 0) return a_mkint(0);
-        /* Check overflow before multiplying (avoid signed-overflow UB):
-           require |a| <= A_INT_LIM/|b| so the product stays in range. */
+        /* Tier 1: |a|,|b| < 2^31 -> product < 2^62 fits i64; only the
+           inline-range check remains (no idiv on the hot path). */
+        if (a > -2147483648LL && a < 2147483648LL &&
+            b > -2147483648LL && b < 2147483648LL) {
+            int64_t res = a * b;
+            if (a_in_inline_range(res)) return a_mkint(res);
+            return a_mul_slow(l, r);
+        }
+        /* Tier 2: large operand — rare; keep the division guard. */
         int64_t ub = b < 0 ? -b : b;
         int64_t ua = a < 0 ? -a : a;
         if (ua <= A_INT_LIM / ub) {

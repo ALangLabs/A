@@ -61,7 +61,18 @@ aval a_sub_fast(aval l, aval r) {
 aval a_mul_fast(aval l, aval r) {
     if (a_is_int(l) && a_is_int(r)) {
         int64_t a = a_int_val(l), b = a_int_val(r);
-        if (a == 0 || b == 0) return a_mkint(0);
+        /* Tier 1: |a|,|b| < 2^31 -> product < 2^62 fits i64; only the
+           inline-range check remains. Avoids the ~20-90 cycle idiv the
+           old `ua <= A_INT_LIM / ub` guard needed on every boxed int
+           multiply (MSVC has no __builtin_mul_overflow, so no intrinsic
+           here — the MLIR clone uses llvm.smul.with.overflow instead). */
+        if (a > -2147483648LL && a < 2147483648LL &&
+            b > -2147483648LL && b < 2147483648LL) {
+            int64_t res = a * b;
+            if (a_in_inline_range(res)) return a_mkint(res);
+            return a_mul_slow(l, r);
+        }
+        /* Tier 2: a large operand — rare; keep the division guard. */
         int64_t ub = b < 0 ? -b : b;
         int64_t ua = a < 0 ? -a : a;
         if (ua <= A_INT_LIM / ub) {

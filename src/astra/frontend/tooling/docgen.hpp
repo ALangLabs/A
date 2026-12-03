@@ -24,12 +24,10 @@ struct DocItem {
   enum class Kind {
     Function,
     Class,
-    Struct,
     Metaclass,
     Enum,
     Trait,
     TypeAlias,
-    Constant,
     Variable,
   };
 

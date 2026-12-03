@@ -290,13 +290,53 @@ std::string Formatter::lambdaText(const LambdaExpr& lambda, int parent, int inde
   }
 
 std::string Formatter::patternText(const Pattern& pattern, int indent) {
-    if (pattern.kind == Pattern::Kind::Wildcard) return "_";
-    if (pattern.kind == Pattern::Kind::Range) {
-      std::string text;
-      if (pattern.rangeStart) text += exprText(*pattern.rangeStart, 9, indent);
-      text += "..";
-      if (pattern.rangeEnd) text += exprText(*pattern.rangeEnd, 9, indent);
-      return text;
+    switch (pattern.kind) {
+      case Pattern::Kind::Wildcard:
+        return "_";
+      case Pattern::Kind::Binding:
+        // bare name binding: `x` in `Some(x)`; nameless bindings stay `_`
+        return pattern.name.empty() ? "_" : pattern.name;
+      case Pattern::Kind::Tuple: {
+        // `(a, b)` — a one-element tuple keeps its trailing comma so the
+        // formatter cannot turn it into a grouping paren on reparse.
+        std::string text = "(";
+        for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
+          if (i) text += ", ";
+          text += patternText(pattern.subpatterns[i], indent);
+        }
+        if (pattern.subpatterns.size() == 1) text += ",";
+        return text + ")";
+      }
+      case Pattern::Kind::Or: {
+        std::string text;
+        for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
+          if (i) text += " | ";
+          text += patternText(pattern.subpatterns[i], indent);
+        }
+        return text.empty() ? "_" : text;
+      }
+      case Pattern::Kind::Variant: {
+        // qualified constructor pattern: `Shape.Circle(r)`
+        std::string text = pattern.ctor ? exprText(*pattern.ctor, 0, indent) : "_";
+        if (!pattern.subpatterns.empty()) {
+          text += "(";
+          for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
+            if (i) text += ", ";
+            text += patternText(pattern.subpatterns[i], indent);
+          }
+          text += ")";
+        }
+        return text;
+      }
+      case Pattern::Kind::Range: {
+        std::string text;
+        if (pattern.rangeStart) text += exprText(*pattern.rangeStart, 9, indent);
+        text += "..";
+        if (pattern.rangeEnd) text += exprText(*pattern.rangeEnd, 9, indent);
+        return text;
+      }
+      case Pattern::Kind::Literal:
+        break;
     }
     return pattern.value ? exprText(*pattern.value, 0, indent) : "_";
   }

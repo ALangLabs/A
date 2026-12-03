@@ -92,6 +92,14 @@ StmtPtr Parser::parseStatement() {
       peek(1).kind == Tok::KwFn) {
     return parseOffloadDecl();
   }
+  // `always_inline fn` / `noinline fn` / `inline fn` — contextual keyword
+  // before `fn`. Only route to parseFnDecl when a `fn` follows so the
+  // identifiers stay usable as ordinary names everywhere else.
+  if (cur().kind == Tok::Ident && peek(1).kind == Tok::KwFn &&
+      (cur().lexeme == "always_inline" || cur().lexeme == "noinline" ||
+       cur().lexeme == "inline")) {
+    return parseFnDecl();
+  }
   switch (cur().kind) {
     case Tok::KwFn:
       return parseFnDecl();

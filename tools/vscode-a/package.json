@@ -495,20 +495,20 @@
       {
         "language": "a",
         "scopes": {
-          "namespace": "entity.name.namespace",
-          "type": "entity.name.type",
-          "class": "entity.name.type.class",
-          "enum": "entity.name.type.enum",
-          "function": "entity.name.function",
-          "method": "entity.name.function.member",
-          "parameter": "variable.parameter",
-          "variable": "variable",
-          "property": "variable.other.property",
-          "keyword": "keyword",
-          "comment": "comment",
-          "string": "string",
-          "number": "constant.numeric",
-          "operator": "keyword.operator"
+          "namespace": ["entity.name.namespace", "storage.type.namespace"],
+          "type": ["entity.name.type", "support.type"],
+          "class": ["entity.name.type.class", "entity.name.class"],
+          "enum": ["entity.name.type.enum", "support.type.enum"],
+          "function": ["entity.name.function", "support.function"],
+          "method": ["entity.name.function.member", "meta.function-call"],
+          "parameter": ["variable.parameter"],
+          "variable": ["variable", "variable.other"],
+          "property": ["variable.other.property", "meta.object-literal.key"],
+          "keyword": ["keyword", "keyword.control"],
+          "comment": ["comment"],
+          "string": ["string"],
+          "number": ["constant.numeric"],
+          "operator": ["keyword.operator"]
         }
       }
     ],

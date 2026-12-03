@@ -57,10 +57,7 @@ namespace {
 // the pipeline requires. Idempotent.
 void registerDriverDialects(mlir::MLIRContext &ctx) {
   mlir::DialectRegistry registry;
-  registry.insert<mlir::func::FuncDialect, mlir::LLVM::LLVMDialect,
-                  mlir::cf::ControlFlowDialect, mlir::scf::SCFDialect,
-                  mlir::arith::ArithDialect, mlir::index::IndexDialect,
-                  mlir::vector::VectorDialect>();
+  registerCoreDialectAllocators(registry);
   ctx.appendDialectRegistry(registry);
   // `registerAllDialects` (pipeline.hpp) adds the `a` dialect and any others
   // the pipeline requires. It is idempotent on already-loaded dialects.
@@ -128,15 +125,6 @@ std::string joinPassArgs(const std::vector<std::string> &args) {
     if (i) pipeline += ",";
     pipeline += args[i];
   }
-  return pipeline;
-}
-
-// mlir-opt accepts bare pass names like `cse canonicalize`; pm is an
-// OpPassManager anchored at any-op, so top-level bare pass names are valid
-// pipeline elements and pass through unchanged. Wrapping them in
-// `builtin.module(...)` would look for builtin.module ops nested BELOW the
-// root — the root itself is never matched, silently running nothing.
-std::string normalizePipelineText(std::string pipeline) {
   return pipeline;
 }
 
@@ -397,13 +385,17 @@ int runMlirOptCli(int argc, char **argv, std::ostream &out, std::ostream &err) {
     // Default: the `a` pipeline (canonicalizer + a-lower-to-llvm + ...).
     a::buildAOptPipeline(pm, optLevel, emitLlvmDialect);
   } else {
-    std::string normalized = normalizePipelineText(pipelineText);
+    // mlir-opt accepts bare pass names like `cse canonicalize`; pm is an
+    // OpPassManager anchored at any-op, so top-level bare pass names are
+    // valid pipeline elements and pass through unchanged (do NOT wrap them
+    // in `builtin.module(...)` — the root module is never matched by a
+    // nested pipeline, silently running nothing).
     // Parse errors go to a raw_ostream; capture into a buffer so we can
     // route them through `err`.
     std::string parseErrors;
     llvm::raw_string_ostream errStream(parseErrors);
     mlir::LogicalResult parseResult =
-        mlir::parsePassPipeline(normalized, pm, errStream);
+        mlir::parsePassPipeline(pipelineText, pm, errStream);
     errStream.flush();
     if (mlir::failed(parseResult)) {
       err << "error: mlir-opt: invalid pass pipeline '" << pipelineText << "'"

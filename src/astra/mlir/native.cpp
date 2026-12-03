@@ -38,18 +38,12 @@ void registerCoreDialects(mlir::MLIRContext& ctx) {
   // Register only what the emitter/backend path needs; keeps the link
   // surface small vs mlir::registerAllDialects (InitAllDialects.h).
   mlir::DialectRegistry registry;
-  registry.insert<mlir::func::FuncDialect, mlir::LLVM::LLVMDialect,
-                  mlir::cf::ControlFlowDialect, mlir::scf::SCFDialect,
-                  mlir::arith::ArithDialect, mlir::index::IndexDialect,
-                  mlir::vector::VectorDialect>();
+  registerCoreDialectAllocators(registry);
   // The `a` dialect (src/astra/mlir/include/A) so `a.` ops parse; the
   // lowering pass turns them into llvm dialect before codegen.
   registerADialect(ctx);
   ctx.appendDialectRegistry(registry);
-  ctx.loadDialect<mlir::func::FuncDialect, mlir::LLVM::LLVMDialect,
-                  mlir::cf::ControlFlowDialect, mlir::scf::SCFDialect,
-                  mlir::arith::ArithDialect, mlir::index::IndexDialect,
-                  mlir::vector::VectorDialect>();
+  loadCoreDialects(ctx);
   // Ensure the llvm- and builtin-dialect -> LLVM IR translation interfaces
   // are registered on this context (registerAllTranslations is global and
   // must precede context creation; these per-context calls cover contexts

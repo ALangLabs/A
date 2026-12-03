@@ -379,60 +379,27 @@ llvm.func @a_mul_fast(%a0: i64, %a1: i64) -> i64 attributes {llvm.linkage = #llv
   %v66 = llvm.mlir.constant(-140737488355328 : i64) : i64
   %v67 = llvm.or %v61, %v66 : i64
   %v68 = llvm.select %v65, %v67, %v61 : i1, i64
-  %v69 = llvm.mlir.constant(0 : i64) : i64
-  %v70 = llvm.icmp "eq" %v57, %v69 : i64
-  %v71 = llvm.mlir.constant(0 : i64) : i64
-  %v72 = llvm.icmp "eq" %v68, %v71 : i64
-  %v73 = llvm.or %v70, %v72 : i1
-  llvm.cond_br %v73, ^L5, ^L6
-^L5:
-  %v74 = llvm.mlir.constant(0 : i64) : i64
-  %v75 = llvm.mlir.constant(1 : i64) : i64
-  %v76 = llvm.shl %v74, %v75 : i64
-  %v77 = llvm.mlir.constant(1 : i64) : i64
-  %v78 = llvm.or %v76, %v77 : i64
-  %v79 = llvm.mlir.constant(281474976710655 : i64) : i64
-  %v80 = llvm.and %v78, %v79 : i64
-  %v81 = llvm.mlir.constant(-281474976710656 : i64) : i64
-  %v82 = llvm.or %v80, %v81 : i64
-  llvm.br ^L4(%v82: i64)
+  %w0 = llvm.call @llvm.smul.with.overflow.i64(%v57, %v68) : (i64, i64) -> !llvm.struct<(i64, i1)>
+  %w1 = llvm.extractvalue %w0[0] : !llvm.struct<(i64, i1)>
+  %w2 = llvm.extractvalue %w0[1] : !llvm.struct<(i64, i1)>
+  llvm.cond_br %w2, ^L3, ^L6
 ^L6:
-  %v83 = llvm.mlir.constant(0 : i64) : i64
-  %v84 = llvm.icmp "slt" %v57, %v83 : i64
-  %v85 = llvm.mlir.constant(0 : i64) : i64
-  %v86 = llvm.sub %v85, %v57 : i64
-  %v87 = llvm.select %v84, %v86, %v57 : i1, i64
-  %v88 = llvm.mlir.constant(0 : i64) : i64
-  %v89 = llvm.icmp "slt" %v68, %v88 : i64
-  %v90 = llvm.mlir.constant(0 : i64) : i64
-  %v91 = llvm.sub %v90, %v68 : i64
-  %v92 = llvm.select %v89, %v91, %v68 : i1, i64
-  %v93 = llvm.mlir.constant(0 : i64) : i64
-  %v94 = llvm.icmp "eq" %v92, %v93 : i64
-  %v95 = llvm.mlir.constant(1 : i64) : i64
-  %v96 = llvm.select %v94, %v95, %v92 : i1, i64
-  %v97 = llvm.mlir.constant(70368744177664 : i64) : i64
-  %v98 = llvm.sdiv %v97, %v96 : i64
-  %v99 = llvm.icmp "sle" %v87, %v98 : i64
-  llvm.cond_br %v99, ^L7, ^L3
+  %w3 = llvm.mlir.constant(-70368744177664 : i64) : i64
+  %w4 = llvm.icmp "sge" %w1, %w3 : i64
+  %w5 = llvm.mlir.constant(70368744177664 : i64) : i64
+  %w6 = llvm.icmp "slt" %w1, %w5 : i64
+  %w7 = llvm.and %w4, %w6 : i1
+  llvm.cond_br %w7, ^L7, ^L3
 ^L7:
-  %v100 = llvm.mul %v57, %v68 : i64
-  %v101 = llvm.mlir.constant(-70368744177664 : i64) : i64
-  %v102 = llvm.icmp "sge" %v100, %v101 : i64
-  %v103 = llvm.mlir.constant(70368744177664 : i64) : i64
-  %v104 = llvm.icmp "slt" %v100, %v103 : i64
-  %v105 = llvm.and %v102, %v104 : i1
-  llvm.cond_br %v105, ^L8, ^L3
-^L8:
-  %v106 = llvm.mlir.constant(1 : i64) : i64
-  %v107 = llvm.shl %v100, %v106 : i64
-  %v108 = llvm.mlir.constant(1 : i64) : i64
-  %v109 = llvm.or %v107, %v108 : i64
-  %v110 = llvm.mlir.constant(281474976710655 : i64) : i64
-  %v111 = llvm.and %v109, %v110 : i64
-  %v112 = llvm.mlir.constant(-281474976710656 : i64) : i64
-  %v113 = llvm.or %v111, %v112 : i64
-  llvm.br ^L4(%v113: i64)
+  %w8 = llvm.mlir.constant(1 : i64) : i64
+  %w9 = llvm.shl %w1, %w8 : i64
+  %w10 = llvm.mlir.constant(1 : i64) : i64
+  %w11 = llvm.or %w9, %w10 : i64
+  %w12 = llvm.mlir.constant(281474976710655 : i64) : i64
+  %w13 = llvm.and %w11, %w12 : i64
+  %w14 = llvm.mlir.constant(-281474976710656 : i64) : i64
+  %w15 = llvm.or %w13, %w14 : i64
+  llvm.br ^L4(%w15: i64)
 ^L2:
   %v114 = llvm.mlir.constant(-281474976710656 : i64) : i64
   %v115 = llvm.and %a0, %v114 : i64
@@ -2358,6 +2325,73 @@ llvm.func @a_truthy_raw_fast(%a0: i64) -> i64 attributes {llvm.linkage = #llvm.l
 llvm.func @a_pow_fast(%a0: i64, %a1: i64) -> i64 attributes {llvm.linkage = #llvm.linkage<linkonce_odr>} {
   %v0 = llvm.call @a_pow(%a0, %a1) : (i64, i64) -> i64
   llvm.return %v0 : i64
+}
+
+llvm.func @a_boxint_fast(%v: i64) -> i64 attributes {llvm.linkage = #llvm.linkage<linkonce_odr>} {
+  %c46 = llvm.mlir.constant(70368744177664 : i64) : i64
+  %c47 = llvm.mlir.constant(140737488355328 : i64) : i64
+  %s = llvm.add %v, %c46 : i64
+  %inR = llvm.icmp "ult" %s, %c47 : i64
+  llvm.cond_br %inR, ^L0, ^L1
+^L0:
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %shl = llvm.shl %v, %one : i64
+  %or1 = llvm.or %shl, %one : i64
+  %pm = llvm.mlir.constant(281474976710655 : i64) : i64
+  %masked = llvm.and %or1, %pm : i64
+  %tg = llvm.mlir.constant(-281474976710656 : i64) : i64
+  %enc = llvm.or %masked, %tg : i64
+  llvm.return %enc : i64
+^L1:
+  %b = llvm.call @a_i64n(%v) : (i64) -> i64
+  llvm.return %b : i64
+}
+
+llvm.func @a_unboxint_fast(%v: i64) -> i64 attributes {llvm.linkage = #llvm.linkage<linkonce_odr>} {
+  %tag = llvm.mlir.constant(-281474976710656 : i64) : i64
+  %t = llvm.and %v, %tag : i64
+  %te = llvm.icmp "eq" %t, %tag : i64
+  %one = llvm.mlir.constant(1 : i64) : i64
+  %b0 = llvm.and %v, %one : i64
+  %z0 = llvm.mlir.zero : i64
+  %b1 = llvm.icmp "ne" %b0, %z0 : i64
+  %isint = llvm.and %te, %b1 : i1
+  llvm.cond_br %isint, ^L0, ^L1
+^L0:
+  %pm = llvm.mlir.constant(281474976710655 : i64) : i64
+  %pay = llvm.and %v, %pm : i64
+  %sh = llvm.lshr %pay, %one : i64
+  %l46 = llvm.mlir.constant(70368744177664 : i64) : i64
+  %sgn = llvm.and %sh, %l46 : i64
+  %sn = llvm.icmp "ne" %sgn, %z0 : i64
+  %ext = llvm.mlir.constant(-140737488355328 : i64) : i64
+  %zext = llvm.select %sn, %ext, %z0 : i1, i64
+  %r = llvm.or %sh, %zext : i64
+  llvm.return %r : i64
+^L1:
+  %pm2 = llvm.mlir.constant(281474976710655 : i64) : i64
+  %pay2 = llvm.and %v, %pm2 : i64
+  %nib = llvm.mlir.constant(15 : i64) : i64
+  %nl = llvm.and %v, %nib : i64
+  %nze = llvm.icmp "eq" %nl, %z0 : i64
+  %pze = llvm.icmp "ne" %pay2, %z0 : i64
+  %ip = llvm.and %te, %nze : i1
+  %isp = llvm.and %ip, %pze : i1
+  llvm.cond_br %isp, ^L2, ^L3
+^L2:
+  %op = llvm.inttoptr %pay2 : i64 to !llvm.ptr
+  %ty = llvm.load %op : !llvm.ptr -> i32
+  %c11 = llvm.mlir.constant(11 : i32) : i32
+  %isd = llvm.icmp "eq" %ty, %c11 : i32
+  llvm.cond_br %isd, ^L4, ^L3
+^L4:
+  %off = llvm.mlir.constant(16 : i64) : i64
+  %vp = llvm.getelementptr %op[%off] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  %vv = llvm.load %vp : !llvm.ptr -> i64
+  llvm.return %vv : i64
+^L3:
+  %slow = llvm.call @a_int_full(%v) : (i64) -> i64
+  llvm.return %slow : i64
 }
 
 )MLIR";

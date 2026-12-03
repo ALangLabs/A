@@ -42,24 +42,15 @@ ExprPtr Parser::parsePrimary() {
     }
     case Tok::Ident: {
       advance();
-      auto expr = std::make_unique<IdentExpr>();
-      expr->span = token.span;
-      expr->name = token.lexeme;
-      return expr;
+      return makeIdent(token.lexeme, token.span);
     }
     case Tok::KwSelf: {
       advance();
-      auto expr = std::make_unique<IdentExpr>();
-      expr->span = token.span;
-      expr->name = "self";
-      return expr;
+      return makeIdent("self", token.span);
     }
     case Tok::KwNone: {
       advance();
-      auto expr = std::make_unique<IdentExpr>();
-      expr->span = token.span;
-      expr->name = "None";
-      return expr;
+      return makeIdent("None", token.span);
     }
     case Tok::KwType: {
       // 'type' is a keyword for alias declarations, but 'type(x)' is the
@@ -70,10 +61,7 @@ ExprPtr Parser::parsePrimary() {
              "a type alias.");
       }
       advance();
-      auto expr = std::make_unique<IdentExpr>();
-      expr->span = token.span;
-      expr->name = "type";
-      return expr;
+      return makeIdent("type", token.span);
     }
     case Tok::KwFn:
       return parseLambda();
@@ -192,10 +180,7 @@ ExprPtr Parser::parsePrimary() {
           auto callBuiltin = [&](const char* name, std::vector<ExprPtr> fargs) {
             auto call = std::make_unique<CallExpr>();
             call->span = span;
-            auto callee = std::make_unique<IdentExpr>();
-            callee->name = name;
-            callee->span = span;
-            call->callee = std::move(callee);
+            call->callee = makeIdent(name, span);
             for (auto& e : fargs) {
               CallArg a;
               a.value = std::move(e);

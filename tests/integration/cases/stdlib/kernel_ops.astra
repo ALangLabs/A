@@ -1,0 +1,119 @@
+# kernel_ops — the native dense-array kernel layer behind std.math.
+# Every entry documented in frontend/name-resolution/builtin_docs_kernels.hpp
+# is exercised here so the module's surface stays implemented.
+import std:kernel_ops
+
+# ---- elementwise fused maps -------------------------------------------
+a = [1.0, -2.0, 3.0, -4.0]
+b = [0.5, 0.5, 2.0, 3.0]
+print("add:", kernel_ops.fused_add(a, b))
+print("sub:", kernel_ops.fused_sub(a, b))
+print("mul:", kernel_ops.fused_mul(a, b))
+print("div:", kernel_ops.fused_div(a, b))
+print("mul_add:", kernel_ops.fused_mul_add(a, b, [1.0, 1.0, 1.0, 1.0]))
+print("scale:", kernel_ops.fused_scale(a, 2.0))
+print("clamp:", kernel_ops.fused_clamp(a, -1.0, 1.0))
+print("pow:", kernel_ops.fused_pow(b, [2.0, 2.0, 2.0, 2.0]))
+print("min:", kernel_ops.fused_min(a, b))
+print("max:", kernel_ops.fused_max(a, b))
+print("sqrt:", kernel_ops.fused_sqrt([1.0, 4.0, 9.0]))
+print("exp:", kernel_ops.fused_exp([0.0, 1.0]))
+print("log:", kernel_ops.fused_log([1.0, 100.0]))
+print("reciprocal:", kernel_ops.fused_reciprocal([1.0, 4.0]))
+
+# ---- activations ------------------------------------------------------
+print("relu:", kernel_ops.relu(a))
+print("sigmoid:", kernel_ops.sigmoid([0.0, 1.0]))
+print("tanh:", kernel_ops.tanh([0.0, 1.0]))
+print("gelu:", kernel_ops.gelu([0.0, 1.0]))
+print("silu:", kernel_ops.silu([0.0, 1.0]))
+print("elu:", kernel_ops.elu([-1.0, 2.0], 1.0))
+print("leaky_relu:", kernel_ops.leaky_relu([-2.0, 2.0], 0.1))
+print("softplus:", kernel_ops.softplus([0.0, 1.0]))
+print("mish:", kernel_ops.mish([0.0, 1.0]))
+print("bias_relu:", kernel_ops.bias_relu([-1.0, 0.0, 1.0], 0.5))
+print("normalize:", kernel_ops.normalize([3.0, 4.0]))
+
+# ---- reductions -------------------------------------------------------
+xs = [1.0, 2.0, 3.0, 4.0]
+print("sum:", kernel_ops.reduce_sum(xs))
+print("prod:", kernel_ops.reduce_prod([1.0, 2.0, 3.0, 4.0]))
+print("max:", kernel_ops.reduce_max(xs))
+print("min:", kernel_ops.reduce_min(xs))
+print("mean:", kernel_ops.reduce_mean(xs))
+print("var:", kernel_ops.reduce_var(xs))
+print("std:", kernel_ops.reduce_std(xs))
+print("norm1:", kernel_ops.reduce_norm(xs, 1))
+print("norm2:", kernel_ops.reduce_norm([3.0, 4.0], 2))
+print("argmax:", kernel_ops.argmax([1.0, 7.0, 3.0]))
+print("argmin:", kernel_ops.argmin([1.0, 7.0, 3.0]))
+print("dot:", kernel_ops.dot([1.0, 2.0], [3.0, 4.0]))
+
+# ---- matrix kernels ---------------------------------------------------
+m = [[1.0, 2.0], [3.0, 4.0]]
+print("matvec:", kernel_ops.matvec(m, [1.0, 1.0]))
+print("matmul:", kernel_ops.matmul(m, m))
+print("transpose:", kernel_ops.transpose([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
+print("outer:", kernel_ops.outer([1.0, 2.0], [3.0, 4.0]))
+print("eye:", kernel_ops.eye(2))
+print("trace:", kernel_ops.trace(m))
+print("diag:", kernel_ops.diag(m))
+print("zeros:", kernel_ops.zeros([2, 2]))
+print("ones:", kernel_ops.ones([2, 2]))
+print("full:", kernel_ops.full([2], 7.0))
+print("reshape:", kernel_ops.reshape([1.0, 2.0, 3.0, 4.0], [2, 2]))
+
+# ---- normalizations ---------------------------------------------------
+print("softmax:", kernel_ops.softmax([1.0, 2.0, 3.0]))
+print("softmax_rows:", kernel_ops.softmax_rows([[1.0, 2.0], [3.0, 4.0]]))
+print("log_softmax:", kernel_ops.log_softmax([1.0, 2.0, 3.0]))
+print("rms_norm:", kernel_ops.rms_norm([3.0, 4.0], 0.0))
+print("layer_norm:", kernel_ops.layer_norm([1.0, 2.0, 3.0], 0.0))
+print("layer_norm_rows:", kernel_ops.layer_norm_rows([[1.0, 3.0], [2.0, 6.0]], 0.0))
+
+# ---- attention --------------------------------------------------------
+q = [1.0, 0.0]
+k = [[1.0, 0.0], [0.0, 1.0]]
+v = [[10.0], [20.0]]
+print("attention_scores:", kernel_ops.attention_scores(q, k))
+print("attention:", kernel_ops.attention(q, k, v))
+
+# ---- conv / pooling / quantization ------------------------------------
+print("conv1d:", kernel_ops.conv1d([1.0, 2.0, 3.0, 4.0], [1.0, -1.0], 1))
+print("max_pool1d:", kernel_ops.max_pool1d([1.0, 3.0, 2.0, 5.0], 2, 2))
+print("avg_pool1d:", kernel_ops.avg_pool1d([1.0, 3.0, 2.0, 5.0], 2, 2))
+print("quantize:", kernel_ops.quantize_int8([0.0, 0.5, -1.0, 1.7], 0.1))
+print("dequantize:", kernel_ops.dequantize_int8([0, 5, -10], 0.1))
+
+# ---- dtype codecs (f64/f32/bf16/f16) ----------------------------------
+print(
+    "dt_name:",
+    kernel_ops.dt_name(0),
+    kernel_ops.dt_name(1),
+    kernel_ops.dt_name("bf16"),
+    kernel_ops.dt_name("f16"),
+)
+print(
+    "dt_itemsize:",
+    kernel_ops.dt_itemsize(0),
+    kernel_ops.dt_itemsize(1),
+    kernel_ops.dt_itemsize(2),
+    kernel_ops.dt_itemsize(3),
+)
+print("dt_round f32:", kernel_ops.dt_round(0.1, 1))
+print("dt_round bf16:", kernel_ops.dt_round(1.0 + 0.004, 2))
+print("dt_round f16:", kernel_ops.dt_round(1.0 + 0.001, 3))
+print("dt_round_arr:", kernel_ops.dt_round_arr([1.0 + 0.004, 65504.0], 3))
+print("dt_bits/from_bits f32:", kernel_ops.dt_from_bits(kernel_ops.dt_bits(1.5, 1), 1))
+print("dt_bits/from_bits bf16:", kernel_ops.dt_from_bits(kernel_ops.dt_bits(1.5, 2), 2))
+print("dt_bits/from_bits f16:", kernel_ops.dt_from_bits(kernel_ops.dt_bits(1.5, 3), 3))
+print("dt_bits_arr:", kernel_ops.dt_bits_arr([1.0, -2.0], 3))
+print("dt_from_bits_arr:", kernel_ops.dt_from_bits_arr([15360, 49152], 3))
+
+# ---- fused linear layer ----------------------------------------------
+x = [[1.0, 2.0], [3.0, 4.0]]
+w = [[1.0, 0.0], [0.0, 1.0]]
+print("linear:", kernel_ops.linear(x, w, [10.0, 20.0]))
+print("matmul_nt:", kernel_ops.matmul_nt([[1.0, 2.0]], [[3.0, 4.0], [5.0, 6.0]]))
+print("matmul_tn:", kernel_ops.matmul_tn([[1.0, 2.0], [3.0, 4.0]], [[1.0], [1.0]]))
+print("colsum:", kernel_ops.colsum([[1.0, 2.0], [3.0, 4.0]]))

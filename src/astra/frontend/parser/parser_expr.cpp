@@ -190,13 +190,9 @@ bool isCloneableSimple(const Expr& expr) {
 ExprPtr cloneSimple(const Expr& expr) {
   ExprPtr out;
   switch (expr.kind) {
-    case ExprKind::Ident: {
-      auto c = std::make_unique<IdentExpr>();
-      c->name = static_cast<const IdentExpr&>(expr).name;
-      c->span = expr.span;
-      out = std::move(c);
+    case ExprKind::Ident:
+      out = makeIdent(static_cast<const IdentExpr&>(expr).name, expr.span);
       break;
-    }
     case ExprKind::IntLit: {
       auto c = std::make_unique<IntLitExpr>();
       c->value = static_cast<const IntLitExpr&>(expr).value;
@@ -290,12 +286,9 @@ ExprPtr Parser::parseExpression(int minPrec) {
       CallArg castArg;
       castArg.value = std::move(left);
       castArgs.push_back(std::move(castArg));
-      auto ident = std::make_unique<IdentExpr>();
-      ident->span = asSpan;
-      ident->name = "cast";
       std::vector<TypeExprPtr> castTypes;
       castTypes.push_back(std::move(target));
-      left = buildCallExpr(std::move(ident), std::move(castArgs),
+      left = buildCallExpr(makeIdent("cast", asSpan), std::move(castArgs),
                            std::move(castTypes), previousSpan());
       continue;
     }
@@ -694,14 +687,8 @@ ExprPtr Parser::buildCallExpr(ExprPtr callee, std::vector<CallArg> args,
     cmp->span = wholeSpan;
     cmp->op = "==";
     cmp->binop = BinOp::Eq;
-    auto lhsIdent = std::make_unique<IdentExpr>();
-    lhsIdent->name = static_cast<IdentExpr*>(receiver.get())->name;
-    lhsIdent->span = receiver->span;
-    cmp->lhs = std::move(lhsIdent);
-    auto noneIdent = std::make_unique<IdentExpr>();
-    noneIdent->name = "None";
-    noneIdent->span = wholeSpan;
-    cmp->rhs = std::move(noneIdent);
+    cmp->lhs = makeIdent(static_cast<IdentExpr*>(receiver.get())->name, receiver->span);
+    cmp->rhs = makeIdent("None", wholeSpan);
     // Else branch: (!receiver).method(args) — the '!' unwraps the
     // optional before dispatch. Reuse the parsed call.
     auto field = std::make_unique<FieldExpr>();
@@ -710,10 +697,8 @@ ExprPtr Parser::buildCallExpr(ExprPtr callee, std::vector<CallArg> args,
     unwrap->span = wholeSpan;
     unwrap->op = "!";
     unwrap->postfix = true;
-    auto unwrapIdent = std::make_unique<IdentExpr>();
-    unwrapIdent->name = static_cast<IdentExpr*>(receiver.get())->name;
-    unwrapIdent->span = receiver->span;
-    unwrap->operand = std::move(unwrapIdent);
+    unwrap->operand =
+        makeIdent(static_cast<IdentExpr*>(receiver.get())->name, receiver->span);
     field->object = std::move(unwrap);
     field->field = method;
     field->fieldSpan = methodSpan;
@@ -721,10 +706,7 @@ ExprPtr Parser::buildCallExpr(ExprPtr callee, std::vector<CallArg> args,
     auto tern = std::make_unique<TernaryExpr>();
     tern->span = wholeSpan;
     tern->cond = std::move(cmp);
-    auto thenNone = std::make_unique<IdentExpr>();
-    thenNone->name = "None";
-    thenNone->span = wholeSpan;
-    tern->thenValue = std::move(thenNone);
+    tern->thenValue = makeIdent("None", wholeSpan);
     tern->elseValue = std::move(call);
     return tern;
   }

@@ -1,17 +1,7 @@
 // Navigation handlers: go-to-definition (including builtin/method doc
 // tables), references, rename, and document highlights.
 
-#include "server.hpp"
-#include "diagnostics.hpp"
-#include "docs.hpp"
-#include "text_utils.hpp"
-
-#include "analysis.hpp"
-#include "json.hpp"
-#include "name-resolution/builtin_docs.hpp"
-#include "name-resolution/native_modules.hpp"
-#include "tooling/formatter.hpp"
-#include "type-checker/method_signatures.hpp"
+#include "handlers_common.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -27,20 +17,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-namespace a::lsp {
-
-namespace fs = std::filesystem;
-using a::Diagnostic;
-using a::Severity;
-using a::Span;
-using a::Tok;
-using a::Token;
-using a::lsp::Compilation;
-using a::lsp::FileIndex;
-using a::lsp::ResolvedSymbol;
-using a::lsp::SymbolDef;
-using a::lsp::SymbolKind;
 
 namespace {
 
@@ -189,7 +165,8 @@ std::vector<std::pair<std::string, Span>> LanguageServer::collectReferences(
     const Compilation& compilation, const ResolvedSymbol& target) const {
   std::vector<std::pair<std::string, Span>> references;
   if (!target.valid()) return references;
-  const std::string targetPath = canonicalPath(target.file->path);
+  std::unordered_map<std::string, std::string> canonCache;
+  const std::string targetPath = canonicalPathCached(canonCache, target.file->path);
   for (std::size_t moduleId = 0; moduleId < compilation.indexes.size(); ++moduleId) {
     if (moduleId >= compilation.tokensByModule.size()) continue;
     const FileIndex& file = compilation.indexes[moduleId];
@@ -201,7 +178,7 @@ std::vector<std::pair<std::string, Span>> LanguageServer::collectReferences(
       if (!resolved.valid()) continue;
       if (resolved.symbol->span.line != target.symbol->span.line) continue;
       if (resolved.symbol->span.col != target.symbol->span.col) continue;
-      if (canonicalPath(resolved.file->path) != targetPath) continue;
+      if (canonicalPathCached(canonCache, resolved.file->path) != targetPath) continue;
       references.emplace_back(resolved.file->path, token.span);
     }
   }
@@ -450,6 +427,8 @@ void LanguageServer::references(const Value& id, const Value* params) {
     }
   }
 
+  std::unordered_map<std::string, std::string> canonCache;
+  const std::string targetCanonical = canonicalPathCached(canonCache, target.file->path);
   Value result = Value::array();
   for (std::size_t moduleId = 0; moduleId < compilation.indexes.size(); ++moduleId) {
     const FileIndex& file = compilation.indexes[moduleId];
@@ -467,7 +446,7 @@ void LanguageServer::references(const Value& id, const Value* params) {
       if (!resolved.valid()) continue;
       if (resolved.symbol->span.line != target.symbol->span.line) continue;
       if (resolved.symbol->span.col != target.symbol->span.col) continue;
-      if (canonicalPath(resolved.file->path) != canonicalPath(target.file->path)) continue;
+      if (canonicalPathCached(canonCache, resolved.file->path) != targetCanonical) continue;
       result.push(locationValue(compilation, resolved.file->path, token.span));
     }
   }
@@ -570,6 +549,8 @@ void LanguageServer::documentHighlights(const Value& id, const Value* params) {
     }
   }
 
+  std::unordered_map<std::string, std::string> canonCache;
+  const std::string targetCanonical = canonicalPathCached(canonCache, target.file->path);
   Value highlights = Value::array();
   for (int i = 0; i < static_cast<int>(tokens->size()); ++i) {
     const Token& token = (*tokens)[static_cast<std::size_t>(i)];
@@ -578,7 +559,7 @@ void LanguageServer::documentHighlights(const Value& id, const Value* params) {
     if (!resolved.valid()) continue;
     if (resolved.symbol->span.line != target.symbol->span.line) continue;
     if (resolved.symbol->span.col != target.symbol->span.col) continue;
-    if (canonicalPath(resolved.file->path) != canonicalPath(target.file->path)) continue;
+    if (canonicalPathCached(canonCache, resolved.file->path) != targetCanonical) continue;
     // DocumentHighlightKind: 1 = Text, 2 = Read, 3 = Write. Writes are
     // assignment/binding targets and receivers of in-place mutating calls
     // (`xs.append(v)`); everything else reads.

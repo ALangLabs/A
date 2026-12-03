@@ -6,6 +6,7 @@
 // stay per-emitter.
 #include <cstdint>
 #include <cstdlib>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -17,6 +18,12 @@ namespace mlirutil {
 // emitters' aval encoding.
 inline constexpr std::int64_t kAvalTag = -281474976710656LL;  // A_TAG
 inline constexpr std::int64_t kInlineLim = INT64_C(1) << 46;
+inline constexpr std::uint64_t kAvalPayloadMask = 0x0000FFFFFFFFFFFFULL;
+inline constexpr std::int64_t kAvalNone = kAvalTag | 0x2;
+inline constexpr std::int64_t kAvalNaNCanon = 9221120237041090560LL;
+// Aval bool small constants (a_runtime.h A_TRUE/A_FALSE).
+inline constexpr std::int64_t kAvalTrue = kAvalTag | 0x6;
+inline constexpr std::int64_t kAvalFalse = kAvalTag | 0x4;
 
 inline std::int64_t avalIntEncode(std::int64_t v) {
   std::uint64_t p = ((std::uint64_t)v << 1) | 1ULL;
@@ -110,6 +117,72 @@ inline std::string runtimeDeclText(const std::string& name, const char* sig) {
   decl += ")";
   if (ret != "()") decl += " -> " + ret;
   return decl;
+}
+
+// ---- module-text symbol scan ----------------------------------------------
+// One-pass replacement for the defRe/refRe std::sregex_iterator pair used by
+// emitModuleDecls/moduleTextWithDecls in both emitters:
+//   defRe = "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)"
+//   refRe = "@([A-Za-z_][A-Za-z0-9_]*)"
+// `defined` collects the @ident introduced by an llvm.func/llvm.mlir.global
+// op on the same line (a definition site); `referenced` collects every
+// @ident in the text. Results are identical to the two regex passes.
+inline bool isSymIdentStart(char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+inline bool isSymIdentChar(char c) {
+  return isSymIdentStart(c) || (c >= '0' && c <= '9');
+}
+// Two independent O(n) scans mirroring the old defRe/refRe regex passes:
+//   defRe = "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)"
+//   refRe = "@([A-Za-z_][A-Za-z0-9_]*)"
+// They must stay independent: a keyword can start inside what refRe considers
+// an identifier (`@xxllvm.func @y` defines y), and def-site names also count
+// as referenced (callers subtract `defined` anyway). Keyword match is a
+// plain substring test — `llvm.funcx`/`llvm.mlir.globalx` match, same as
+// the unanchored regex.
+inline void collectModuleSymbolRefs(const std::string& text,
+                                    std::set<std::string>& defined,
+                                    std::set<std::string>& referenced) {
+  const std::size_t n = text.size();
+  // refRe: every '@' + ident, anywhere in the text.
+  for (std::size_t i = 0; i < n; ++i) {
+    if (text[i] != '@' || i + 1 >= n || !isSymIdentStart(text[i + 1]))
+      continue;
+    std::size_t j = i + 1;
+    while (j < n && isSymIdentChar(text[j])) ++j;
+    referenced.insert(text.substr(i + 1, j - i - 1));
+    i = j - 1;  // for-loop ++i lands on j
+  }
+  // defRe: leftmost non-overlapping matches. On a failed match the regex
+  // engine advances ONE char, so a later keyword overlapping the failed
+  // region still matches; on success scanning resumes after the ident.
+  std::size_t i = 0;
+  while (i < n) {
+    std::size_t kwLen = 0;
+    if (text.compare(i, 9, "llvm.func") == 0) {
+      kwLen = 9;
+    } else if (text.compare(i, 16, "llvm.mlir.global") == 0) {
+      kwLen = 16;
+    }
+    if (kwLen == 0) {
+      ++i;
+      continue;
+    }
+    // [^@\n]*: only the FIRST '@' before the next newline can capture; if
+    // it is not followed by an ident the whole match fails.
+    std::size_t j = i + kwLen;
+    while (j < n && text[j] != '@' && text[j] != '\n') ++j;
+    if (j < n && text[j] == '@' && j + 1 < n &&
+        isSymIdentStart(text[j + 1])) {
+      std::size_t k = j + 1;
+      while (k < n && isSymIdentChar(text[k])) ++k;
+      defined.insert(text.substr(j + 1, k - j - 1));
+      i = k;
+      continue;
+    }
+    ++i;
+  }
 }
 
 }  // namespace mlirutil

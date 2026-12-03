@@ -92,8 +92,6 @@ TypePtr Sema::checkBuiltinTrace(const std::string& name, CallExpr& call) {
     return typeVoid();
   }
 
-  // ----------------------------------------------------------- net module
-
   return nullptr;
 }
 

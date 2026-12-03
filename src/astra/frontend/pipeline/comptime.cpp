@@ -343,7 +343,6 @@ ExprPtr cloneExpr(const Expr& e) {
       const auto& src = static_cast<const MapLitExpr&>(e);
       auto out = std::make_unique<MapLitExpr>();
       out->span = src.span;
-      out->bracketSpan = src.bracketSpan;
       for (const auto& entry : src.entries) {
         out->entries.emplace_back(cloneExpr(*entry.first), cloneExpr(*entry.second));
       }
@@ -353,7 +352,6 @@ ExprPtr cloneExpr(const Expr& e) {
       const auto& src = static_cast<const SetLitExpr&>(e);
       auto out = std::make_unique<SetLitExpr>();
       out->span = src.span;
-      out->bracketSpan = src.bracketSpan;
       out->elements = cloneExprVec(src.elements);
       return out;
     }

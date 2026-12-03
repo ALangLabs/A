@@ -1,0 +1,17 @@
+N = 5000000
+sieve = [true] * (N + 1)
+sieve[0] = false
+sieve[1] = false
+p = 2
+while p * p <= N:
+    if sieve[p]:
+        q = p * p
+        while q <= N:
+            sieve[q] = false
+            q = q + p
+    p = p + 1
+count = 0
+for i in range(N + 1):
+    if sieve[i]:
+        count = count + 1
+print(count)

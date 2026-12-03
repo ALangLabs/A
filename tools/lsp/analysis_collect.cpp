@@ -371,11 +371,16 @@ void childStmts(const Stmt& stmt, std::vector<const Stmt*>& out) {
 }
 
 const Stmt* findDeclDeep(const Stmt& stmt, int line, int col) {
-  if (declNameSpanMatches(stmt, line, col)) return &stmt;
-  std::vector<const Stmt*> children;
-  childStmts(stmt, children);
-  for (const Stmt* child : children) {
-    if (const Stmt* hit = findDeclDeep(*child, line, col)) return hit;
+  // Iterative DFS with one reused worklist: childStmts appends directly onto
+  // the stack, so no per-node vector is allocated. A (line, col) name span
+  // matches at most one declaration, so visit order does not matter.
+  std::vector<const Stmt*> stack;
+  stack.push_back(&stmt);
+  while (!stack.empty()) {
+    const Stmt* current = stack.back();
+    stack.pop_back();
+    if (declNameSpanMatches(*current, line, col)) return current;
+    childStmts(*current, stack);
   }
   return nullptr;
 }

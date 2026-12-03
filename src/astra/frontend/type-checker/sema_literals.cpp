@@ -21,6 +21,16 @@ bool exprHasSliceSpec(const Expr& e) {
   }
   return false;
 }
+
+// True when every tuple element resolves to the same TypeKind.
+bool tupleParamsShareKind(const TypePtr& object) {
+  if (object->params.empty()) return false;
+  const TypeKind first = resolveType(object->params[0])->kind;
+  for (const auto& p : object->params) {
+    if (resolveType(p)->kind != first) return false;
+  }
+  return true;
+}
 }  // namespace
 
 TypePtr Sema::inferIndex(IndexExpr& expr) {
@@ -67,12 +77,7 @@ TypePtr Sema::inferIndex(IndexExpr& expr) {
       if (i >= 0 && i < static_cast<std::int64_t>(object->params.size()))
         return object->params[static_cast<std::size_t>(i)];
     }
-    if (!object->params.empty()) {
-      bool same = true;
-      for (const auto& p : object->params)
-        if (resolveType(p)->kind != resolveType(object->params[0])->kind) { same = false; break; }
-      if (same) return object->params[0];
-    }
+    if (tupleParamsShareKind(object)) return object->params[0];
     auto t = std::make_shared<Type>(); t->kind = TypeKind::Var; t->allowUnresolved = true; return t;
   }
   if (object->kind == TypeKind::Var || object->kind == TypeKind::Union ||
@@ -127,12 +132,7 @@ TypePtr Sema::inferSlice(SliceExpr& expr) {
   if (object->kind == TypeKind::String) return typeString();
   if (object->kind == TypeKind::Bytes) return typeBytes();
   if (object->kind == TypeKind::Tuple) {
-    if (!object->params.empty()) {
-      bool same = true;
-      for (const auto& p : object->params)
-        if (resolveType(p)->kind != resolveType(object->params[0])->kind) { same = false; break; }
-      if (same) return typeArray(object->params[0]);
-    }
+    if (tupleParamsShareKind(object)) return typeArray(object->params[0]);
     auto t = std::make_shared<Type>(); t->kind = TypeKind::Var; t->allowUnresolved = true; return typeArray(t);
   }
   // x[a..b] on an NDArray slices axis 0 and yields another NDArray (the
@@ -243,20 +243,14 @@ TypePtr Sema::inferField(FieldExpr& expr) {
                       expr.field + "'.");
       return typeError();
     }
-    std::unordered_map<TypePtr, TypePtr> mapping;
-    for (std::size_t i = 0; i < info.typeParamVars.size() && i < object->params.size(); ++i) {
-      mapping[info.typeParamVars[i]] = object->params[i];
-    }
+    auto mapping = typeParamMapping(info.typeParamVars, object->params);
     return instantiateType(field->second, mapping);
   }
 
   if (object->kind == TypeKind::Struct) {
     auto structIt = structs_.find(object->structName);
     if (structIt == structs_.end()) return typeError();
-    std::unordered_map<TypePtr, TypePtr> mapping;
-    for (std::size_t i = 0; i < structIt->second.typeParamVars.size() && i < object->params.size(); ++i) {
-      mapping[structIt->second.typeParamVars[i]] = object->params[i];
-    }
+    auto mapping = typeParamMapping(structIt->second.typeParamVars, object->params);
     for (const auto& field : structIt->second.fields) {
       if (field.first == expr.field) {
         return instantiateType(field.second, mapping);

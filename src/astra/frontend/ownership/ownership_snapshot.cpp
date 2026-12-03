@@ -45,7 +45,6 @@ void Analyzer::mergeState(const Analyzer::Snapshot& other) {
           auto found = it->vars.find(entry.first);
           if (found == it->vars.end()) continue;
           found->second.moved = true;
-          found->second.movedAt = entry.second.movedAt;
           break;
         }
       }

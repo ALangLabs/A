@@ -562,11 +562,11 @@ aval os_urandom(uint64_t n, aval *argv) {
     panicf("os.urandom is not supported on Windows");
     return A_NONE;
 #endif
-    AVec out = { NULL, 0, 0 };
-    for (int64_t i = 0; i < count; ++i)
-        avec_push(&out, mkint_full((int64_t)buf[i]));
-    aval r = list_from_vec(out.p, out.len, 0);
-    free(out.p);
+    /* Straight into packed int64 storage (same shape as fs read_bytes):
+       one pass over the bytes, no AVec of tagged values. */
+    int64_t *v = (int64_t *)xmalloc((size_t)(count ? count : 1) * sizeof(int64_t));
+    for (int64_t i = 0; i < count; ++i) v[i] = buf[i];
+    aval r = a_list_take_i64(v, (uint64_t)count);
     free(buf);
     return r;
 }

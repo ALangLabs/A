@@ -192,7 +192,6 @@ static int py_fill(void *h) {
     A_PY_SYM(PyBytes_AsString, "PyBytes_AsString");
     A_PY_SYM(PyBytes_Size, "PyBytes_Size");
     A_PY_SYM(PyBytes_FromStringAndSize, "PyBytes_FromStringAndSize");
-    A_PY_SYM(PyBytes_FromStringAndSize, "PyBytes_FromStringAndSize");
     A_PY_SYM(PySet_New, "PySet_New");
     A_PY_SYM(PySet_Add, "PySet_Add");
     A_PY_SYM(PyObject_CheckBuffer, "PyObject_CheckBuffer");
@@ -531,6 +530,19 @@ static int py_type_is(PyObj o, PyObj t) {
     return r;
 }
 
+/* Exact-type check for the two container kinds py_to_aval converts:
+   returns 1 for list, 2 for tuple, 0 otherwise — one PyObject_Type fetch
+   instead of separate list/tuple checks plus a third for isTuple. */
+static int py_seq_kind(PyObj o, int *isTuple) {
+    PyObj ot = g_py.PyObject_Type(o);
+    if (!ot) { g_py.PyErr_Clear(); return 0; }
+    int r = 0;
+    if (ot == g_py.t_list) { r = 1; *isTuple = 0; }
+    else if (ot == g_py.t_tuple) { r = 1; *isTuple = 1; }
+    g_py.Py_DecRef(ot);
+    return r;
+}
+
 /* GIL must be held. Takes a borrowed reference; never decrefs. */
 static aval py_to_aval(PyObj o);
 static void py_fail(const char *what);
@@ -571,6 +583,7 @@ static aval py_iter_to_list(PyObj it) {
 }
 
 static aval py_to_aval(PyObj o) {
+    int isTuple = 0;
     if (!o || o == g_py.none) return A_NONE;
     if (o == g_py.py_true) return A_TRUE;
     if (o == g_py.py_false) return A_FALSE;
@@ -593,8 +606,7 @@ static aval py_to_aval(PyObj o) {
         char *s = g_py.PyBytes_AsString(o);
         PySsize len = g_py.PyBytes_Size(o);
         return a_bytes_from(s ? s : "", len < 0 ? 0 : (uint64_t)len);
-    } else if (py_type_is(o, g_py.t_list) || py_type_is(o, g_py.t_tuple)) {
-        int isTuple = py_type_is(o, g_py.t_tuple);
+    } else if (py_seq_kind(o, &isTuple)) {
         /* namedtuples and structseqs (sys.version_info, os.stat_result,
            time.struct_time, ...) carry named fields — keep them opaque so
            attribute access survives instead of deep-converting to a plain
@@ -613,10 +625,8 @@ static aval py_to_aval(PyObj o) {
                                  : g_py.PyList_GetItem(o, i);
             items[i] = py_to_aval(item);
         }
-        aval r = isTuple ? a_tuple_new((uint64_t)n, items)
-                         : a_list_new((uint64_t)n, items);
-        free(items);
-        return r;
+        return isTuple ? a_list_take_vec(items, (uint64_t)n, 1)
+                       : a_list_take_vec(items, (uint64_t)n, 0);
     } else if (py_type_is(o, g_py.t_dict)) {
         aval d = a_dict_new();
         PySsize pos = 0;
@@ -628,17 +638,22 @@ static aval py_to_aval(PyObj o) {
         return d;
     } else if (py_type_is(o, g_py.t_set) || py_type_is(o, g_py.t_frozenset)) {
         aval s = a_set_new();
+        AVec sv = { NULL, 0, 0 };
         PyObj it = g_py.PyObject_GetIter(o);
         if (it) {
             PyObj item;
             while ((item = g_py.PyIter_Next(it)) != NULL) {
-                a_set_add(s, py_to_aval(item));
+                avec_push(&sv, py_to_aval(item));
                 g_py.Py_DecRef(item);
             }
             g_py.Py_DecRef(it);
         } else {
             g_py.PyErr_Clear();
         }
+        /* Bulk add: one membership structure for the whole set instead of
+           a linear values_equal scan per element (O(n^2) -> O(n)). */
+        set_add_bulk((AArr *)obj_of(s), sv.p, sv.len);
+        free(sv.p);
         return s;
     } else {
         /* Builtin-type subclasses (collections.Counter, OrderedDict,

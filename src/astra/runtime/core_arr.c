@@ -26,8 +26,8 @@ static uint64_t arr_next_cap(uint64_t cap, uint64_t need) {
 
 void arr_reserve(AArr *a, uint64_t need) {
     /* Safety net: any caller that reserved aval capacity on a packed
-       array first converts it back to aval storage. */
-    if (arr_packed(a)) arr_ensure_aval(a);
+       or byte-packed array first converts it back to aval storage. */
+    if (arr_packed(a) || arr_boolb(a)) arr_ensure_aval(a);
     if (need <= a->h.cap) return;
     uint64_t nc = arr_next_cap(a->h.cap, need);
     a->items = (aval *)xrealloc(a->items, (size_t)nc * sizeof(aval));
@@ -46,11 +46,24 @@ void arr_reserve_i64(AArr *a, uint64_t need) {
 }
 
 int arr_packed(const AArr *a) { return (a->flags & ARR_F_PACKED) != 0; }
+int arr_boolb(const AArr *a) { return (a->flags & ARR_F_BOOLB) != 0; }
 
 /* Convert packed int64 storage back to aval elements in place. Lazy and
    reversible: nothing here sets ARR_F_NOMIX, so a later arr_push_int /
    arr_try_pack may pack the array again if it is still all-integer. */
 void arr_ensure_aval(AArr *a) {
+    if (arr_boolb(a)) {
+        uint64_t cap = a->h.cap ? a->h.cap : 1;
+        aval *items = (aval *)xmalloc((size_t)cap * sizeof(aval));
+        const uint8_t *bb = (const uint8_t *)a->iitems;
+        for (uint64_t i = 0; i < a->h.len; ++i)
+            items[i] = bb[i] ? A_TRUE : A_FALSE;
+        free(a->iitems);
+        a->iitems = NULL;
+        a->items = items;
+        a->flags &= ~ARR_F_BOOLB;
+        return;
+    }
     if (!arr_packed(a)) return;
     uint64_t cap = a->h.cap ? a->h.cap : 1;
     aval *items = (aval *)xmalloc((size_t)cap * sizeof(aval));
@@ -79,7 +92,8 @@ static void arr_to_packed(AArr *a) {
 /* Pack an aval T_LIST whose elements are all integers. No-op for
    tuples/sets, already-packed arrays, and arrays marked NOMIX. */
 void arr_try_pack(AArr *a) {
-    if (a->h.type != T_LIST || arr_packed(a) || (a->flags & ARR_F_NOMIX))
+    if (a->h.type != T_LIST || arr_packed(a) || arr_boolb(a) ||
+        (a->flags & ARR_F_NOMIX))
         return;
     for (uint64_t i = 0; i < a->h.len; ++i)
         if (!is_int_val(a->items[i])) {
@@ -90,6 +104,8 @@ void arr_try_pack(AArr *a) {
 }
 
 aval arr_elem(const AArr *a, uint64_t i) {
+    if (arr_boolb(a))
+        return ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;
     return arr_packed(a) ? mkint_full(a->iitems[i]) : a->items[i];
 }
 
@@ -115,7 +131,10 @@ void arr_shrink(AArr *a) {
     /* ~1.5x headroom over len, matching the growth policy, so a refill
        does not immediately reallocate. */
     uint64_t nc = a->h.len + a->h.len / 2 + 4;
-    if (arr_packed(a))
+    if (arr_boolb(a)) {
+        a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc);
+        arr_iitems_raw(a);
+    } else if (arr_packed(a))
         a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(int64_t));
     else
         a->items = (aval *)xrealloc(a->items, (size_t)nc * sizeof(aval));
@@ -140,8 +159,24 @@ void arr_note_view(aval parent) {
     }
 }
 
+static void arr_boolb_reserve(AArr *a, uint64_t need) {
+    if (need <= a->h.cap) return;
+    uint64_t nc = arr_next_cap(a->h.cap, need);
+    a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc);
+    arr_iitems_raw(a);
+    a->h.cap = nc;
+}
+
 void arr_push(AArr *a, aval v) {
     if (a->h.len == UINT32_MAX) panicf("array too large");
+    if (arr_boolb(a)) {
+        if (v == A_TRUE || v == A_FALSE) {
+            arr_boolb_reserve(a, (uint64_t)a->h.len + 1);
+            ((uint8_t *)a->iitems)[a->h.len++] = (v == A_TRUE) ? 1 : 0;
+            return;
+        }
+        arr_ensure_aval(a);
+    }
     if (arr_packed(a)) {
         if (is_int_val(v)) {
             arr_reserve_i64(a, (uint64_t)a->h.len + 1);
@@ -163,6 +198,7 @@ void arr_push(AArr *a, aval v) {
    the array to packed storage when every existing element is an int. */
 void arr_push_int(AArr *a, aval v) {
     if (a->h.len == UINT32_MAX) panicf("array too large");
+    if (arr_boolb(a)) arr_ensure_aval(a);
     if (!is_int_val(v)) {
         arr_push(a, v);
         return;

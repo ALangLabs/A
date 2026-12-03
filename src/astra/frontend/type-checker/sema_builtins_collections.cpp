@@ -326,8 +326,6 @@ TypePtr Sema::checkBuiltinCollections(const std::string& name, CallExpr& call) {
     return typeError();
   }
 
-  // ---------------------------------------------------------- json module
-
   return nullptr;
 }
 

@@ -45,6 +45,26 @@ bool isM1Scalar(Type type) {
   return false;
 }
 
+/// Shared operand checks for a.struct.getfield / a.struct.setfield.
+LogicalResult verifyStructAccessOperands(Operation *op, Value obj, Value index) {
+  if (!isa<AVALType>(obj.getType()))
+    return op->emitOpError() << "obj must be !a.aval";
+  if (!isa<IntegerType>(index.getType()) ||
+      cast<IntegerType>(index.getType()).getWidth() != 64)
+    return op->emitOpError() << "field index must be i64";
+  return success();
+}
+
+/// Shared attribute checks for a.struct.getfield / a.struct.setfield.
+LogicalResult verifyStructAccessAttrs(Operation *op, StringAttr field,
+                                      TypeAttr structType) {
+  if (field && field.getValue().empty())
+    return op->emitOpError() << "field name must be non-empty when present";
+  if (structType && !isa<AStructType>(structType.getValue()))
+    return op->emitOpError() << "struct_type must be an !a.struct type";
+  return success();
+}
+
 } // namespace
 
 //===----------------------------------------------------------------------===//
@@ -776,35 +796,19 @@ LogicalResult AFibMainOp::verify() {
 //===----------------------------------------------------------------------===//
 
 LogicalResult AStructGetFieldOp::verify() {
-  if (!isa<AVALType>(getObj().getType()))
-    return emitOpError() << "obj must be !a.aval";
-  if (!isa<IntegerType>(getIndex().getType()) ||
-      cast<IntegerType>(getIndex().getType()).getWidth() != 64)
-    return emitOpError() << "field index must be i64";
-  if (auto field = getFieldAttr())
-    if (field.getValue().empty())
-      return emitOpError() << "field name must be non-empty when present";
-  if (auto ty = getStructTypeAttr())
-    if (!isa<AStructType>(ty.getValue()))
-      return emitOpError() << "struct_type must be an !a.struct type";
-  return success();
+  if (failed(verifyStructAccessOperands(getOperation(), getObj(), getIndex())))
+    return failure();
+  return verifyStructAccessAttrs(getOperation(), getFieldAttr(),
+                                 getStructTypeAttr());
 }
 
 LogicalResult AStructSetFieldOp::verify() {
-  if (!isa<AVALType>(getObj().getType()))
-    return emitOpError() << "obj must be !a.aval";
-  if (!isa<IntegerType>(getIndex().getType()) ||
-      cast<IntegerType>(getIndex().getType()).getWidth() != 64)
-    return emitOpError() << "field index must be i64";
+  if (failed(verifyStructAccessOperands(getOperation(), getObj(), getIndex())))
+    return failure();
   if (!isa<AVALType>(getValue().getType()))
     return emitOpError() << "value must be !a.aval";
-  if (auto field = getFieldAttr())
-    if (field.getValue().empty())
-      return emitOpError() << "field name must be non-empty when present";
-  if (auto ty = getStructTypeAttr())
-    if (!isa<AStructType>(ty.getValue()))
-      return emitOpError() << "struct_type must be an !a.struct type";
-  return success();
+  return verifyStructAccessAttrs(getOperation(), getFieldAttr(),
+                                 getStructTypeAttr());
 }
 
 LogicalResult AArrayGetOp::verify() {

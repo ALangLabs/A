@@ -48,7 +48,7 @@ void DiagnosticSink::error(Span span, std::string message, std::string help) {
 }
 
 void DiagnosticSink::errorWithCode(Span span, std::string code, std::string message, std::string help) {
-  if (isSuppressed(span, Severity::Error, code)) return;
+  if (isSuppressed(span, code)) return;
   std::lock_guard<std::mutex> lock(mutex_);
   diagnostics_.push_back(
       Diagnostic{Severity::Error, std::move(code), span, std::move(message), std::move(help)});
@@ -57,20 +57,20 @@ void DiagnosticSink::errorWithCode(Span span, std::string code, std::string mess
 
 void DiagnosticSink::warning(Span span, std::string code, std::string message,
                              std::string help) {
-  if (isSuppressed(span, Severity::Warning, code)) return;
+  if (isSuppressed(span, code)) return;
   std::lock_guard<std::mutex> lock(mutex_);
   diagnostics_.push_back(
       Diagnostic{Severity::Warning, std::move(code), span, std::move(message), std::move(help)});
 }
 
-bool DiagnosticSink::isSuppressed(Span span, Severity, const std::string& code) const {
+bool DiagnosticSink::isSuppressed(Span span, const std::string& code) const {
   if (!span.valid()) return false;
   const SourceFile* source = file(span.fileId);
   if (!source) return false;
-  std::string line = source->lineText(span.line);
+  std::string_view line = source->lineText(span.line);
   std::size_t hash = line.find('#');
-  if (hash == std::string::npos) return false;
-  std::string comment = line.substr(hash);
+  if (hash == std::string_view::npos) return false;
+  std::string_view comment = line.substr(hash);
   const char* markers[] = {"# a: ignore", "# type: ignore", "# ty: ignore",
                            "# pyrefly: ignore", "# mypy: ignore"};
   bool matched = false;
@@ -80,15 +80,16 @@ bool DiagnosticSink::isSuppressed(Span span, Severity, const std::string& code) 
   if (!matched) return false;
   // Optional `[CODE]` filter: `# a: ignore[W0001]`.
   std::size_t open = comment.find('[');
-  if (open != std::string::npos) {
+  if (open != std::string_view::npos) {
     std::size_t close = comment.find(']', open);
-    if (close != std::string::npos) {
-      std::string filter = comment.substr(open + 1, close - open - 1);
+    if (close != std::string_view::npos) {
+      std::string_view filter = comment.substr(open + 1, close - open - 1);
       // Multiple codes separated by commas/spaces.
       std::size_t start = 0;
       while (start < filter.size()) {
         std::size_t comma = filter.find_first_of(", ", start);
-        std::string one = filter.substr(start, comma == std::string::npos ? comma : comma - start);
+        std::string_view one =
+            filter.substr(start, comma == std::string_view::npos ? comma : comma - start);
         if (!one.empty() && one == code) return true;
         if (!one.empty() && code.empty()) return true;
         if (comma == std::string::npos) break;
@@ -123,7 +124,7 @@ void DiagnosticSink::flush(std::ostream& os, bool useColor) {
        << diagnostic.span.line << ":" << diagnostic.span.col << "\n";
     os << colors.blue << repeat(' ', gutter + 1) << "|\n" << colors.reset;
 
-    const std::string text = source->lineText(diagnostic.span.line);
+    const std::string_view text = source->lineText(diagnostic.span.line);
     os << colors.blue << lineNumber << " | " << colors.reset << text << "\n";
     os << colors.blue << repeat(' ', gutter + 1) << "| " << colors.reset;
 

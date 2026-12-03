@@ -141,7 +141,7 @@ int formatFile(const std::string& p,const FormatFileOptions& opt,std::ostream& o
   // formatSource lexes/parses with fileId 0; register the file so parse
   // errors carry `path:line:col` like `a check` instead of a bare message.
   sink.addFile(std::make_shared<SourceFile>(p,s));
-  tooling::FormatOptions f; f.indentWidth=opt.indentWidth;
+  tooling::FormatOptions f; f.indentWidth=opt.indentWidth; if(opt.maxLineWidth>0) f.maxLineWidth=opt.maxLineWidth;
   auto r=tooling::formatSource(s,sink,f); sink.flush(e,opt.useColor); if(!r.ok) return 1;
   if(opt.checkOnly){ if(r.text==s) return 0; e<<"error: file needs formatting: "<<p<<"\n"; return 1; }
   if(opt.writeInPlace){ std::ofstream w(p,std::ios::binary|std::ios::trunc); if(!w){e<<"error: cannot write '"<<p<<"'\n"; return 1;} w<<r.text; return 0; }

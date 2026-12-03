@@ -227,3 +227,51 @@ A is decisively behind on: **comptime metaprogramming** (parsed but dead —
 highest-leverage fix), **typed SIMD/vector IR**, **deterministic memory
 management** (GC vs ownership), **general C FFI**, and **structured error
 handling**. Items 1-4 of P0 are prerequisites for most of P1.
+
+## 5. Progress log
+
+### Generic classes and enums (accuracy, §2.1)
+
+`class C<T>` / `enum E<T>` parsed their type-parameter list through
+`Parser::parseTypeParamNames`, which consumes the `<` itself — but both call
+sites peeked with `match(Tok::Lt)` first. The `<` was eaten twice, the name
+loop saw `>` immediately, and every struct/enum type parameter was dropped,
+so `test[i]: T` fields, `fn get(self) -> T` methods and generic enum
+payloads all failed with "Unknown type 'T'". The call sites now use
+`check(Tok::Lt)`. Covered by `tests/integration/cases/generic_class_enum.astra`
+(generic class + `[T]` fields + generic method + two type parameters +
+payload/nullary generic enum + match).
+
+### `kernel_ops` native kernels (performance, §2.3)
+
+`std:kernel_ops` was advertised (`native_modules.hpp`,
+`builtin_docs_kernels.hpp`, sema arity/type rules) but had no C
+implementation and no runtime ids, so any call died at emission with
+"unbound name 'kernel_ops'". `src/astra/runtime/kernels.c` now implements all
+72 documented entries with fused single-pass `fma` loops, bit-identical to the
+`linalg_*`/`math_ew_*` kernels they sit beside:
+
+- elementwise `fused_*` family, activations (`relu`/`sigmoid`/`tanh`/`gelu`/
+  `silu`/`elu`/`leaky_relu`/`softplus`/`mish`/`bias_relu`/`normalize`),
+- reductions (`dot`, `reduce_*`, `argmax`/`argmin`, `reduce_norm(xs, ord)`),
+- matrices (`matvec`, `matmul`, `transpose`, `outer`, `eye`, `zeros`, `ones`,
+  `full`, `reshape`, `trace`, `diag`, `colsum`, `linear`, `matmul_nt`,
+  `matmul_tn`),
+- `softmax`/`softmax_rows`/`log_softmax`, `rms_norm`, `layer_norm(_rows)`,
+- `attention_scores`, `attention`, `conv1d`, `max_pool1d`/`avg_pool1d`,
+- int8 `quantize_int8`/`dequantize_int8`, and the f64/f32/bf16/f16 dtype
+  codecs `dt_round(_arr)`/`dt_bits(_arr)`/`dt_from_bits(_arr)`/`dt_name`/
+  `dt_itemsize` (round-to-nearest-even, low-precision buffers stay
+  `[f64]`-backed).
+
+Measured on a 262144-element vector: `kernel_ops.layer_norm` 3 ms vs the
+pure-A `std.math.layernorm` 70 ms (~23x, identical results).
+`tests/integration/cases/stdlib/kernel_ops.astra` exercises every entry.
+
+### `a fmt` no longer drops pattern/enum structure (accuracy)
+
+`Formatter::patternText` only rendered literals, ranges and `_`, so variant
+(`Shape.Circle(r)`), tuple, binding and `|` patterns were rewritten to `_`
+(data loss), and `emitEnum` dropped `<T>` parameter lists and payload fields.
+Both are fixed and idempotent on the repo's enum examples and the two
+regression cases above.

@@ -79,6 +79,14 @@ class Parser {
   // has been parsed so far. Returns true when a docstring was consumed.
   bool consumeBodyDocstring(PendingDoc& docs, bool hasMembers);
 
+  // Consumes a `pass` statement inside a declaration body (current token is
+  // 'pass'). Returns true when one was consumed.
+  bool matchPass();
+
+  // Parses a `fn` method inside a struct/impl body, attaching the pending
+  // docstring from `docs`.
+  std::unique_ptr<FnDecl> parseMethodDecl(PendingDoc& docs);
+
   // Parses the `python:<pkg>` / `std:<pkg>` module prefix shared by
   // `import` and `from ... import` (current token is the 'python'/'std'
   // identifier). Stores the joined span in `targetSpan` and the dotted
@@ -143,7 +151,6 @@ class Parser {
   std::vector<StringPart> parseStringParts(const Token& token);
   std::string decodeEscapes(const std::string& raw, Span span);
 
-  StmtPtr parseDestructureDecl(bool mutableBinding, Span start);
   StmtPtr buildDestructure(ExprPtr target, ExprPtr value, bool mutableBinding, Span span);
 
   static int binaryPrecedence(Tok kind);

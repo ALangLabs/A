@@ -1,0 +1,80 @@
+# Generic (parametric) classes and enums — type parameters must stay in scope
+# for field types and method signatures. Regression test: the parser used to
+# consume the '<' twice and drop every struct/enum type parameter, so
+# `class Box<T>: value: T` failed with "Unknown type 'T'".
+class Box<T>:
+    value: T
+
+    fn get(self) -> T:
+        return self.value
+
+    fn set(self, v: T):
+        self.value = v
+
+class Stack<T>:
+    items: [T]
+
+    fn push(self, x: T):
+        self.items.append(x)
+
+    fn pop(self) -> T?:
+        if len(self.items) == 0:
+            return None
+        return self.items.pop()
+
+    fn peek(self) -> T?:
+        if len(self.items) == 0:
+            return None
+        return self.items[len(self.items) - 1]
+
+    fn depth(self) -> i64:
+        return len(self.items)
+
+# two type parameters, with a method returning a reordered instantiation
+class Pair<A, B>:
+    first: A
+    second: B
+
+    fn swap(self) -> Pair<B, A>:
+        return Pair(self.second, self.first)
+
+# generic method on a generic class
+class Wrap<T>:
+    items: [T]
+
+    fn map_to<U>(self, f: fn(T) -> U) -> [U]:
+        out = []
+        for x in self.items:
+            out.append(f(x))
+        return out
+
+# generic algebraic enum with a payload variant and a nullary variant
+enum Opt<T>:
+    Nothing
+    Some(value: T)
+
+fn unwrap_or(o: Opt<i64>, d: i64) -> i64:
+    return match o:
+        Opt.Some(v) => v
+        Opt.Nothing => d
+
+fn main():
+    b = Box(41)
+    b.set(b.get() + 1)
+    print("box:", b.get())
+
+    s = Stack([])
+    s.push(1.5)
+    s.push(2.5)
+    print("stack:", s.depth(), s.peek(), s.pop(), s.pop(), s.pop())
+
+    p = Pair(1, "two")
+    q = p.swap()
+    print("pair:", p.first, p.second, q.first, q.second)
+
+    w = Wrap([1, 2, 3])
+    print("mapped:", w.map_to(fn(x) => x * 2))
+
+    print("opt:", unwrap_or(Opt.Some(7), 0), unwrap_or(Opt.Nothing, 9))
+
+main()

@@ -234,7 +234,18 @@ aval bi_set(uint64_t n, aval *argv) {
     if (n == 1) {
         aval tmp = collect_iterable(argv[0]);
         AArr *a = (AArr *)obj_of(tmp);
-        for (uint64_t i = 0; i < a->h.len; ++i) a_set_add(s, arr_elem(a, i));
+        if (arr_packed(a)) {
+            /* Packed int storage has no aval items array; box once into a
+               buffer, then bulk-add with a single membership structure
+               (was a linear values_equal scan per element: O(n^2)). */
+            AVec v = { NULL, 0, 0 };
+            for (uint64_t i = 0; i < a->h.len; ++i)
+                avec_push(&v, arr_elem(a, i));
+            set_add_bulk((AArr *)obj_of(s), v.p, v.len);
+            free(v.p);
+        } else {
+            set_add_bulk((AArr *)obj_of(s), a->items, a->h.len);
+        }
     }
     return s;
 }
@@ -251,6 +262,13 @@ aval bi_tuple(uint64_t n, aval *argv) {
         aval *v = (aval *)xmalloc((size_t)(len ? len : 1) * sizeof(aval));
         for (uint64_t i = 0; i < len; ++i)
             v[i] = mkint_full(a->iitems[i]);
+        return a_list_take_vec(v, len, 1);
+    }
+    if (arr_boolb(a)) {
+        uint64_t len = a->h.len;
+        aval *v = (aval *)xmalloc((size_t)(len ? len : 1) * sizeof(aval));
+        for (uint64_t i = 0; i < len; ++i)
+            v[i] = ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;
         aval r = a_tuple_new(len, v);
         free(v);
         return r;

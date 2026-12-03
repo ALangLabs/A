@@ -13,6 +13,7 @@
 #define A_MLIR_PIPELINE_HPP
 
 namespace mlir {
+class DialectRegistry;
 class MLIRContext;
 class PassManager;
 } // namespace mlir
@@ -28,6 +29,12 @@ void registerADialect(mlir::MLIRContext &ctx);
 /// llvm, func, scf, cf, arith, index, vector plus the `a` dialect.
 /// Idempotent: dialects already loaded on the context are skipped by MLIR.
 void registerAllDialects(mlir::MLIRContext &ctx);
+
+/// The seven core dialects every A MLIR consumer needs (llvm, func, scf,
+/// cf, arith, index, vector), shared by registerAllDialects and the
+/// driver/native dialect setup so the list lives in one place.
+void registerCoreDialectAllocators(mlir::DialectRegistry &registry);
+void loadCoreDialects(mlir::MLIRContext &ctx);
 
 /// Registers the A-specific passes (`a-lower-typed`, `a-lower-to-llvm`)
 /// with the global pass registry so PassManager string pipelines and

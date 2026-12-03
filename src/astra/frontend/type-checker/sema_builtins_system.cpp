@@ -109,6 +109,49 @@ TypePtr Sema::checkBuiltinSystem(const std::string& name, CallExpr& call) {
     return typeVoid();
   }
 
+  // Cooperative-fiber primitives (async.spawn/join/done/cancel). The runtime
+  // validates argument shapes; handles are plain i64 task pointers.
+  if (name == "fib_spawn") {
+    if (call.args.empty()) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return typeInt(64, true);
+    }
+    inferCallArgTypes(call);
+    return typeInt(64, true);
+  }
+
+  if (name == "fib_join") {
+    if (call.args.size() != 1) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return dynamicType();
+    }
+    inferExpr(*call.args[0].value);
+    // The result type is whatever the spawned function returned.
+    return dynamicType();
+  }
+
+  if (name == "fib_done") {
+    if (call.args.size() != 1) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return typeBool();
+    }
+    inferExpr(*call.args[0].value);
+    return typeBool();
+  }
+
+  if (name == "fib_cancel") {
+    if (call.args.size() != 1) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return typeInt(64, true);
+    }
+    inferExpr(*call.args[0].value);
+    return typeInt(64, true);
+  }
+
   if (name == "panic") {
     if (call.args.size() != 1) {
       builtinArityError(name, call, 1);
@@ -162,6 +205,13 @@ TypePtr Sema::checkBuiltinSystem(const std::string& name, CallExpr& call) {
     return typeVoid();
   }
 
+  // terminal/env/repl primitives: argument shapes are validated by the
+  // runtime, so the checker only fixes the result type.
+  if (name == "terminal_write" || name == "terminal_flush" || name == "repl_quiet") {
+    if (!call.args.empty()) inferCallArgTypes(call);
+    return typeVoid();
+  }
+
   if (name == "terminal_isatty" || name == "terminal_raw_mode") {
     if (!call.args.empty()) inferCallArgTypes(call);
     return typeBool();
@@ -172,22 +222,12 @@ TypePtr Sema::checkBuiltinSystem(const std::string& name, CallExpr& call) {
     return typeOptional(typeString());
   }
 
-  if (name == "terminal_write" || name == "terminal_flush") {
-    if (!call.args.empty()) inferCallArgTypes(call);
-    return typeVoid();
-  }
-
   if (name == "terminal_size") {
     if (!call.args.empty()) inferCallArgTypes(call);
     return typeArray(typeInt(64, true));
   }
 
-  if (name == "terminal_home") {
-    if (!call.args.empty()) inferCallArgTypes(call);
-    return typeString();
-  }
-
-  if (name == "env_get") {
+  if (name == "terminal_home" || name == "env_get") {
     if (!call.args.empty()) inferCallArgTypes(call);
     return typeString();
   }
@@ -195,11 +235,6 @@ TypePtr Sema::checkBuiltinSystem(const std::string& name, CallExpr& call) {
   if (name == "repl_eval") {
     if (!call.args.empty()) inferCallArgTypes(call);
     return typeInt(64, true);
-  }
-
-  if (name == "repl_quiet") {
-    if (!call.args.empty()) inferCallArgTypes(call);
-    return typeVoid();
   }
 
   if (name == "struct_name") {

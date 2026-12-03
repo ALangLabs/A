@@ -33,7 +33,10 @@ class IndexBuilder {
     symbol.topLevel = scope == 0;
     symbol.parameter = parameter;
     file_.symbols.push_back(std::move(symbol));
-    return static_cast<int>(file_.symbols.size()) - 1;
+    const int index = static_cast<int>(file_.symbols.size()) - 1;
+    file_.symbolsByName[file_.symbols[static_cast<std::size_t>(index)].name].push_back(index);
+    file_.symbolsByScope[scope].push_back(index);
+    return index;
   }
 
   // Registers a function's parameters in `fnScope`. `selfType`, when
@@ -50,10 +53,12 @@ class IndexBuilder {
   }
 
   bool visibleInScopeChain(int scope, const std::string& name) const {
+    const auto nameIt = file_.symbolsByName.find(name);
+    if (nameIt == file_.symbolsByName.end()) return false;
     for (int current = scope; current >= 0;
          current = file_.scopes[static_cast<std::size_t>(current)].parent) {
-      for (const SymbolDef& symbol : file_.symbols) {
-        if (symbol.scope == current && symbol.name == name) return true;
+      for (const int index : nameIt->second) {
+        if (file_.symbols[static_cast<std::size_t>(index)].scope == current) return true;
       }
     }
     return false;
@@ -455,36 +460,41 @@ void linkTraitImpls(Compilation& compilation) {
     }
     return nullptr;
   };
+  // Impl-body methods: group impls by (trait, target) so each file's scopes
+  // are scanned once instead of impls x files x scopes.
+  std::unordered_map<std::string, std::vector<std::string>> implTraitsByKey;
   for (const ImplRef& impl : impls) {
-    const std::vector<std::string>* sigNames = sigNamesFor(impl.trait);
-    for (FileIndex& file : compilation.indexes) {
-      // Methods written inside the `impl Trait for Type` body itself.
-      for (std::size_t scopeIdx = 0; scopeIdx < file.scopes.size(); ++scopeIdx) {
-        const ScopeInfo& scope = file.scopes[scopeIdx];
-        if (scope.implTrait != impl.trait ||
-            lastSegment(scope.implTarget) != impl.target) {
-          continue;
-        }
-        for (SymbolDef& symbol : file.symbols) {
-          if (symbol.scope == static_cast<int>(scopeIdx)) {
-            symbol.implementedTrait = impl.trait;
-          }
+    implTraitsByKey[impl.trait + "\x1f" + impl.target].push_back(impl.trait);
+  }
+  for (FileIndex& file : compilation.indexes) {
+    for (std::size_t scopeIdx = 0; scopeIdx < file.scopes.size(); ++scopeIdx) {
+      const ScopeInfo& scope = file.scopes[scopeIdx];
+      const auto keyIt = implTraitsByKey.find(scope.implTrait + "\x1f" +
+                                              lastSegment(scope.implTarget));
+      if (keyIt == implTraitsByKey.end()) continue;
+      const auto scopeSymbols = file.symbolsByScope.find(static_cast<int>(scopeIdx));
+      if (scopeSymbols == file.symbolsByScope.end()) continue;
+      for (const int index : scopeSymbols->second) {
+        for (const std::string& trait : keyIt->second) {
+          file.symbols[static_cast<std::size_t>(index)].implementedTrait = trait;
         }
       }
-      if (!sigNames) continue;
-      // The target type's own methods that satisfy the trait signatures.
+    }
+  }
+  // The target type's own methods that satisfy the trait signatures.
+  for (const ImplRef& impl : impls) {
+    const std::vector<std::string>* sigNames = sigNamesFor(impl.trait);
+    if (!sigNames) continue;
+    const std::unordered_set<std::string> sigSet(sigNames->begin(), sigNames->end());
+    for (FileIndex& file : compilation.indexes) {
       const SymbolDef* typeSymbol = findTopLevel(file, impl.target);
       if (!typeSymbol || typeSymbol->memberScope < 0) continue;
-      for (SymbolDef& symbol : file.symbols) {
-        if (symbol.scope != typeSymbol->memberScope ||
-            symbol.kind != SymbolKind::Method) {
-          continue;
-        }
-        for (const std::string& name : *sigNames) {
-          if (symbol.name == name) {
-            symbol.implementedTrait = impl.trait;
-            break;
-          }
+      const auto scopeSymbols = file.symbolsByScope.find(typeSymbol->memberScope);
+      if (scopeSymbols == file.symbolsByScope.end()) continue;
+      for (const int index : scopeSymbols->second) {
+        SymbolDef& symbol = file.symbols[static_cast<std::size_t>(index)];
+        if (symbol.kind == SymbolKind::Method && sigSet.count(symbol.name) != 0) {
+          symbol.implementedTrait = impl.trait;
         }
       }
     }

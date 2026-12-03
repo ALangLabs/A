@@ -49,8 +49,6 @@ TypePtr Sema::checkBuiltinLog(const std::string& name, CallExpr& call) {
     return typeVoid();
   }
 
-  // ------------------------------------------------------- metrics module
-
   return nullptr;
 }
 

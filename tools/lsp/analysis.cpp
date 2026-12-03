@@ -45,11 +45,23 @@ const std::string* Compilation::textForModule(int moduleId) const {
 }
 
 const std::string* Compilation::textForPath(const std::string& path) const {
+  auto cached = textForPathCache_.find(path);
+  if (cached != textForPathCache_.end()) return cached->second;
   const std::string canonical = canonicalPath(path);
+  const std::string* result = nullptr;
   for (std::size_t i = 0; i < graph.modules.size() && i < textsByModule.size(); ++i) {
-    if (canonicalPath(graph.modules[i].path) == canonical) return &textsByModule[i];
+    const std::string& modulePath = graph.modules[i].path;
+    auto canonicalIt = moduleCanonicals_.find(modulePath);
+    if (canonicalIt == moduleCanonicals_.end()) {
+      canonicalIt = moduleCanonicals_.emplace(modulePath, canonicalPath(modulePath)).first;
+    }
+    if (canonicalIt->second == canonical) {
+      result = &textsByModule[i];
+      break;
+    }
   }
-  return nullptr;
+  textForPathCache_.emplace(path, result);
+  return result;
 }
 
 std::string typeExprText(const TypeExpr* type) {

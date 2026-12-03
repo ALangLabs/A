@@ -1,5 +1,7 @@
 #include "lexer/lexer_internal.hpp"
 
+#include <cstring>
+
 namespace a {
 void Lexer::scanIdentifier() {
   std::size_t start = pos_;
@@ -7,7 +9,8 @@ void Lexer::scanIdentifier() {
   int startCol = col_;
   advance();
   while (!atEnd() && isIdentContinue(peek())) advance();
-  std::string lexeme = text_.substr(start, pos_ - start);
+  // View into text_; the token's lexeme is materialized once in add().
+  std::string_view lexeme = std::string_view(text_).substr(start, pos_ - start);
   // Python-style f-string prefix: f"...". A strings already interpolate
   // {expr}, so the prefix just selects string-literal lexing.
   if (lexeme == "f" && peek() == '"') {
@@ -19,6 +22,51 @@ void Lexer::scanIdentifier() {
   add(kind, start, startLine, startCol);
 }
 
+namespace {
+
+bool isRadixDigit(char c, int base) {
+  switch (base) {
+    case 16:
+      return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+    case 8:
+      return c >= '0' && c <= '7';
+    default:  // base 2
+      return c == '0' || c == '1';
+  }
+}
+
+}  // namespace
+
+void Lexer::scanPrefixedInt(std::size_t start, int startLine, int startCol,
+                            int base, const char* kind, const char* hint) {
+  advance();  // '0'
+  advance();  // prefix letter (x/b/o, either case)
+  std::string digits;
+  while (!atEnd() && (peek() == '_' || isRadixDigit(peek(), base))) {
+    char c = advance();
+    if (c != '_') digits.push_back(c);
+  }
+  Token token;
+  token.kind = Tok::Int;
+  token.lexeme = text_.substr(start, pos_ - start);
+  token.span = makeSpan(start, startLine, startCol);
+  if (digits.empty()) {
+    error(token.span, std::string(kind) + " literal has no digits.", hint);
+    token.intValue = 0;
+  } else {
+    errno = 0;
+    char* end = nullptr;
+    unsigned long long val = std::strtoull(digits.c_str(), &end, base);
+    if (errno == ERANGE) {
+      error(token.span, std::string(kind) + " literal is too large.",
+            "Literal must fit in 64 bits.");
+      val = 0;
+    }
+    token.intValue = static_cast<std::int64_t>(val);
+  }
+  tokens_.push_back(std::move(token));
+}
+
 void Lexer::scanNumber() {
   std::size_t start = pos_;
   int startLine = line_;
@@ -27,89 +75,18 @@ void Lexer::scanNumber() {
 
   // Check for hex (0x / 0X) or binary (0b / 0B) or octal (0o / 0O)
   if (peek() == '0' && (peek(1) == 'x' || peek(1) == 'X')) {
-    advance(); // '0'
-    advance(); // 'x'
-    std::string hexDigits;
-    while (!atEnd() && (std::isxdigit(static_cast<unsigned char>(peek())) || peek() == '_')) {
-      char c = advance();
-      if (c != '_') hexDigits.push_back(c);
-    }
-    Token token;
-    token.kind = Tok::Int;
-    token.lexeme = text_.substr(start, pos_ - start);
-    token.span = makeSpan(start, startLine, startCol);
-    if (hexDigits.empty()) {
-      error(token.span, "Hexadecimal literal has no digits.", "Write digits after '0x', e.g. '0xFF'.");
-      token.intValue = 0;
-    } else {
-      errno = 0;
-      char* end = nullptr;
-      unsigned long long val = std::strtoull(hexDigits.c_str(), &end, 16);
-      if (errno == ERANGE) {
-        error(token.span, "Hexadecimal literal is too large.", "Literal must fit in 64 bits.");
-        val = 0;
-      }
-      token.intValue = static_cast<std::int64_t>(val);
-    }
-    tokens_.push_back(std::move(token));
+    scanPrefixedInt(start, startLine, startCol, 16, "Hexadecimal",
+                    "Write digits after '0x', e.g. '0xFF'.");
     return;
   }
-
   if (peek() == '0' && (peek(1) == 'b' || peek(1) == 'B')) {
-    advance(); // '0'
-    advance(); // 'b'
-    std::string binDigits;
-    while (!atEnd() && (peek() == '0' || peek() == '1' || peek() == '_')) {
-      char c = advance();
-      if (c != '_') binDigits.push_back(c);
-    }
-    Token token;
-    token.kind = Tok::Int;
-    token.lexeme = text_.substr(start, pos_ - start);
-    token.span = makeSpan(start, startLine, startCol);
-    if (binDigits.empty()) {
-      error(token.span, "Binary literal has no digits.", "Write binary digits after '0b', e.g. '0b1010'.");
-      token.intValue = 0;
-    } else {
-      errno = 0;
-      char* end = nullptr;
-      unsigned long long val = std::strtoull(binDigits.c_str(), &end, 2);
-      if (errno == ERANGE) {
-        error(token.span, "Binary literal is too large.", "Literal must fit in 64 bits.");
-        val = 0;
-      }
-      token.intValue = static_cast<std::int64_t>(val);
-    }
-    tokens_.push_back(std::move(token));
+    scanPrefixedInt(start, startLine, startCol, 2, "Binary",
+                    "Write binary digits after '0b', e.g. '0b1010'.");
     return;
   }
-
   if (peek() == '0' && (peek(1) == 'o' || peek(1) == 'O')) {
-    advance(); // '0'
-    advance(); // 'o'
-    std::string octDigits;
-    while (!atEnd() && ((peek() >= '0' && peek() <= '7') || peek() == '_')) {
-      char c = advance();
-      if (c != '_') octDigits.push_back(c);
-    }
-    Token token;
-    token.kind = Tok::Int;
-    token.lexeme = text_.substr(start, pos_ - start);
-    token.span = makeSpan(start, startLine, startCol);
-    if (octDigits.empty()) {
-      error(token.span, "Octal literal has no digits.", "Write octal digits after '0o', e.g. '0o17'.");
-      token.intValue = 0;
-    } else {
-      errno = 0;
-      char* end = nullptr;
-      unsigned long long val = std::strtoull(octDigits.c_str(), &end, 8);
-      if (errno == ERANGE) {
-        error(token.span, "Octal literal is too large.", "Literal must fit in 64 bits.");
-        val = 0;
-      }
-      token.intValue = static_cast<std::int64_t>(val);
-    }
-    tokens_.push_back(std::move(token));
+    scanPrefixedInt(start, startLine, startCol, 8, "Octal",
+                    "Write octal digits after '0o', e.g. '0o17'.");
     return;
   }
 
@@ -172,48 +149,54 @@ void Lexer::scanNumber() {
   tokens_.push_back(std::move(token));
 }
 
+void Lexer::scanTripleQuoted(char quote, const char* closeHint) {
+  std::size_t start = pos_;
+  int startLine = line_;
+  int startCol = col_;
+  advance();
+  advance();
+  advance();
+  if (peek() == '\r' && peek(1) == '\n') {
+    advance();
+    advance();
+  } else if (peek() == '\n') {
+    advance();
+  }
+  std::size_t contentStart = pos_;
+  while (!atEnd()) {
+    if (peek() == quote && peek(1) == quote && peek(2) == quote) {
+      std::size_t contentEnd = pos_;
+      advance();
+      advance();
+      advance();
+      Token token;
+      token.kind = Tok::String;
+      token.rawString = true;
+      token.span = makeSpan(start, startLine, startCol);
+      token.lexeme = text_.substr(start, pos_ - start);
+      token.strValue = text_.substr(contentStart, contentEnd - contentStart);
+      tokens_.push_back(std::move(token));
+      return;
+    }
+    advance();
+  }
+  Token token;
+  token.kind = Tok::String;
+  token.rawString = true;
+  token.span = makeSpan(start, startLine, startCol);
+  token.lexeme = text_.substr(start, pos_ - start);
+  token.strValue = text_.substr(contentStart);
+  error(token.span, "Unterminated triple-quoted string literal.", closeHint);
+  tokens_.push_back(std::move(token));
+}
+
 void Lexer::scanString() {
   std::size_t start = pos_;
   int startLine = line_;
   int startCol = col_;
 
   if (peek(1) == '"' && peek(2) == '"') {
-    advance();
-    advance();
-    advance();
-    if (peek() == '\r' && peek(1) == '\n') {
-      advance();
-      advance();
-    } else if (peek() == '\n') {
-      advance();
-    }
-    std::size_t contentStart = pos_;
-    while (!atEnd()) {
-      if (peek() == '"' && peek(1) == '"' && peek(2) == '"') {
-        std::size_t contentEnd = pos_;
-        advance();
-        advance();
-        advance();
-        Token token;
-        token.kind = Tok::String;
-        token.rawString = true;
-        token.span = makeSpan(start, startLine, startCol);
-        token.lexeme = text_.substr(start, pos_ - start);
-        token.strValue = text_.substr(contentStart, contentEnd - contentStart);
-        tokens_.push_back(std::move(token));
-        return;
-      }
-      advance();
-    }
-    Token token;
-    token.kind = Tok::String;
-    token.rawString = true;
-    token.span = makeSpan(start, startLine, startCol);
-    token.lexeme = text_.substr(start, pos_ - start);
-    token.strValue = text_.substr(contentStart);
-    error(token.span, "Unterminated triple-quoted string literal.",
-          "Close the raw string with '\"\"\"'.");
-    tokens_.push_back(std::move(token));
+    scanTripleQuoted('"', "Close the raw string with '\"\"\"'.");
     return;
   }
 
@@ -267,7 +250,7 @@ static std::size_t singleCharEscapeLen(const std::string& s) {
     std::size_t close = s.find('}', 3);
     return close == s.size() - 1 ? s.size() : 0;
   }
-  if (std::string("ntravbfv0\\'\"").find(esc) != std::string::npos) return 2;
+  if (esc != '\0' && std::strchr("ntravbfv0\\'\"", esc) != nullptr) return 2;
   return 0;
 }
 
@@ -277,42 +260,7 @@ void Lexer::scanChar() {
   int startCol = col_;
   // '''...''' triple-quoted raw string (Python parity with """...""").
   if (peek(1) == '\'' && peek(2) == '\'') {
-    advance();
-    advance();
-    advance();
-    if (peek() == '\r' && peek(1) == '\n') {
-      advance();
-      advance();
-    } else if (peek() == '\n') {
-      advance();
-    }
-    std::size_t contentStart = pos_;
-    while (!atEnd()) {
-      if (peek() == '\'' && peek(1) == '\'' && peek(2) == '\'') {
-        std::size_t contentEnd = pos_;
-        advance();
-        advance();
-        advance();
-        Token token;
-        token.kind = Tok::String;
-        token.rawString = true;
-        token.span = makeSpan(start, startLine, startCol);
-        token.lexeme = text_.substr(start, pos_ - start);
-        token.strValue = text_.substr(contentStart, contentEnd - contentStart);
-        tokens_.push_back(std::move(token));
-        return;
-      }
-      advance();
-    }
-    Token token;
-    token.kind = Tok::String;
-    token.rawString = true;
-    token.span = makeSpan(start, startLine, startCol);
-    token.lexeme = text_.substr(start, pos_ - start);
-    token.strValue = text_.substr(contentStart);
-    error(token.span, "Unterminated triple-quoted string literal.",
-          "Close the raw string with '''.");
-    tokens_.push_back(std::move(token));
+    scanTripleQuoted('\'', "Close the raw string with '''.");
     return;
   }
   advance();  // opening quote

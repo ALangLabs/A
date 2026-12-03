@@ -2,8 +2,11 @@
 
 namespace a::lsp {
 const SymbolDef* findTopLevel(const FileIndex& file, const std::string& name) {
-  for (const SymbolDef& symbol : file.symbols) {
-    if (symbol.topLevel && symbol.name == name) return &symbol;
+  const auto it = file.symbolsByName.find(name);
+  if (it == file.symbolsByName.end()) return nullptr;
+  for (const int index : it->second) {
+    const SymbolDef& symbol = file.symbols[static_cast<std::size_t>(index)];
+    if (symbol.topLevel) return &symbol;
   }
   return nullptr;
 }
@@ -12,16 +15,25 @@ const SymbolDef* findTopLevel(const FileIndex& file, const std::string& name) {
 inline const SymbolDef* findImplMember(const FileIndex& index, const std::string& typeName,
                                        const std::string& member) {
   const std::string leaf = lastSegment(typeName);
-  for (std::size_t scopeIdx = 0; scopeIdx < index.scopes.size(); ++scopeIdx) {
-    const ScopeInfo& scope = index.scopes[scopeIdx];
+  const auto it = index.symbolsByName.find(member);
+  if (it == index.symbolsByName.end()) return nullptr;
+  // Preserve the original (scope index, symbol index) first-match order.
+  const SymbolDef* best = nullptr;
+  int bestScope = INT_MAX;
+  for (const int symbolIndex : it->second) {
+    const SymbolDef& symbol = index.symbols[static_cast<std::size_t>(symbolIndex)];
+    if (symbol.scope < 0 ||
+        static_cast<std::size_t>(symbol.scope) >= index.scopes.size()) {
+      continue;
+    }
+    const ScopeInfo& scope = index.scopes[static_cast<std::size_t>(symbol.scope)];
     if (scope.implTarget.empty() || lastSegment(scope.implTarget) != leaf) continue;
-    for (const SymbolDef& symbol : index.symbols) {
-      if (symbol.scope == static_cast<int>(scopeIdx) && symbol.name == member) {
-        return &symbol;
-      }
+    if (symbol.scope < bestScope) {
+      bestScope = symbol.scope;
+      best = &symbol;
     }
   }
-  return nullptr;
+  return best;
 }
 
 inline void collectImplMembers(const FileIndex& index, const std::string& typeName,
@@ -30,8 +42,10 @@ inline void collectImplMembers(const FileIndex& index, const std::string& typeNa
   for (std::size_t scopeIdx = 0; scopeIdx < index.scopes.size(); ++scopeIdx) {
     const ScopeInfo& scope = index.scopes[scopeIdx];
     if (scope.implTarget.empty() || lastSegment(scope.implTarget) != leaf) continue;
-    for (const SymbolDef& symbol : index.symbols) {
-      if (symbol.scope == static_cast<int>(scopeIdx)) out.push_back(&symbol);
+    const auto it = index.symbolsByScope.find(static_cast<int>(scopeIdx));
+    if (it == index.symbolsByScope.end()) continue;
+    for (const int symbolIndex : it->second) {
+      out.push_back(&index.symbols[static_cast<std::size_t>(symbolIndex)]);
     }
   }
 }
@@ -41,8 +55,12 @@ const SymbolDef* findStructMember(const Compilation& compilation, const FileInde
   auto lookup = [&](const FileIndex& index) -> const SymbolDef* {
     const SymbolDef* typeSymbol = findTopLevel(index, lastSegment(typeName));
     if (typeSymbol && typeSymbol->memberScope >= 0) {
-      for (const SymbolDef& symbol : index.symbols) {
-        if (symbol.scope == typeSymbol->memberScope && symbol.name == member) return &symbol;
+      const auto it = index.symbolsByName.find(member);
+      if (it != index.symbolsByName.end()) {
+        for (const int symbolIndex : it->second) {
+          const SymbolDef& symbol = index.symbols[static_cast<std::size_t>(symbolIndex)];
+          if (symbol.scope == typeSymbol->memberScope) return &symbol;
+        }
       }
     }
     // `impl Target { ... }` blocks index their methods under a scope tagged
@@ -62,8 +80,11 @@ std::vector<const SymbolDef*> structMembers(const Compilation& compilation,
   auto collect = [&](const FileIndex& index, std::vector<const SymbolDef*>& out) {
     const SymbolDef* typeSymbol = findTopLevel(index, lastSegment(typeName));
     if (typeSymbol && typeSymbol->memberScope >= 0) {
-      for (const SymbolDef& symbol : index.symbols) {
-        if (symbol.scope == typeSymbol->memberScope) out.push_back(&symbol);
+      const auto it = index.symbolsByScope.find(typeSymbol->memberScope);
+      if (it != index.symbolsByScope.end()) {
+        for (const int symbolIndex : it->second) {
+          out.push_back(&index.symbols[static_cast<std::size_t>(symbolIndex)]);
+        }
       }
     }
     collectImplMembers(index, typeName, out);
@@ -120,8 +141,10 @@ std::vector<const SymbolDef*> visibleSymbols(const Compilation& compilation,
   int scope = scopeAt(file, line, byteColumn);
   for (int current = scope; current >= 0;
        current = file.scopes[static_cast<std::size_t>(current)].parent) {
-    for (const SymbolDef& symbol : file.symbols) {
-      if (symbol.scope != current) continue;
+    const auto scopeIt = file.symbolsByScope.find(current);
+    if (scopeIt == file.symbolsByScope.end()) continue;
+    for (const int index : scopeIt->second) {
+      const SymbolDef& symbol = file.symbols[static_cast<std::size_t>(index)];
       if (!symbol.hoisted && !startsBeforeOrAt(symbol.span, line, byteColumn)) continue;
       if (!seen.insert(symbol.name).second) continue;
       result.push_back(&symbol);

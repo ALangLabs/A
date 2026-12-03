@@ -17,6 +17,7 @@ void LanguageServer::codeLens(const Value& id, const Value* params) {
   // Count resolved occurrences of every symbol across all modules, the same
   // scan references() performs, grouped by declaration site.
   std::unordered_map<std::string, int> refCounts;
+  std::unordered_map<std::string, std::string> canonCache;
   for (std::size_t moduleId = 0; moduleId < compilation.indexes.size(); ++moduleId) {
     if (moduleId >= compilation.tokensByModule.size()) continue;
     const FileIndex& file = compilation.indexes[moduleId];
@@ -26,14 +27,14 @@ void LanguageServer::codeLens(const Value& id, const Value* params) {
       if (token.kind != Tok::Ident && token.kind != Tok::KwSelf) continue;
       ResolvedSymbol resolved = a::lsp::resolveToken(compilation, file, tokens, i);
       if (!resolved.valid()) continue;
-      const std::string key = canonicalPath(resolved.file->path) + "|" +
+      const std::string key = canonicalPathCached(canonCache, resolved.file->path) + "|" +
                               std::to_string(resolved.symbol->span.line) + ":" +
                               std::to_string(resolved.symbol->span.col);
       ++refCounts[key];
     }
   }
 
-  const std::string entryPath = canonicalPath(entry->path);
+  const std::string entryPath = canonicalPathCached(canonCache, entry->path);
   for (const SymbolDef& symbol : entry->symbols) {
     const bool interesting = symbol.kind == SymbolKind::Function ||
                              symbol.kind == SymbolKind::Method ||

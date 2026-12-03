@@ -55,10 +55,6 @@ fn join(a: String, b: String):
         return a + b
     return a + "/" + b
 
-"""join3(a, b, c) -> three-part path join."""
-fn join3(a: String, b: String, c: String):
-    return join(join(a, b), c)
-
 """basename(p) -> last path segment."""
 fn basename(p: String):
     parts = p.split("/")
@@ -174,10 +170,6 @@ fn q(s: String):
 fn fail(msg: String):
     eprint("apm: error: " + msg)
     core.panic("apm: " + msg)
-
-"""ok(msg) -> print a success bullet."""
-fn ok(msg: String):
-    print("  ok " + msg)
 
 """bullet(msg) -> print a plain bullet."""
 fn bullet(msg: String):

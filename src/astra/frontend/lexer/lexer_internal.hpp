@@ -4,12 +4,29 @@
 
 #include <cctype>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace a {
 
-inline const std::unordered_map<std::string, Tok>& keywordTable() {
-  static const std::unordered_map<std::string, Tok> table = {
+// Transparent hash/equality so keywordTable() can be queried with a
+// std::string_view (the lexer's token span) without building a std::string.
+struct StringHash {
+  using is_transparent = void;
+  std::size_t operator()(std::string_view v) const noexcept {
+    return std::hash<std::string_view>{}(v);
+  }
+};
+
+struct StringEq {
+  using is_transparent = void;
+  bool operator()(std::string_view a, std::string_view b) const noexcept {
+    return a == b;
+  }
+};
+
+inline const std::unordered_map<std::string, Tok, StringHash, StringEq>& keywordTable() {
+  static const std::unordered_map<std::string, Tok, StringHash, StringEq> table = {
       {"fn", Tok::KwFn},         {"if", Tok::KwIf},
       {"elif", Tok::KwElif},     {"else", Tok::KwElse},     {"while", Tok::KwWhile},
       {"for", Tok::KwFor},       {"in", Tok::KwIn},         {"loop", Tok::KwLoop},

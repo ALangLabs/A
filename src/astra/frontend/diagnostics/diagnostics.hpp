@@ -56,7 +56,7 @@ class DiagnosticSink {
   // `# ty: ignore`, or `# pyrefly: ignore` on a line suppresses diagnostics
   // whose span starts on that line. An optional `[CODE]` filters by code,
   // e.g. `# a: ignore[W0001]`.
-  bool isSuppressed(Span span, Severity severity, const std::string& code) const;
+  bool isSuppressed(Span span, const std::string& code) const;
 
   bool hasErrors() const {
     std::lock_guard<std::mutex> lock(mutex_);

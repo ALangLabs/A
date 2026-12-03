@@ -38,6 +38,13 @@ class Lexer {
   void scanNumber();
   void scanString();
   void scanChar();
+  // Scans a `0x`/`0b`/`0o` prefixed integer literal body (prefix char already
+  // peeked). `base` selects the digit set and strtoull base; `kind`/`hint`
+  // feed the diagnostics (e.g. "Hexadecimal", "Write digits after '0x'...").
+  void scanPrefixedInt(std::size_t start, int startLine, int startCol, int base,
+                       const char* kind, const char* hint);
+  // Scans a `q q q ... q q q` raw string where `quote` is '"' or '\''.
+  void scanTripleQuoted(char quote, const char* closeHint);
 
   void add(Tok kind, std::size_t start, int startLine, int startCol);
   void error(Span span, std::string message, std::string help = {});

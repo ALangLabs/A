@@ -52,13 +52,13 @@ constexpr int kOk=0,kCErr=1,kNoIn=66;
 void appendSourceExtCandidates(std::vector<std::string>& out, const std::filesystem::path& base) {
   out.push_back((base.parent_path() / (base.filename().string() + "." + kSourceExt)).string());
 }
-bool flushErrors(DiagnosticSink& s,const PipelineConfig& c,std::ostream& o,std::ostream& e){
-  if(!s.hasErrors()) return true;
-  if(c.jsonDiagnostics&&c.checkOnly) s.writeJson(o); else s.flush(e,c.useColor);
-  return false;
-}
 void flushFinal(DiagnosticSink& s,const PipelineConfig& c,std::ostream& o,std::ostream& e){
   if(c.jsonDiagnostics&&c.checkOnly) s.writeJson(o); else s.flush(e,c.useColor);
+}
+bool flushErrors(DiagnosticSink& s,const PipelineConfig& c,std::ostream& o,std::ostream& e){
+  if(!s.hasErrors()) return true;
+  flushFinal(s,c,o,e);
+  return false;
 }
 bool readAll(const std::string& p,std::string& t,std::ostream& e){
   std::error_code ec;
@@ -308,6 +308,18 @@ inline std::string absCachePath(const std::string& path) {
   return ec ? path : abs;
 }
 
+// Candidate binary names for the LLVM tools, tried in order by
+// findLLVMTool after the env override (shared by the run cache key and
+// the opt/llc/clang build stages).
+const std::initializer_list<const char*> kLLVMOptNames = {
+    "opt", "opt-18", "opt-17", "opt-16", "opt-15"};
+const std::initializer_list<const char*> kLLVMLlcNames = {
+    "llc", "llc-18", "llc-17", "llc-16", "llc-15"};
+const std::initializer_list<const char*> kLLVMCCNames = {
+    "clang", "clang-18", "clang-17", "clang-16", "clang-15",
+    "clang++", "clang++-18", "clang++-17",
+    "cc", "gcc", "c++", "g++"};
+
 // Defined below with the LLVM backend; the run cache folds the resolved
 // tool paths into its key so toolchain upgrades invalidate binaries.
 std::string findLLVMTool(const char* envName,
@@ -410,15 +422,9 @@ inline std::uint64_t mixFileBytes(std::uint64_t h, const std::string& p) {
 // a toolchain upgrade must invalidate cached binaries even when sources,
 // runtime and the `a` binary itself are unchanged.
 inline void mixLLVMToolStats(std::uint64_t& h) {
-  const std::string opt = findLLVMTool(
-      "A_LLVM_OPT", {"opt", "opt-18", "opt-17", "opt-16", "opt-15"});
-  const std::string llc = findLLVMTool(
-      "A_LLVM_LLC", {"llc", "llc-18", "llc-17", "llc-16", "llc-15"});
-  const std::string cc = findLLVMTool(
-      "A_LLVM_CC",
-      {"clang", "clang-18", "clang-17", "clang-16", "clang-15",
-       "clang++", "clang++-18", "clang++-17",
-       "cc", "gcc", "c++", "g++"});
+  const std::string opt = findLLVMTool("A_LLVM_OPT", kLLVMOptNames);
+  const std::string llc = findLLVMTool("A_LLVM_LLC", kLLVMLlcNames);
+  const std::string cc = findLLVMTool("A_LLVM_CC", kLLVMCCNames);
   if (!opt.empty()) h = mixFileStat(h, opt);
   if (!llc.empty()) h = mixFileStat(h, llc);
   if (!cc.empty()) h = mixFileStat(h, cc);
@@ -1090,16 +1096,12 @@ int llvmBuild(const std::string& arch, const std::string& llPath,
   const int level = optimizationLevel < 0 ? 0
                    : optimizationLevel > 3 ? 3 : optimizationLevel;
   const std::string optFlag = llvmOptFlag(level);
-  std::string cc = findLLVMTool("A_LLVM_CC",
-      {"clang", "clang-18", "clang-17", "clang-16", "clang-15",
-       "clang++", "clang++-18", "clang++-17",
-       "cc", "gcc", "c++", "g++"});
+  std::string cc = findLLVMTool("A_LLVM_CC", kLLVMCCNames);
   if (cc.empty()) {
     err << "error: llvm backend: no clang driver found (set A_LLVM_CC)\n";
     return 1;
   }
-  std::string llc = findLLVMTool("A_LLVM_LLC",
-      {"llc", "llc-18", "llc-17", "llc-16", "llc-15"});
+  std::string llc = findLLVMTool("A_LLVM_LLC", kLLVMLlcNames);
   if (llc.empty()) {
     err << "error: llvm backend: no llc found (set A_LLVM_LLC)\n";
     return 1;
@@ -1113,8 +1115,7 @@ int llvmBuild(const std::string& arch, const std::string& llPath,
   };
   // Stage 1: opt (skipped at -O0).
   if (level > 0) {
-    std::string opt = findLLVMTool("A_LLVM_OPT",
-        {"opt", "opt-18", "opt-17", "opt-16", "opt-15"});
+    std::string opt = findLLVMTool("A_LLVM_OPT", kLLVMOptNames);
     if (opt.empty()) {
       err << "error: llvm backend: no opt found (set A_LLVM_OPT)\n";
       return 1;

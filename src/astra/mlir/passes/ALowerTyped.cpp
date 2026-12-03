@@ -41,6 +41,7 @@
 #include "ALowerTyped.hpp"
 
 #include "../pipeline.hpp" // for a::registerADialect (dynamic dialect reg)
+#include "mlir/mlir_util.hpp" // shared aval encoding constants
 
 #include "A/A.h"
 
@@ -54,6 +55,9 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace a {
 namespace {
@@ -106,12 +110,21 @@ constexpr llvm::StringLiteral kADialectName = "a";
 // Aval ABI constants (mirror a_runtime.h / mlir_emit.cpp)
 //===----------------------------------------------------------------------===//
 
-constexpr std::int64_t kAvalTag = -281474976710656LL;  // 0xFFFF000000000000
-constexpr std::uint64_t kAvalTagU = 0xFFFF000000000000ULL;
-constexpr std::int64_t kInlineLim = INT64_C(1) << 46;
-constexpr std::uint64_t kAvalPayloadMask = 0x0000FFFFFFFFFFFFULL;
-constexpr std::uint64_t kAvalTrue = kAvalTagU | 0x6ULL;   // A_TRUE
-constexpr std::uint64_t kAvalFalse = kAvalTagU | 0x4ULL;  // A_FALSE
+// Aval ABI constants shared with the frontend emitters
+// (frontend/mlir/mlir_util.hpp); the u64 uses below take the same bit
+// pattern through the (std::int64_t) casts already present.
+using mlirutil::kAvalFalse;
+using mlirutil::kAvalPayloadMask;
+using mlirutil::kAvalTag;
+using mlirutil::kAvalTrue;
+using mlirutil::kInlineLim;
+
+// Per-run caches for the runtime-decl lookups below: the names are fixed
+// literals and the created llvm.funcs persist for the whole pass, so a
+// name's decl-ness is stable — skip the O(symbols) SymbolTable rebuild on
+// repeat lookups. Cleared at the top of runOnOperation.
+thread_local std::unordered_set<std::string> t_runtimeDeclNames;
+thread_local std::unordered_map<std::string, LLVMFuncOp> t_fromAvalHelpers;
 
 IntegerType i64Ty(mlir::MLIRContext *ctx) { return IntegerType::get(ctx, 64); }
 IntegerType i1Ty(mlir::MLIRContext *ctx) { return IntegerType::get(ctx, 1); }
@@ -134,6 +147,8 @@ Value emitICmpEq(OpBuilder &b, Location loc, Value lhs, Value rhs) {
 
 /// Ensure `llvm.func @<name>(i64) -> i64` is declared in `module`.
 LogicalResult ensureRuntimeI64Decl(Operation *op, llvm::StringRef name) {
+  if (t_runtimeDeclNames.count(name.str()))
+    return success();
   ModuleOp module = op->getParentOfType<ModuleOp>();
   if (!module) {
     op->emitError("a-lower-typed: op outside of a module");
@@ -146,6 +161,7 @@ LogicalResult ensureRuntimeI64Decl(Operation *op, llvm::StringRef name) {
                           LLVMFunctionType::get(i64Ty(op->getContext()),
                                                 ArrayRef<Type>{i64Ty(op->getContext())}));
   }
+  t_runtimeDeclNames.insert(name.str());
   return success();
 }
 
@@ -408,7 +424,7 @@ LogicalResult emitAvalTagCheckPrelude(OpBuilder &b, Location loc, Block *block,
   Value ok;
   if (kind == 0) {
     // Int: tagged (top 16 bits == 0xFFFF) and payload bit0 == 1.
-    Value mask = emitI64Const(b, loc, (std::int64_t)kAvalTagU);
+    Value mask = emitI64Const(b, loc, (std::int64_t)kAvalTag);
     Value tagBits = b.create<AndOp>(loc, i64, v64, mask);
     Value tagOk = emitICmpEq(b, loc, tagBits, emitI64Const(b, loc, kAvalTag));
     Value one = emitI64Const(b, loc, 1);
@@ -417,7 +433,7 @@ LogicalResult emitAvalTagCheckPrelude(OpBuilder &b, Location loc, Block *block,
     ok = b.create<AndOp>(loc, i1, tagOk, intOk);
   } else if (kind == 1) {
     // Float: untagged aval (top 16 bits clear) -- the raw f64 bit pattern.
-    Value mask = emitI64Const(b, loc, (std::int64_t)kAvalTagU);
+    Value mask = emitI64Const(b, loc, (std::int64_t)kAvalTag);
     Value tagBits = b.create<AndOp>(loc, i64, v64, mask);
     ok = emitICmp(b, loc, ICmpPredicate::eq, tagBits,
                   emitI64Const(b, loc, 0));
@@ -653,9 +669,18 @@ LogicalResult ensureFromAvalHelper(Operation *ctxOp, int kind,
     ctxOp->emitError("a-lower-typed: op outside of a module");
     return failure();
   }
+  {
+    auto cached = t_fromAvalHelpers.find(name.str());
+    if (cached != t_fromAvalHelpers.end()) {
+      fnOut = cached->second;
+      return success();
+    }
+  }
   if (auto *existing = mlir::SymbolTable::lookupSymbolIn(
           module.getOperation(), name)) {
     fnOut = mlir::dyn_cast<LLVMFuncOp>(existing);
+    if (fnOut)
+      t_fromAvalHelpers.emplace(name.str(), fnOut);
     return success();
   }
 
@@ -696,6 +721,7 @@ LogicalResult ensureFromAvalHelper(Operation *ctxOp, int kind,
     return res;
   OpBuilder rb = OpBuilder::atBlockEnd(chk.merge);
   rb.create<ReturnOp>(loc, ValueRange{out});
+  t_fromAvalHelpers.emplace(name.str(), fnOut);
   return success();
 }
 
@@ -826,6 +852,8 @@ void ALowerTypedPass::getDependentDialects(
 
 void ALowerTypedPass::runOnOperation() {
   ModuleOp module = getOperation();
+  t_runtimeDeclNames.clear();
+  t_fromAvalHelpers.clear();
 
   // Collect `a.to_aval`/`a.from_aval` ops; lowering only erases the op being
   // lowered plus inserts new blocks, so collected pointers stay valid.

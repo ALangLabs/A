@@ -31,6 +31,16 @@ void Sema::checkTypeVariables() {
     else if (resolved->constraint == Constraint::Numeric) linkDefault(typeInt(64, true));
     continue;
   }
+  // A resolved var never becomes unresolved again, so entries whose type is
+  // no longer a Var can be dropped: later modules only rescan variables that
+  // are still unbound instead of the whole accumulated vector.
+  typeVariables_.erase(
+      std::remove_if(typeVariables_.begin(), typeVariables_.end(),
+                     [](const VarInfo& info) {
+                       const TypePtr resolved = resolveType(info.var);
+                       return !resolved || resolved->kind != TypeKind::Var;
+                     }),
+      typeVariables_.end());
 }
 
 bool Sema::checkSizedIntRange(Span span, std::int64_t value, bool negated,

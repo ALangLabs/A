@@ -199,22 +199,35 @@ static int values_equal_body(aval a, aval b) {
         case K_DICT: {
             ADict *x = (ADict *)obj_of(a), *y = (ADict *)obj_of(b);
             if (x->h.len != y->h.len) return 0;
+            /* dict keys are unique (dict_put replaces), so each x pair has
+               at most one y pair with an equal key: probe y's hash index
+               instead of the old O(n^2) nested scan. dict_find falls back
+               to a linear scan for tiny dicts, which is the same cost. */
             for (uint64_t i = 0; i < x->h.len; ++i) {
-                int found = 0;
-                for (uint64_t j = 0; j < y->h.len; ++j) {
-                    if (ve_scalar_eq(x->pairs[i].k, y->pairs[j].k) &&
-                        ve_scalar_eq(x->pairs[i].v, y->pairs[j].v)) {
-                        found = 1;
-                        break;
-                    }
-                }
-                if (!found) return 0;
+                int64_t j = dict_find(y, x->pairs[i].k);
+                if (j < 0 || !ve_scalar_eq(x->pairs[i].v, y->pairs[j].v))
+                    return 0;
             }
             return 1;
         }
         case K_SET: {
             AArr *x = (AArr *)obj_of(a), *y = (AArr *)obj_of(b);
             if (x->h.len != y->h.len) return 0;
+            /* Large all-simple sets compare through the membership hash in
+               O(n); smaller or complex-element sets keep the nested scan
+               (building the table would cost more than it saves). The
+               check is identical either way: every x element must have an
+               equal partner in y. */
+            if (x->h.len >= 16 && arr_all_simple(x) && arr_all_simple(y)) {
+                ASetHash h;
+                int eq = 1;
+                sethash_init(&h, y->h.len);
+                sethash_fill(&h, y);
+                for (uint64_t i = 0; i < x->h.len; ++i)
+                    if (!sethash_contains(&h, x->items[i])) { eq = 0; break; }
+                sethash_free(&h);
+                return eq;
+            }
             for (uint64_t i = 0; i < x->h.len; ++i) {
                 int found = 0;
                 for (uint64_t j = 0; j < y->h.len; ++j)

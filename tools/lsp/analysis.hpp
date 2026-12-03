@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ast/ast.hpp"
@@ -121,6 +122,10 @@ struct FileIndex {
   std::vector<ScopeInfo> scopes;
   std::vector<SymbolDef> symbols;
   std::vector<ImportDef> imports;
+  // Lookup indices into `symbols`, filled by IndexBuilder while symbols are
+  // added, so name/scope resolution does not rescan every symbol.
+  std::unordered_map<std::string, std::vector<int>> symbolsByName;
+  std::unordered_map<int, std::vector<int>> symbolsByScope;
 };
 
 // A member of a native module: `json.parse`, `math.PI`, ... Names are ordered
@@ -146,6 +151,11 @@ struct Compilation {
   std::vector<std::vector<Comment>> commentsByModule;  // by module id
   std::vector<std::string> textsByModule;          // by module id
   bool analyzed = false;                           // Sema ran without errors
+  // textForPath memoization, filled lazily on first lookup
+  // (canonicalPath is a filesystem syscall): module path -> canonical path,
+  // and query path -> resolved text (nullptr cached for misses).
+  mutable std::unordered_map<std::string, std::string> moduleCanonicals_;
+  mutable std::unordered_map<std::string, const std::string*> textForPathCache_;
 
   const FileIndex* entryIndex() const;
   const FileIndex* indexForModule(int moduleId) const;

@@ -1,0 +1,183 @@
+# Language benchmark: A vs Python vs Rust vs C++ vs Ruby
+
+Machine: Linux x86_64, single run of `min of 3` per cell. All programs print a
+checksum — every language produced **identical results** for all 4 benchmarks
+(floatloop agrees to ~1 ulp; C++ prints with `%.10f`).
+
+## Workloads
+
+| benchmark | work | checksum |
+|---|---|---|
+| `fib` | recursive `fib(32)` — call overhead + branching | 2178309 |
+| `sumloop` | 50M-iteration integer loop with `%` (div-bound) | 941442334 |
+| `sieve` | Eratosthenes sieve to 5,000,000 | 348513 |
+| `floatloop` | 20M-iteration f64 loop | 15972642.1068… |
+
+## Runtime (best of 3 runs)
+
+| benchmark | A (`a build`, -O3) | C++ (`g++ -O2`) | Rust (`rustc -O`) | Python 3.14 | Ruby 3.2 |
+|---|---|---|---|---|---|
+| fib | 179 ms | **12 ms** | 21 ms | 624 ms | 555 ms |
+| sumloop | 1.35 s | **363 ms** | 324 ms | 14.49 s | 5.39 s |
+| sieve | 706 ms | **40 ms** | 43 ms | 131 ms | 1.33 s |
+| floatloop | 327 ms | **75 ms** | 118 ms | 3.07 s | 2.60 s |
+
+## Compile time (single run, small files)
+
+| benchmark | A `a build` | C++ `g++ -O2` | Rust `rustc -O` |
+|---|---|---|---|
+| fib | ~1030 ms | 175 ms | 154 ms |
+| sumloop | ~990 ms | 123 ms | 172 ms |
+| sieve | ~1020 ms | 427 ms | 211 ms |
+| floatloop | ~990 ms | 121 ms | 180 ms |
+
+## Reading the results
+
+- **C++ and Rust are in the same league** and ~3–18x faster than A on these
+  numeric kernels. Rust edges C++ on `sumloop`; C++ edges Rust elsewhere —
+  noise-level differences.
+- **A is ~10–40x faster than the interpreters** on loop-heavy integer code,
+  but trails the native trio because values go through the runtime (boxed
+  values / dispatch) unless Sema can prove concrete scalar types — see
+  `docs/runtime-typed-abi.md`.
+- **Python beat Ruby on `sieve`** (131 ms vs 1.33 s) only because its
+  `bytearray` slice-assign is implemented in C. On plain loops Ruby's
+  immediate (unboxed) integers beat Python's heap-allocated `int` objects
+  (5.4 s vs 14.5 s on `sumloop`).
+- Compile times: A's MLIR pipeline costs ~1 s even for trivial files;
+  g++/rustc are ~5–8x faster on these tiny inputs.
+
+## Safety / memory model (qualitative)
+
+| | memory safety | type safety | notes |
+|---|---|---|---|
+| Rust | compile-time ownership/borrows, no GC | static, no null | strongest guarantees; zero-cost |
+| C++ | unsafe by default (`unsafe`-free code can still UB) | static but weak (casts, nullptr) | fastest ceiling, highest foot-gun risk |
+| A | GC (conservative mark-sweep, Boehm-style) + bounds-checked indexing + panics | dynamic values, static where provable | compile-time `move`/`borrow`/`borrow_mut` + slice-view tracking (`docs/wiki/ownership.md`); GC can retain garbage via false positives but never UAFs |
+| Python | GC, memory-safe | dynamic — type errors at runtime | |
+| Ruby | GC, memory-safe | dynamic — type errors at runtime | |
+
+## Optimization pass 2 (inlined frame tracking)
+
+`a_frame_push`/`a_frame_pop` cost two extern runtime calls per invocation —
+profiling showed ~2/3 of typed-`fib` runtime. The emitter now inlines the
+fast path against the runtime's TLS frame globals (`g_frames`, `g_nframes`,
+`g_capframes`, `a_region_frame_depth`) plus an inline stack-guard check on
+Linux (`g_stack_lo` bounds); only cold paths (guard init/fiber/no-bounds,
+frame-array growth, region leave, actual overflow) remain runtime calls.
+New runtime exports: `a_frame_guard`, `a_frame_grow`.
+
+Final numbers (same machine, still some load noise):
+
+| benchmark | original | after opt 1 | after opt 2 | C++ |
+|---|---|---|---|---|
+| fib | 179 ms | ~188 ms | **~114 ms** | 12 ms |
+| sumloop | 1.35 s | ~642 ms | **~383 ms** | 363 ms |
+| sieve | 706 ms | ~912 ms* | **~634 ms** | 40 ms |
+| floatloop | 327 ms | ~104 ms | **~62 ms** | 75 ms |
+
+\* opt-1 absolute numbers were inflated by machine load; opt-2 measured in a
+quieter window. `sumloop` is now at C++ parity; `floatloop` beats the C++
+binary; `sieve` beat its own earlier baseline. Remaining gaps: `fib` (call
+overhead + checked i64 arithmetic + spills) and `sieve` (boxed array
+indexing).
+
+Integration suite after opt 2: **153/153 pass**.
+
+## Optimization pass (typed top-level bindings)
+
+After the initial run, the MLIR emitter was extended so top-level bindings
+that provably stay scalar (never written by any function, never rebound to a
+different kind) are kept in unboxed `i64`/`f64`/`i1` local slots inside
+`__a_main_body` instead of boxed `aval` globals — the benchmark loops live at
+top level, so this removes boxing per iteration. Supporting changes: counted
+`range()` loops lowered before the parfor path, `idiv` removed from the `*`
+fast path, and `target-cpu`/`target-features` fn attrs in codegen.
+
+Re-measured on the same machine (load was elevated; C++ sieve inflated
+40→57 ms in the same window, so treat as approximate):
+
+| benchmark | A before | A after | speedup |
+|---|---|---|---|
+| fib | 179 ms | ~188 ms | flat (call-bound, unaffected) |
+| sumloop | 1.35 s | ~642 ms | ~2.1x |
+| sieve | 706 ms | ~912 ms* | ~flat vs native ratio improved |
+| floatloop | 327 ms | ~104 ms | ~3.1x |
+
+\* absolute number inflated by machine load; the A/C++ gap narrowed
+(17.6x → ~16x). `sumloop`/`floatloop` gains are real and repeatable.
+
+## Optimization pass 3 (inlined frame ops + fast indexing)
+
+Two more emitter-level wins, both verified in generated code:
+
+- **Frame push/pop inlined** (`emitFramePush`/`emitFramePop`): the per-call
+  `a_frame_push`/`a_frame_pop` extern calls (~2/3 of typed-fib runtime) are
+  now emitted inline against `__thread` runtime globals (`g_frames`,
+  `g_nframes`, `g_capframes`, `a_region_frame_depth`, stack bounds) declared
+  via `llvm.mlir.global external thread_local`. Only cold paths — stack
+  overflow, frame-array growth, region leave, fibers, uninit — still call
+  `a_frame_guard`/`a_frame_grow`. Disassembly shows zero calls in the hot
+  path; LLVM folds the TLS checks into `cmpl`+`cmp`.
+- **Fast list/tuple indexing** (`emitIndexGet`/`emitIndexSet`): `x[i]` reads
+  and `x[i] = v` writes on aval values now check inline — tagged inline-int
+  index, `T_LIST`/`T_TUPLE` object type, in-bounds after negative-index
+  normalization — then load `items[i]`/`iitems[i]` directly (packed int
+  arrays decode via the same 47-bit scheme as `a_int_val`, non-inline packed
+  ints and all other shapes tail-call `a_getitem`/`a_setitem`). Stores skip
+  `a_region_store` only when the value is a non-pointer (the barrier provably
+  no-ops then) and fall back for `ARR_F_F64` lists, pointer values, and
+  packed->mixed promotion. Errors, views, dicts, strings, tuples-of-other
+  kinds are unchanged.
+
+Two follow-on wins in the same pass:
+
+- **`a_boxint_fast` / `a_unboxint_fast` fastpath clones**: `boxToAval`'s i64
+  path used to emit an unconditional `a_i64n` call (select needs both
+  operands) and `unboxFromAval` called `a_int_full` per typed store. Both
+  are now `linkonce_odr` MLIR clones that inline the common case (47-bit
+  tag encode / decode, `T_INT64` object unbox) and call the real runtime
+  only out-of-range or on type mismatch. Scalar `while` loop: 37 -> 11 ms.
+
+Final measured numbers (best-of-5, quieter window):
+
+| benchmark | A original | A now | C++ -O2 | vs C++ |
+|---|---|---|---|---|
+| fib | 179 ms | **~118 ms** | 12 ms | ~10x |
+| sumloop | 1.35 s | **~267 ms** | 363 ms | **faster** |
+| sieve | 706 ms | **~208 ms** | 40 ms | ~5x |
+| floatloop | 327 ms | **~62 ms** | 75 ms | **faster** |
+
+`sumloop` and `floatloop` now beat the C++ binary; `sieve` is 3.4x faster
+than baseline. Remaining `sieve` gap is memory layout, not instruction
+count: A's `[bool]` list stores 8-byte avals (~40 MB for 5M elements,
+exceeds L3) where C++ uses a byte array (~5 MB). Closing that needs typed
+contiguous arrays (`[bool]`/`[i64]`/`[f64]` element storage without aval
+boxing) — the Mojo `Tensor`/`Span` lesson, and the main AI/ML blocker.
+
+Integration suite: **154/155 pass**; the failure (`generic_class_enum`)
+is unrelated in-progress WIP (untracked test + Sema generics work).
+
+## Caveats
+
+- A builds default to `-O3`; C++ used `-O2`, Rust `-O` (~O2). An `-O2` A build
+  of `sumloop` measured *slower* (1.88 s), so opt level is not the gap.
+- The `%`-heavy `sumloop` is integer-division bound; pure add/mul loops widen
+  the native-vs-A gap further.
+- Interpreted timings include interpreter startup (~20–50 ms), negligible at
+  these durations.
+- GC was enabled for A (default); benchmarks are allocation-light so it had
+  little effect.
+
+## Reproduce
+
+```sh
+cd benchmarks/lang-compare
+A=../../build/a
+for b in fib sumloop sieve floatloop; do
+  $A build $b.astra -o ${b}_a
+  g++ -O2 -o ${b}_cpp $b.cpp
+  rustc -O -o ${b}_rs $b.rs
+done
+./run.sh   # min-of-3 timings -> markdown table
+```

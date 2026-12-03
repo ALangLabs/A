@@ -190,7 +190,7 @@ static int asc_isalpha(int c) {
 static int asc_isupper(int c) { return c >= 'A' && c <= 'Z'; }
 static int asc_islower(int c) { return c >= 'a' && c <= 'z'; }
 
-/* Same modes as str_case_map (0 lower, 1 upper, 2 capitalize, 3 title,
+/* Case-map modes (0 lower, 1 upper, 2 capitalize, 3 title,
    4 swapcase) but allocated through a_str_new_uninit so small results
    come from the bump arena instead of a fresh xmalloc each call. */
 static aval str_case_fast(aval v, int mode) {
@@ -383,7 +383,7 @@ static aval str_format_obj(aval self, uint64_t n, aval *argv) {
     return outv;
 }
 
-/* str_affix with memset padding instead of per-byte buf_addc. Same modes
+/* Affix padding with memset instead of per-byte buf_addc. Modes
    (0 ljust, 1 rjust, 2 center, 3 zfill) and byte-count semantics. */
 static aval str_affix_fast(aval v, int64_t width, aval fillv, int mode) {
     AStr *s = astr_flat(v);
@@ -699,11 +699,10 @@ aval method_str(aval obj, const char *name, uint64_t n, aval *argv) {
             int64_t r = str_find(obj, argv[0], 0, rev);
             aval head, sep, tail;
             if (r < 0) {
-                if (rev) head = obj, tail = a_str_new("", 0);
-                else head = obj, tail = a_str_new("", 0);
-                sep = a_str_new("", 0);
                 /* Python: not found -> (original, '', '') */
                 head = obj;
+                sep = a_str_new("", 0);
+                tail = a_str_new("", 0);
             } else {
                 uint64_t pn;
                 str_data(argv[0], &pn);

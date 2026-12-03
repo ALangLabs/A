@@ -42,5 +42,14 @@ using a::lsp::ResolvedSymbol;
 using a::lsp::SymbolDef;
 using a::lsp::SymbolKind;
 
+// canonicalPath is a filesystem syscall; per-request loops that resolve many
+// tokens should memoize it per module path.
+inline std::string canonicalPathCached(std::unordered_map<std::string, std::string>& cache,
+                                       const std::string& path) {
+  const auto it = cache.find(path);
+  if (it != cache.end()) return it->second;
+  return cache.emplace(path, canonicalPath(path)).first->second;
+}
+
 // Feature-handler translation units include this header and must
 // close namespace a::lsp at the end of the file.

@@ -4,7 +4,7 @@ namespace a {
 
 TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
 
-  std::string linalg = name;
+  std::string_view linalg = name;
   if (name == "dot") linalg = "linalg_dot";
   else if (name == "matvec") linalg = "linalg_matvec";
   else if (name == "matvec_t") linalg = "linalg_matvec_t";

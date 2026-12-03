@@ -1,0 +1,5 @@
+box: 42
+stack: 2 2.5 2.5 1.5 None
+pair: 1 two two 1
+mapped: [2, 4, 6]
+opt: 7 9

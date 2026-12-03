@@ -65,4 +65,12 @@ bool emitEntryBodyMLIR(const ModuleGraph& graph, const SemaResult& sema,
 // produces identical symbol names to the emitEntryBodyMLIR run.
 bool emitEntrySupportMLIR(const ModuleGraph& graph, const SemaResult& sema,
                           std::string& out, std::string& error);
+
+// Single-run variant of the emitEntryBodyMLIR/emitEntrySupportMLIR pair:
+// runEntryBody produces both documents in one pass, so callers needing
+// both should use this instead of running the pair (that emits the entry
+// body twice). Same outputs as the two calls above.
+bool emitEntryBodyAndSupportMLIR(const ModuleGraph& graph,
+                                 const SemaResult& sema, std::string& bodyOut,
+                                 std::string& supportOut, std::string& error);
 }  // namespace a

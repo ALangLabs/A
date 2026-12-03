@@ -187,12 +187,10 @@ void Sema::checkAssign(AssignStmt& stmt) {
       return;
     }
 
-    sym->mutableBinding = true;
     TypePtr valueType = inferExpr(*stmt.value);
     if (stmt.op != "=") {
       sym->used = true;
-      std::string baseOp = stmt.op.substr(0, stmt.op.size() - 1);
-      if (!checkCompoundOp(baseOp, sym->type, stmt.opSpan)) return;
+      checkCompoundOp(sym->type);
       if (!unify(valueType, sym->type)) {
         reportMismatch(valueType, sym->type, stmt.value->span,
                        "in assignment to '" + ident->name + "'");
@@ -241,8 +239,7 @@ void Sema::checkAssign(AssignStmt& stmt) {
     }
     TypePtr valueType = inferExpr(*stmt.value);
     if (stmt.op != "=") {
-      std::string baseOp = stmt.op.substr(0, stmt.op.size() - 1);
-      if (!checkCompoundOp(baseOp, targetType, stmt.opSpan)) return;
+      checkCompoundOp(targetType);
     }
     if (!unify(valueType, targetType)) {
       reportMismatch(valueType, targetType, stmt.value->span, "in assignment");
@@ -402,16 +399,10 @@ void Sema::restoreNarrowing(std::vector<NarrowRestore>& restores) {
 }
 
 void Sema::checkIf(IfStmt& stmt) {
-  bool prevBranchAlwaysReturns = false;
   for (std::size_t i = 0; i < stmt.branches.size(); ++i) {
     auto& branch = stmt.branches[i];
     TypePtr condType = inferExpr(*branch.cond);
     requireBool(condType, branch.cond->span, "The 'if' condition");
-    bool isLastBranch = (i + 1 == stmt.branches.size());
-    if (!prevBranchAlwaysReturns && isLastBranch && stmt.elseBody.empty() &&
-        narrowingFacts(*branch.cond, true).empty()) {
-      // No-op: most branches have no narrowing; fall through.
-    }
     // Elif: previous branches were false, so their negated facts apply.
     std::vector<NarrowRestore> outerRestores;
     for (std::size_t j = 0; j < i; ++j) {
@@ -424,7 +415,6 @@ void Sema::checkIf(IfStmt& stmt) {
     popScope();
     restoreNarrowing(restores);
     restoreNarrowing(outerRestores);
-    if (!branch.body.empty() && terminatesFlow(*branch.body.back())) prevBranchAlwaysReturns = true;
   }
   if (!stmt.elseBody.empty()) {
     std::vector<NarrowRestore> outerRestores;

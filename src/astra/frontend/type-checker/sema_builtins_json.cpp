@@ -151,8 +151,6 @@ TypePtr Sema::checkBuiltinJson(const std::string& name, CallExpr& call) {
     return typeOptional(typeJson());
   }
 
-  // ------------------------------------------------------- testing module
-
   return nullptr;
 }
 

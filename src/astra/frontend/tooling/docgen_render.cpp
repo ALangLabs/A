@@ -120,7 +120,6 @@ std::string renderMarkdown(const DocModule& module) {
     switch (item.kind) {
       case DocItem::Kind::Function: functions.push_back(&item); break;
       case DocItem::Kind::Class:
-      case DocItem::Kind::Struct:
       case DocItem::Kind::Metaclass:
       case DocItem::Kind::Enum:
       case DocItem::Kind::Trait:

@@ -245,33 +245,31 @@ void ModuleLoader::loadImports(Module& module) {
     return -1;
   };
 
+  auto resolveOne = [&](auto& stmt) {
+    if (stmt.pythonModuleImport) {
+      stmt.nativeModule = false;
+      stmt.moduleId = -1;
+      return;
+    }
+    if (stmt.stdModuleImport) {
+      bool native = false;
+      stmt.moduleId = resolveStd(stmt.stdModule, stmt.targetSpan, native);
+      stmt.nativeModule = native;
+      return;
+    }
+    bool native = false;
+    int id = resolve(stmt.path, stmt.bareName, stmt.quoted, stmt.targetSpan, native);
+    stmt.nativeModule = native;
+    stmt.moduleId = id;
+  };
+
   for (auto& statement : module.program->statements) {
     if (auto* import = dynamic_cast<ImportStmt*>(statement.get())) {
-      if (import->pythonModuleImport) { import->nativeModule = false; import->moduleId = -1; continue; }
-      if (import->stdModuleImport) {
-        bool native = false;
-        import->moduleId = resolveStd(import->stdModule, import->targetSpan, native);
-        import->nativeModule = native;
-        continue;
-      }
-      bool native = false;
-      int id = resolve(import->path, import->bareName, import->quoted, import->targetSpan, native);
-      import->nativeModule = native;
-      import->moduleId = id;
+      resolveOne(*import);
       continue;
     }
     if (auto* from = dynamic_cast<FromImportStmt*>(statement.get())) {
-      if (from->pythonModuleImport) { from->nativeModule = false; from->moduleId = -1; continue; }
-      if (from->stdModuleImport) {
-        bool native = false;
-        from->moduleId = resolveStd(from->stdModule, from->targetSpan, native);
-        from->nativeModule = native;
-        continue;
-      }
-      bool native = false;
-      int id = resolve(from->path, from->bareName, from->quoted, from->targetSpan, native);
-      from->nativeModule = native;
-      from->moduleId = id;
+      resolveOne(*from);
     }
   }
 }

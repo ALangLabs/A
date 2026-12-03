@@ -26,11 +26,11 @@
 import fs
 import json
 import std:shlex
-from "util.astra" import join, dirname, basename, is_dir, is_file, exists, getenv, read_text, write_text, norm_import_name, shell, q, fail, ok, bullet, default_registry, a_bin, copy_dir, remove_all, dir_size
-from "manifest.astra" import load_manifest, manifest_text, default_project_manifest, mf_get, mf_deps, add_dep, remove_dep
-from "registry.astra" import load_registry, registry_dir, reg_packages, reg_entry, reg_versions, reg_description, reg_source, reg_deps, reg_best_version, reg_release, reg_kind, reg_model, render_model, model_add, save_registry
+from "util.astra" import join, dirname, basename, is_dir, is_file, exists, getenv, read_text, write_text, norm_import_name, shell, q, fail, bullet, default_registry, a_bin, copy_dir, remove_all, dir_size
+from "manifest.astra" import load_manifest, manifest_text, default_project_manifest, mf_get, mf_deps
+from "registry.astra" import load_registry, registry_dir, reg_packages, reg_entry, reg_versions, reg_description, reg_source, reg_deps, reg_best_version, reg_release, reg_kind, reg_model, render_model, model_add
 from "resolver.astra" import resolve
-from "install.astra" import fetch, fetch_with_kind, package_manifest_dir
+from "install.astra" import fetch, fetch_with_kind
 from "project.astra" import project_root, manifest_path, lock_path, packages_dir, cache_dir, package_dir, project_name, write_lock, read_lock, installed_packages
 
 APM_VERSION = "0.1.0"
@@ -266,11 +266,18 @@ Custom (path/git) packages join resolution by reading their manifest
 deps; registry packages resolve through the registry resolver.
 """
 fn resolve_with_custom(reg, reqs, custom):
+    # Registry requirements minus names provided by custom (path/git)
+    # packages; deps declared by custom packages join the same resolution
+    # pass so shared deps resolve once with consistent versions.
     rc = {}
     for k in reqs.keys():
-        rc[k] = reqs[k]
-    for k in custom.keys():
-        rc.pop(k)
+        if k not in custom:
+            rc[k] = reqs[k]
+    for name in custom.keys():
+        deps = custom_deps(custom[name])
+        for dn in deps.keys():
+            if dn not in rc and dn not in custom:
+                rc[dn] = deps[dn]
     resolved = []
     version_map = {}
     if len(rc) > 0:
@@ -279,13 +286,6 @@ fn resolve_with_custom(reg, reqs, custom):
         version_map = out[1]
     for name in custom.keys():
         version_map[name] = custom_version(custom[name])
-        deps = custom_deps(custom[name])
-        for dn in deps.keys():
-            if dn not in version_map:
-                out2 = resolve(reg, {dn: deps[dn]})
-                for item in out2[0]:
-                    resolved.append(item)
-                    version_map[item[0]] = item[1]
     return (resolved, version_map)
 
 fn custom_deps(source: String):
@@ -436,9 +436,9 @@ fn cmd_exec(rest, opts):
     if is_dir(pkgs):
         old = getenv("A_PATH", "")
         if old == "":
-            fs_setenv("A_PATH", pkgs)
+            fs.setenv("A_PATH", pkgs)
         else:
-            fs_setenv("A_PATH", pkgs + ":" + old)
+            fs.setenv("A_PATH", pkgs + ":" + old)
     cmd = ""
     for a in rest:
         if cmd != "":
@@ -448,9 +448,6 @@ fn cmd_exec(rest, opts):
     status = shell(cmd)
     if status != 0:
         fail("command exited with status " + str(status))
-
-fn fs_setenv(k: String, v: String):
-    fs.setenv(k, v)
 
 fn cmd_publish(rest, opts):
     root = root_of(opts)

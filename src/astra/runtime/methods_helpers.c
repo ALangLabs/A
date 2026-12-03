@@ -5,32 +5,6 @@ aval method_no_method(aval obj, const char *name) {
     return A_NONE;
 }
 
-aval str_case_map(aval v, int mode) {
-    /* mode: 0 lower, 1 upper, 2 capitalize, 3 title, 4 swapcase */
-    AStr *s = astr_flat(v);
-    AStr *r = (AStr *)xmalloc(sizeof(AStr) + (size_t)s->h.len + 1);
-    r->h.type = T_STR;
-    r->h.len = s->h.len;
-    r->h.cap = s->h.len + 1;
-    int prev_alpha = 0;
-    for (uint32_t i = 0; i < s->h.len; ++i) {
-        unsigned char c = (unsigned char)s->data[i];
-        unsigned char o = c;
-        if (mode == 0) o = (unsigned char)tolower(c);
-        else if (mode == 1) o = (unsigned char)toupper(c);
-        else if (mode == 2) o = (unsigned char)(i == 0 ? toupper(c) : tolower(c));
-        else if (mode == 4) o = (unsigned char)(isupper(c) ? tolower(c) : islower(c) ? toupper(c) : c);
-        else {
-            if (isalpha(c)) o = (unsigned char)(prev_alpha ? tolower(c) : toupper(c));
-            else o = c;
-        }
-        prev_alpha = isalpha(o) != 0;
-        r->data[i] = (char)o;
-    }
-    r->data[s->h.len] = '\0';
-    return mkobj(&r->h);
-}
-
 int is_space_byte(unsigned char c) {
     /* The runtime never calls setlocale, so the C locale applies: isspace
        is exactly 0x09-0x0D and 0x20, and bytes >= 0x80 are never space.
@@ -195,41 +169,6 @@ int str_pred(aval v, int pred) {
     return 1;
 }
 
-aval str_affix(aval v, int64_t width, aval fillv, int mode) {
-    /* mode 0 ljust, 1 rjust, 2 center, 3 zfill */
-    AStr *s = astr_flat(v);
-    uint64_t n = s->h.len;
-    char fill = ' ';
-    if (!a_is_none(fillv)) {
-        uint64_t fn;
-        const char *fp = str_data(fillv, &fn);
-        if (fn) fill = fp[0];
-    }
-    if (width < 0) width = 0;
-    if ((uint64_t)width <= n) return a_str_new(s->data, n);
-    uint64_t pad = (uint64_t)width - n;
-    Buf b;
-    buf_init(&b);
-    uint64_t left = 0, right = pad;
-    if (mode == 1) { left = pad; right = 0; }
-    else if (mode == 2) { left = (pad + 1) / 2; right = pad - left; }
-    else if (mode == 3) {
-        /* zfill: sign first, then zeros */
-        uint64_t i = 0;
-        if (n && (s->data[0] == '-' || s->data[0] == '+')) {
-            buf_addc(&b, s->data[0]);
-            ++i;
-        }
-        for (uint64_t k = i; k < pad + i; ++k) buf_addc(&b, '0');
-        buf_addn(&b, s->data + i, n - i);
-        return buf_take(&b);
-    }
-    for (uint64_t i = 0; i < left; ++i) buf_addc(&b, fill);
-    buf_addn(&b, s->data, n);
-    for (uint64_t i = 0; i < right; ++i) buf_addc(&b, fill);
-    return buf_take(&b);
-}
-
 aval seq_index(aval v, aval item, int64_t start, int64_t stop) {
     AArr *a = (AArr *)obj_of(v);
     uint64_t n = a->h.len;
@@ -335,22 +274,16 @@ aval make_keys_values_items(aval v, int mode) {
     return mkobj(&out->h);
 }
 
-/* ---- set-op membership hash ----
-   Sets are plain aval arrays, so union/intersection/difference/subset
-   were O(n·m) values_equal scans. When every element on both sides is a
+/* ---- set membership hash ----
+   Sets are plain aval arrays, so set ops, bulk construction and equality
+   were O(n·m) values_equal scans. When every element involved is a
    "simple" scalar — numeric, str, char, bytes, bool, or none, the kinds
    whose values_equal class never crosses into container kinds — an
-   open-addressing hash gives identical membership answers in O(n+m).
+   open-addressing hash gives identical membership answers in O(n).
    Any complex element (list/tuple/view/dict/set/range/result/other)
-   falls back to the quadratic scan below. The hash is only a filter:
+   keeps the linear values_equal scans. The hash is only a filter:
    probes still compare with aval_eq_fast (== values_equal), so equal
    values always land in the same chain by construction of aval_hash. */
-
-typedef struct {
-    aval *keys;
-    unsigned char *occ;
-    uint64_t mask;   /* capacity - 1 (capacity is a power of two) */
-} ASetHash;
 
 /* a_mix64 (splitmix64 finalizer) and a_fnv1a live in
    a_runtime_internal.h. */
@@ -402,14 +335,14 @@ static int aval_simple(aval v) {
     }
 }
 
-static int arr_all_simple(AArr *a) {
-    if (arr_packed(a)) return 0;   /* defensive: set-op inputs are never packed */
+int arr_all_simple(AArr *a) {
+    if (arr_packed(a) || arr_boolb(a)) return 0;   /* set-op inputs are never packed/boolb */
     for (uint64_t i = 0; i < a->h.len; ++i)
         if (!aval_simple(a->items[i])) return 0;
     return 1;
 }
 
-static void sethash_init(ASetHash *h, uint64_t want) {
+void sethash_init(ASetHash *h, uint64_t want) {
     uint64_t cap = 16;
     while (cap < want * 2) cap <<= 1;
     h->keys = (aval *)xmalloc((size_t)cap * sizeof(aval));
@@ -418,14 +351,14 @@ static void sethash_init(ASetHash *h, uint64_t want) {
     h->mask = cap - 1;
 }
 
-static void sethash_free(ASetHash *h) {
+void sethash_free(ASetHash *h) {
     free(h->keys);
     free(h->occ);
 }
 
 /* Returns 1 when v was not present (and inserts it); 0 when an equal
    element was already stored. */
-static int sethash_add(ASetHash *h, aval v) {
+int sethash_add(ASetHash *h, aval v) {
     uint64_t i = aval_hash(v) & h->mask;
     while (h->occ[i]) {
         if (aval_eq_fast(h->keys[i], v)) return 0;
@@ -436,7 +369,7 @@ static int sethash_add(ASetHash *h, aval v) {
     return 1;
 }
 
-static int sethash_contains(const ASetHash *h, aval v) {
+int sethash_contains(const ASetHash *h, aval v) {
     uint64_t i = aval_hash(v) & h->mask;
     while (h->occ[i]) {
         if (aval_eq_fast(h->keys[i], v)) return 1;
@@ -445,8 +378,31 @@ static int sethash_contains(const ASetHash *h, aval v) {
     return 0;
 }
 
-static void sethash_fill(ASetHash *h, AArr *a) {
+void sethash_fill(ASetHash *h, AArr *a) {
     for (uint64_t i = 0; i < a->h.len; ++i) sethash_add(h, a->items[i]);
+}
+
+void set_add_bulk(AArr *set, const aval *items, uint64_t n) {
+    /* Fast path needs every existing member and every new item to be a
+       "simple" scalar; the hash then answers membership exactly like the
+       linear values_equal scan (same contract as method_set_op). Small
+       batches keep the scan: building the table costs more than it saves. */
+    if (set->h.len + n >= 8) {
+        int simple = arr_all_simple(set);
+        for (uint64_t i = 0; simple && i < n; ++i)
+            simple = aval_simple(items[i]);
+        if (simple) {
+            ASetHash h;
+            sethash_init(&h, set->h.len + n);
+            sethash_fill(&h, set);
+            for (uint64_t i = 0; i < n; ++i)
+                if (sethash_add(&h, items[i])) arr_push(set, items[i]);
+            sethash_free(&h);
+            return;
+        }
+    }
+    for (uint64_t i = 0; i < n; ++i)
+        if (!set_contains(set, items[i])) arr_push(set, items[i]);
 }
 
 /* Quadratic fallback shared by method_set_op/method_subset: identical

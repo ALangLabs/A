@@ -71,6 +71,13 @@ aval bi_unsafe_set(uint64_t n, aval *argv) {
     if (o && (o->type == T_LIST || o->type == T_TUPLE)) {
         AArr *a = (AArr *)o;
         if (i < 0 || (uint64_t)i >= a->h.len) panicf("unsafe.set: index out of bounds");
+        if (arr_boolb(a)) {
+            if (argv[2] == A_TRUE || argv[2] == A_FALSE) {
+                ((uint8_t *)a->iitems)[i] = (argv[2] == A_TRUE) ? 1 : 0;
+                return A_NONE;
+            }
+            arr_ensure_aval(a);
+        }
         if (arr_packed(a)) {
             if (is_int_val(argv[2])) {
                 a->iitems[i] = int_val_full(argv[2]);

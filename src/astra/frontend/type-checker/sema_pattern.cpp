@@ -188,10 +188,7 @@ void Sema::checkPattern(Pattern& pattern, TypePtr subjectType, std::vector<Patte
                   "Bind each payload field, or use '_' for fields you do not need.");
       return;
     }
-    std::unordered_map<TypePtr, TypePtr> mapping;
-    for (std::size_t i = 0; i < info.typeParamVars.size() && i < subject->params.size(); ++i) {
-      mapping[info.typeParamVars[i]] = subject->params[i];
-    }
+    auto mapping = typeParamMapping(info.typeParamVars, subject->params);
     pattern.variantFields.clear();
     for (const auto& field : variant->fields) pattern.variantFields.push_back(field.first);
     for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
@@ -488,11 +485,10 @@ TypePtr Sema::requireNumeric(TypePtr type, Span span, const std::string& what) {
   return typeError();
 }
 
-bool Sema::checkCompoundOp(const std::string& op, TypePtr targetType, Span span) {
-      (void)op; (void)span;
-      TypePtr type = resolveType(targetType);
-      if (type->kind == TypeKind::Var) { constrainVar(targetType, Constraint::Numeric); return true; }
-      return true;
+void Sema::checkCompoundOp(TypePtr targetType) {
+      if (resolveType(targetType)->kind == TypeKind::Var) {
+        constrainVar(targetType, Constraint::Numeric);
+      }
     }
 
     void Sema::reportMismatch(TypePtr actual, TypePtr expected, Span span,

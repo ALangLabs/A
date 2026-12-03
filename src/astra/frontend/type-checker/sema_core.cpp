@@ -186,7 +186,6 @@ TypePtr Sema::moduleMemberType(const ModuleAlias& alias, const std::string& memb
 
 TypePtr Sema::moduleMemberCall(const ModuleAlias& alias, const std::string& member,
                                CallExpr& call) {
-  (void)member;
   if (alias.python) {
     for (auto& arg : call.args) inferExpr(*arg.value);
     auto t=std::make_shared<Type>(); t->kind=TypeKind::Var; t->allowUnresolved=true; return t;
@@ -335,8 +334,6 @@ bool Sema::unify(TypePtr a, TypePtr b) {
 
   if (a->kind == TypeKind::Var && b->kind == TypeKind::Var) {
     if (a->varId == b->varId) return true;
-    Constraint merged = a->constraint;
-    bool conflict = false;
     auto merge = [&](Constraint x, Constraint y) {
       if (x == Constraint::None) return y;
       if (y == Constraint::None) return x;
@@ -345,9 +342,7 @@ bool Sema::unify(TypePtr a, TypePtr b) {
       if (y == Constraint::Numeric) return x;
       return Constraint::Numeric;
     };
-    merged = merge(a->constraint, b->constraint);
-    if (conflict) return false;
-    b->constraint = merged;
+    b->constraint = merge(a->constraint, b->constraint);
     b->allowDefault = a->allowDefault || b->allowDefault;
     b->allowUnresolved = a->allowUnresolved || b->allowUnresolved;
     a->link = b;

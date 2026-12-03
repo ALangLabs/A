@@ -95,19 +95,41 @@ TypePtr Sema::checkBuiltinCall(const std::string& name, CallExpr& call) {
     }
   }
 
+  // Module-prefixed builtins route straight to their handler; unprefixed
+  // names (and prefix misses) fall through to the generic handlers. Each
+  // handler returns nullptr for names it does not own, preserving the
+  // original first-match order below.
+  if (name.rfind("json_", 0) == 0 || name.rfind("binary_", 0) == 0) {
+    if (TypePtr result = checkBuiltinJson(name, call)) return result;
+  } else if (name.rfind("net_", 0) == 0) {
+    if (TypePtr result = checkBuiltinNet(name, call)) return result;
+  } else if (name.rfind("kernels_", 0) == 0) {
+    if (TypePtr result = checkBuiltinKernels(name, call)) return result;
+  } else if (name.rfind("testing_", 0) == 0) {
+    if (TypePtr result = checkBuiltinTesting(name, call)) return result;
+  } else if (name.rfind("log_", 0) == 0) {
+    if (TypePtr result = checkBuiltinLog(name, call)) return result;
+  } else if (name.rfind("metrics_", 0) == 0) {
+    if (TypePtr result = checkBuiltinMetrics(name, call)) return result;
+  } else if (name.rfind("trace_", 0) == 0) {
+    if (TypePtr result = checkBuiltinTrace(name, call)) return result;
+  } else if (name.rfind("os_", 0) == 0 || name.rfind("terminal_", 0) == 0 ||
+             name.rfind("env_", 0) == 0 || name.rfind("repl_", 0) == 0 ||
+             name.rfind("fib_", 0) == 0) {
+    if (TypePtr result = checkBuiltinSystem(name, call)) return result;
+  } else if (name.rfind("linalg_", 0) == 0 || name.rfind("arena_", 0) == 0 ||
+             name.rfind("unsafe_", 0) == 0 || name.rfind("math_", 0) == 0) {
+    if (TypePtr result = checkBuiltinMemory(name, call)) return result;
+  } else if (name.rfind("py_", 0) == 0) {
+    if (TypePtr result = checkBuiltinValues(name, call)) return result;
+  }
+
   if (TypePtr result = checkBuiltinValues(name, call)) return result;
   if (TypePtr result = checkBuiltinIo(name, call)) return result;
   if (TypePtr result = checkBuiltinMemory(name, call)) return result;
   if (TypePtr result = checkBuiltinNumeric(name, call)) return result;
   if (TypePtr result = checkBuiltinSystem(name, call)) return result;
   if (TypePtr result = checkBuiltinCollections(name, call)) return result;
-  if (TypePtr result = checkBuiltinJson(name, call)) return result;
-  if (TypePtr result = checkBuiltinTesting(name, call)) return result;
-  if (TypePtr result = checkBuiltinLog(name, call)) return result;
-  if (TypePtr result = checkBuiltinMetrics(name, call)) return result;
-  if (TypePtr result = checkBuiltinTrace(name, call)) return result;
-  if (TypePtr result = checkBuiltinNet(name, call)) return result;
-  if (TypePtr result = checkBuiltinKernels(name, call)) return result;
 
   return typeError();
 }

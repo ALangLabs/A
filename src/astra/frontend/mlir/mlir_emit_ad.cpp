@@ -39,7 +39,6 @@
 #include <map>
 #include <cctype>
 #include <memory>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -76,6 +75,15 @@ struct MlBinding {
   // scalar type of the unboxed value stored in the slot ("i64"/"f64"/"i1");
   // only produced when A_MLIR_TYPED=1 and Sema proves a scalar binding.
   std::string type = "aval";
+  // Top-level global shadow (A_MLIR_TYPED only): when shadowSym is
+  // non-empty, `slot` caches the typed value and `avalSlot` the boxed aval
+  // word of the module global `shadowSym`. Stores keep both slots in sync;
+  // the authoritative global is only rewritten at observation points
+  // (flushShadows: scope pops, function ends, and calls that can run A
+  // code). The slots stay valid because globals in globalWriteSyms_ are
+  // never shadowed — only A code can write A globals.
+  std::string shadowSym;
+  std::string avalSlot;
 };
 
 // Typed scalar SSA value produced by evalExprT (A_MLIR_TYPED=1 only).
@@ -153,6 +161,7 @@ class MlirDialectEmitter {
     emitDecls();
     emitGlobals();
     resolveImpls();
+    collectGlobalWrites();
     emitFunctions();
     emitStructCtors();
     emitMainBody();
@@ -189,7 +198,15 @@ class MlirDialectEmitter {
     error_ = &error;
     collectTopLevel();
     emitModuleOpen();
+    // Per-module units parse standalone (package.cpp parseMlirText), so they
+    // need the same runtime/intrinsic decls run() emits — llvm.call
+    // @llvm.*.with.overflow.* callees are invisible to the @ident scan in
+    // emitModuleDecls (dotted names), and the .ambc consumer only
+    // re-declares kRuntimeSigs, not the kAdExtraSigs intrinsics. Duplicate
+    // decls are removed by dedupLlvmFuncOps at merge time.
+    emitDecls();
     resolveImpls();
+    collectGlobalWrites();
     emitGlobals();
     emitFunctions();
     emitStructCtors();
@@ -338,6 +355,17 @@ class MlirDialectEmitter {
   // bindings rebind freely, so `x = 5; x = "s"` must stay aval).
   std::unordered_map<std::string, int> assignKindMask_;
   bool assignScanPending_ = false;
+  // Top-level global shadows (typed_ only): a scalar module global cached in
+  // a typed stack slot while top-level statements run. globalWriteSyms_
+  // holds every global symbol any function body may write (collected once
+  // per run by collectGlobalWrites); a global in that set is never shadowed.
+  // Only A code can write A globals — C builtins and Python interop have no
+  // handle to the global table — so a shadowed global's slot stays in sync
+  // with its write-through global for the scope's whole lifetime.
+  std::unordered_set<std::string> globalWriteSyms_;
+  // names written by functions whose module id is unknown: block shadowing
+  // by name everywhere (conservative).
+  std::unordered_set<std::string> globalWriteNamesAny_;
   // Typed-call ABI: eligible fns emit a `__a_tc_<cname>` core taking/returning
   // raw scalars plus a boxed-ABI thunk under `<cname>`. inTypedCore_ marks
   // body emission inside a core (typed returns, no argv params).
@@ -471,7 +499,19 @@ class MlirDialectEmitter {
   }
 
   // all-i64 args -> i64 result
+  // runtime symbols that can execute A code (fn values, builtins with
+  // callbacks, methods, fibers): their callees read module globals
+  // directly, so active top-level shadows must flush first. C-only helpers
+  // (arith, containers, attr/index on structs, python interop) cannot see
+  // A globals and need no flush.
+  static bool callRunsACode(const std::string& s) {
+    return s == "a_call" || s == "a_bi_call" || s == "a_builtin" ||
+           s == "a_method" || s == "a_call_method" ||
+           s == "a_fib_spawn" || s == "a_fib_spawn_handle" ||
+           s == "a_fnon_call";
+  }
   std::string callI64(const std::string& sym, const std::vector<std::string>& args) {
+    if (callRunsACode(sym)) flushShadows();
     std::string r = nv();
     std::string s = "  " + r + " = a.runtime.call \"" + sym + "\"(";
     std::string tys;
@@ -488,6 +528,7 @@ class MlirDialectEmitter {
   // typed args -> i64 result
   std::string callI64T(const std::string& sym,
                        const std::vector<std::pair<std::string, std::string>>& args) {
+    if (callRunsACode(sym)) flushShadows();
     std::string r = nv();
     std::string s = "  " + r + " = a.runtime.call \"" + sym + "\"(";
     std::string tys;
@@ -504,6 +545,7 @@ class MlirDialectEmitter {
   // typed args -> i32 result
   std::string callI32T(const std::string& sym,
                        const std::vector<std::pair<std::string, std::string>>& args) {
+    if (callRunsACode(sym)) flushShadows();
     std::string r = nv();
     std::string s = "  " + r + " = a.runtime.call \"" + sym + "\"(";
     std::string tys;
@@ -532,6 +574,7 @@ class MlirDialectEmitter {
     store(gepIdx(av, c64(0)), c64((std::int64_t)kAvalTag | 0x2));  // A_NONE env
     for (int i = 0; i < (int)args.size(); ++i)
       store(gepIdx(av, c64(i + 1)), args[i]);
+    flushShadows();  // user fn reads globals directly
     std::string r = nv();
     fn_ << "  " << r << " = llvm.call @" << cname << "(" << av
         << ") : (!llvm.ptr) -> i64\n";
@@ -569,7 +612,24 @@ class MlirDialectEmitter {
       f.erase(std::remove_if(f.begin(), f.end(),
           [&](const std::pair<std::string,std::string>& r){ return r.first == slot; }), f.end());
   }
+  // pop a top-level module scope without dropping "g:" global-drop records
+  // early: they must live until __a_main_body's emitAllDrops, exactly as if
+  // the module boundary hadn't introduced a scope.
+  void popModuleScope() {
+    if (dropStack_.size() >= 2) {
+      auto& top = dropStack_.back();
+      auto& parent = dropStack_[dropStack_.size() - 2];
+      for (auto it = top.begin(); it != top.end();) {
+        if (it->first.rfind("g:", 0) == 0) {
+          parent.push_back(*it);
+          it = top.erase(it);
+        } else ++it;
+      }
+    }
+    popScope();
+  }
   void popScope() {
+    flushScopeShadows();  // dying shadows must reach their globals
     if (!dropStack_.empty()) {
       auto& dr = dropStack_.back();
       for (auto it = dr.rbegin(); it != dr.rend(); ++it)
@@ -581,6 +641,7 @@ class MlirDialectEmitter {
   }
   // drops for all live frames (return paths)
   void emitAllDrops() {
+    flushShadows();  // deferred assigns may have updated shadow slots
     for (auto fi = dropStack_.rbegin(); fi != dropStack_.rend(); ++fi)
       for (auto it = fi->rbegin(); it != fi->rend(); ++it)
         emitDropAt(it->first, it->second);
@@ -616,6 +677,12 @@ class MlirDialectEmitter {
   // loaded unboxed then re-boxed (boxToAval), so every existing aval
   // consumer stays correct.
   std::string bindingValue(const std::string& name, bool& isGlobal) {
+    // shadowed global: the aval slot already holds the boxed word — skip
+    // the typed load + re-box round-trip.
+    if (MlBinding* b = lookup(name); b && !b->avalSlot.empty()) {
+      isGlobal = false;
+      return load(b->avalSlot);
+    }
     TypedVal tv = bindingValueT(name, isGlobal);
     return tv.kind == "aval" ? tv.name : boxToAval(tv);
   }
@@ -624,7 +691,11 @@ class MlirDialectEmitter {
   // the dynamic type).
   void storeBinding(const std::string& name, const std::string& val) {
     if (MlBinding* b = lookup(name)) {
-      if (b->type != "aval") { storeTypedFromAval(*b, val); return; }
+      if (b->type != "aval") {
+        storeTypedFromAval(*b, val);
+        if (!b->avalSlot.empty()) store(b->avalSlot, val);
+        return;
+      }
       store(b->slot, val);
       return;
     }
@@ -645,6 +716,160 @@ class MlirDialectEmitter {
       fn_ << "  " << r << " = llvm.mlir.addressof @" << sym << " : !llvm.ptr\n";
       store(r, val);
     }
+  }
+
+  // ---- top-level global shadows ----------------------------------------------
+  // A scalar global written only by top-level statements can be cached in a
+  // typed stack slot for the duration of its module's top-level code: every
+  // store writes through to the authoritative global (functions and other
+  // modules keep reading it), and reads use the unboxed slot. The slot is
+  // reloaded from the global whenever an intervening call may have run user
+  // code that could have written it (epoch check).
+
+  // write the authoritative aval global backing a shadow binding
+  void storeShadowGlobal(const MlBinding& b, const std::string& aval) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.mlir.addressof @" << b.shadowSym
+        << " : !llvm.ptr\n";
+    store(r, aval);
+  }
+  // push every active shadow's current aval into its authoritative global.
+  // Required before any call that can execute A code (callees read globals
+  // directly, bypassing the slots) and at function exits. Inside function
+  // bodies no binding carries shadowSym, so this emits nothing.
+  void flushShadows() {
+    for (auto& scope : scopes_)
+      for (auto& kv : scope) {
+        MlBinding& b = kv.second;
+        if (b.shadowSym.empty()) continue;
+        storeShadowGlobal(b, load(b.avalSlot));
+      }
+  }
+  // scope-pop variant: only shadows declared in the scope being destroyed
+  // need flushing — outer shadows stay alive and are flushed at their own
+  // observation points, so loop bodies don't pay a flush per iteration.
+  void flushScopeShadows() {
+    if (scopes_.empty()) return;
+    for (auto& kv : scopes_.back()) {
+      MlBinding& b = kv.second;
+      if (!b.shadowSym.empty())
+        storeShadowGlobal(b, load(b.avalSlot));
+    }
+  }
+  // a `mod.name = v` store wrote global `gsym` directly, bypassing
+  // storeBinding: resync any active shadow slots caching it.
+  void resyncShadowGlobal(const std::string& gsym, const std::string& aval) {
+    for (auto& scope : scopes_)
+      for (auto& kv : scope) {
+        MlBinding& b = kv.second;
+        if (b.shadowSym != gsym) continue;
+        storeTypedFromAval(b, aval);
+        store(b.avalSlot, aval);
+      }
+  }
+  // create a typed shadow for a top-level scalar global. Returns true when
+  // the binding was installed (typed + aval slots seeded, global primed).
+  bool tryShadowBind(const std::string& name, const TypedVal& tv) {
+    if (!typed_ || tv.kind == "aval" || !canTypeBind(name, tv.kind)) return false;
+    if (!inTopLevelStmts()) return false;
+    std::string gsym = globalSymFor(name);
+    if (gsym.empty()) {
+      auto g = globals_.find(name);
+      if (g != globals_.end()) gsym = g->second;
+    }
+    if (gsym.empty() || globalWriteSyms_.count(gsym) ||
+        globalWriteNamesAny_.count(name)) return false;
+    MlBinding b;
+    b.type = tv.kind;
+    b.shadowSym = gsym;
+    b.avalSlot = allocaI64();
+    if (tv.kind == "f64") b.slot = allocaF64();
+    else b.slot = allocaI64();
+    storeTypedVal(b, tv);
+    std::string av = boxToAval(tv);
+    store(b.avalSlot, av);
+    storeShadowGlobal(b, av);  // prime the global for pre-flush observers
+    scopes_.back()[name] = b;
+    return true;
+  }
+  bool inTopLevelStmts() const {
+    return !inUserFn_ && !inFnBody_ && !inEntryBody_ && !entryBodyMode_;
+  }
+
+  // ---- global write scan -------------------------------------------------------
+  // Record every global symbol a function body may write, so top-level
+  // shadows never cache a global that functions can mutate. Mirrors the
+  // storeBinding/global-field-store resolution: bare `x = v` in module M's
+  // fn writes M's {M,x} global (auto-vivified when absent); `mod.x = v`
+  // writes the resolved module member global.
+  void noteWriteName(const std::string& name, int modId) {
+    if (modId < 0) { globalWriteNamesAny_.insert(name); return; }
+    std::string sym;
+    auto mg = moduleGlobals_.find({modId, name});
+    sym = mg != moduleGlobals_.end() ? mg->second
+          : "__a_g_" + std::to_string(modId) + "_" + name;
+    globalWriteSyms_.insert(sym);
+  }
+  void scanWriteTarget(const Expr& t, int modId) {
+    if (t.kind == ExprKind::Ident) {
+      noteWriteName(static_cast<const IdentExpr&>(t).name, modId);
+    } else if (t.kind == ExprKind::Field) {
+      const FieldExpr& fx = static_cast<const FieldExpr&>(t);
+      if (fx.object->kind == ExprKind::Ident) {
+        auto ma = aModuleAliases_.find(
+            static_cast<const IdentExpr&>(*fx.object).name);
+        if (ma != aModuleAliases_.end()) {
+          std::string gsym = moduleGlobalSym(ma->second, fx.field);
+          if (!gsym.empty()) globalWriteSyms_.insert(gsym);
+        }
+      }
+    }
+    // Index targets mutate objects, not globals — nothing to record.
+  }
+  void scanStmtWrites(const Stmt& s, int modId) {
+    switch (s.kind) {
+      case StmtKind::Assign: {
+        const AssignStmt& as = static_cast<const AssignStmt&>(s);
+        scanWriteTarget(*as.target, modId);
+        break;
+      }
+      case StmtKind::If: {
+        const IfStmt& is = static_cast<const IfStmt&>(s);
+        for (const auto& br : is.branches) scanWritesIn(br.body, modId);
+        scanWritesIn(is.elseBody, modId);
+        break;
+      }
+      case StmtKind::While:
+        scanWritesIn(static_cast<const WhileStmt&>(s).body, modId); break;
+      case StmtKind::DoWhile:
+        scanWritesIn(static_cast<const DoWhileStmt&>(s).body, modId); break;
+      case StmtKind::For:
+        scanWritesIn(static_cast<const ForStmt&>(s).body, modId); break;
+      case StmtKind::Loop:
+        scanWritesIn(static_cast<const LoopStmt&>(s).body, modId); break;
+      case StmtKind::Defer: {
+        const DeferStmt& ds = static_cast<const DeferStmt&>(s);
+        if (ds.body) scanStmtWrites(*ds.body, modId);
+        break;
+      }
+      default: break;
+    }
+  }
+  void scanWritesIn(const std::vector<StmtPtr>& stmts, int modId) {
+    for (const StmtPtr& s : stmts) if (s) scanStmtWrites(*s, modId);
+  }
+  void collectGlobalWrites() {
+    globalWriteSyms_.clear();
+    for (const auto& p : fnDecls_) {
+      if (p.first && !p.first->body.empty())
+        scanWritesIn(p.first->body, p.first->moduleId);
+    }
+    for (const auto& p : methodFns_) {
+      if (p.first && !p.first->body.empty())
+        scanWritesIn(p.first->body, p.first->moduleId);
+    }
+    if (entry_ && !entry_->body.empty())
+      scanWritesIn(entry_->body, entry_->moduleId);
   }
 
   // ---- module/function collection ----------------------------------------------
@@ -962,7 +1187,8 @@ class MlirDialectEmitter {
     assignKindMask_.clear();
     // nullPtr uses a function-local cache; reset by scoping it per call site
     pushScope();
-    fn_ << "llvm.func @" << sym << "(%argv: !llvm.ptr) -> i64 {\n";
+    { const std::string ia = inlinePassthrough(fn ? fn->inlineHint : FnDecl::InlineHint::Default);
+      fn_ << "llvm.func @" << sym << "(%argv: !llvm.ptr) -> i64" << (ia.empty() ? "" : (" attributes {" + ia + "}")) << " {\n"; }
     // Run the assign-kind scan before binding params so canTypeBind sees
     // reassignments of annotated params (scan is idempotent; emitStatements
     // re-runs it on the same body).
@@ -1030,6 +1256,453 @@ class MlirDialectEmitter {
     for (auto it = pendingDefers_.rbegin(); it != pendingDefers_.rend(); ++it)
       emitStmt(**it);
   }
+  // ---- inlined frame tracking --------------------------------------------
+  // a_frame_push/a_frame_pop cost two extern calls per invocation — the
+  // dominant overhead on call-heavy code (fib: ~2/3 of runtime). The fast
+  // path is emitted inline against the runtime's TLS frame globals; only
+  // the cold paths (stack-guard check, frame-array growth, region leave)
+  // remain runtime calls. Requires A_RT_TLS == __thread, i.e. the system-C
+  // runtime build (A_PAR_REAL) used on every supported host.
+  bool frameTLSDecls_ = false;
+  void emitFrameTLSDecls() {
+#if !defined(_WIN32)
+    if (frameTLSDecls_) return;
+    frameTLSDecls_ = true;
+    pre_ << "  llvm.mlir.global external thread_local @g_frames() "
+            "{addr_space = 0 : i32} : !llvm.ptr<0>\n"
+         << "  llvm.mlir.global external thread_local @g_nframes() "
+            "{addr_space = 0 : i32} : i64\n"
+         << "  llvm.mlir.global external thread_local @g_capframes() "
+            "{addr_space = 0 : i32} : i64\n"
+         << "  llvm.mlir.global external thread_local @a_region_frame_depth() "
+            "{addr_space = 0 : i32} : i32\n";
+#if defined(__linux__) && !defined(_WIN32)
+    // Stack-guard fast-path state — exists only in the Linux runtime build
+    // (core_util.c gates g_stack_lo/g_stack_have_bounds the same way).
+    pre_ << "  llvm.mlir.global external thread_local @g_stack_lo() "
+            "{addr_space = 0 : i32} : !llvm.ptr<0>\n"
+         << "  llvm.mlir.global external thread_local @g_stack_have_bounds() "
+            "{addr_space = 0 : i32} : i32\n"
+         << "  llvm.mlir.global external thread_local @g_stack_guard_init() "
+            "{addr_space = 0 : i32} : i32\n"
+         << "  llvm.mlir.global external thread_local @a_fib_current() "
+            "{addr_space = 0 : i32} : !llvm.ptr<0>\n";
+#endif
+#endif
+  }
+  std::string tlsAddr(const char* sym) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.mlir.addressof @" << sym << " : !llvm.ptr\n";
+    return r;
+  }
+  std::string tlsLoad(const char* sym, const char* ty) {
+    std::string a = tlsAddr(sym), r = nv();
+    fn_ << "  " << r << " = llvm.load " << a << " : !llvm.ptr -> " << ty << "\n";
+    return r;
+  }
+  std::string tlsLoadAt(const std::string& p, const char* ty) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.load " << p << " : !llvm.ptr -> " << ty << "\n";
+    return r;
+  }
+  void tlsStore(const char* sym, const char* ty, const std::string& v) {
+    std::string a = tlsAddr(sym);
+    fn_ << "  llvm.store " << v << ", " << a << " : " << ty << ", !llvm.ptr\n";
+  }
+  // GEP at a constant byte offset into the AFrame record (i8 elements).
+  std::string frameField(const std::string& base, int off) {
+    if (off == 0) return base;
+    std::string r = nv(), c = nv();
+    fn_ << "  " << c << " = llvm.mlir.constant(" << off << " : i64) : i64\n";
+    fn_ << "  " << r << " = llvm.getelementptr " << base << "[" << c
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    return r;
+  }
+
+  // ---- fast list/tuple indexing -------------------------------------------
+  // x[i] / x[i] = v on aval values: an inline-int index into a T_LIST/T_TUPLE
+  // object with in-bounds index hits items[]/iitems[] directly; every other
+  // shape falls back to a_getitem/a_setitem so errors, promotions, views,
+  // dicts, strings and region barriers stay identical. Packed int arrays
+  // (ARR_F_PACKED) store raw int64 — no aval decode, no GC barrier needed.
+  // AArr/AObj layout (a_runtime_internal.h): type@0 i32, len@4 u32,
+  // items@16 ptr, iitems@24 ptr, flags@32 i32 (ARR_F_PACKED=1, _F64=4).
+  std::string i64c(uint64_t v) { return c64((std::int64_t)v); }
+  std::string ld(const std::string& p, const char* ty) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.load " << p << " : !llvm.ptr -> " << ty << "\n";
+    return r;
+  }
+  void st(const std::string& p, const char* ty, const std::string& v) {
+    fn_ << "  llvm.store " << v << ", " << p << " : " << ty << ", !llvm.ptr\n";
+  }
+  // byte-offset field pointer into a heap object (i8 elements)
+  std::string objField(const std::string& op, int off) {
+    if (off == 0) return op;
+    std::string r = nv(), cc = nv();
+    fn_ << "  " << cc << " = llvm.mlir.constant(" << off << " : i64) : i64\n";
+    fn_ << "  " << r << " = llvm.getelementptr " << op << "[" << cc
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    return r;
+  }
+  // element pointer: base + idx*8 (i64 elements)
+  std::string elemPtr(const std::string& base, const std::string& idx) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.getelementptr " << base << "[" << idx
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i64\n";
+    return r;
+  }
+  // decode a tagged inline-int aval to i64 (mirrors a_int_val)
+  std::string decodeInlineInt(const std::string& v) {
+    std::string pm = i64c(0x0000FFFFFFFFFFFFULL), one = i64c(1);
+    std::string pay = nv(), sh = nv(), sgn = nv(), isneg = nv();
+    std::string ext = i64c(0xFFFF800000000000ULL), orr = nv();
+    fn_ << "  " << pay << " = llvm.and " << v << ", " << pm << " : i64\n";
+    fn_ << "  " << sh << " = llvm.lshr " << pay << ", " << one << " : i64\n";
+    std::string l46 = i64c(1ULL << 46);
+    fn_ << "  " << sgn << " = llvm.and " << sh << ", " << l46 << " : i64\n";
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    fn_ << "  " << isneg << " = llvm.icmp \"ne\" " << sgn << ", " << z
+        << " : i64\n";
+    std::string zext = nv();
+    fn_ << "  " << zext << " = llvm.select " << isneg << ", " << ext << ", "
+        << z << " : i1, i64\n";
+    fn_ << "  " << orr << " = llvm.or " << sh << ", " << zext << " : i64\n";
+    return orr;
+  }
+  // a_is_int(v): tagged && payload bit0 — emits the i1
+  std::string isInlineInt(const std::string& v) {
+    std::string tag = i64c((uint64_t)kAvalTag), one = i64c(1);
+    std::string t = nv(), b = nv(), r = nv();
+    fn_ << "  " << t << " = llvm.and " << v << ", " << tag << " : i64\n";
+    fn_ << "  " << b << " = llvm.icmp \"eq\" " << t << ", " << tag << " : i64\n";
+    fn_ << "  " << r << " = llvm.and " << v << ", " << one << " : i64\n";
+    std::string b1 = nv(), z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    fn_ << "  " << b1 << " = llvm.icmp \"ne\" " << r << ", " << z << " : i64\n";
+    std::string rr = nv();
+    fn_ << "  " << rr << " = llvm.and " << b << ", " << b1 << " : i1\n";
+    return rr;
+  }
+  // a_is_ptr(v): tagged && low nibble 0 && payload != 0
+  std::string isPtrAval(const std::string& v) {
+    std::string tag = i64c((uint64_t)kAvalTag), nib = i64c(0xF), pm =
+        i64c(0x0000FFFFFFFFFFFFULL);
+    std::string t = nv(), pay = nv(), nb = nv(), pz = nv();
+    fn_ << "  " << t << " = llvm.and " << v << ", " << tag << " : i64\n";
+    std::string be = nv();
+    fn_ << "  " << be << " = llvm.icmp \"eq\" " << t << ", " << tag << " : i64\n";
+    fn_ << "  " << pay << " = llvm.and " << v << ", " << pm << " : i64\n";
+    fn_ << "  " << nb << " = llvm.and " << v << ", " << nib << " : i64\n";
+    std::string zb = nv();
+    fn_ << "  " << zb << " = llvm.mlir.zero : i64\n";
+    std::string nze = nv();
+    fn_ << "  " << nze << " = llvm.icmp \"eq\" " << nb << ", " << zb << " : i64\n";
+    std::string pze = nv();
+    fn_ << "  " << pze << " = llvm.icmp \"ne\" " << pay << ", " << zb
+        << " : i64\n";
+    std::string r1 = nv(), r2 = nv();
+    fn_ << "  " << r1 << " = llvm.and " << be << ", " << nze << " : i1\n";
+    fn_ << "  " << r2 << " = llvm.and " << r1 << ", " << pze << " : i1\n";
+    return r2;
+  }
+  // aval -> heap object pointer (payload), assumes isPtrAval held
+  std::string avalPayload(const std::string& v) {
+    std::string pm = i64c(0x0000FFFFFFFFFFFFULL), r = nv();
+    fn_ << "  " << r << " = llvm.and " << v << ", " << pm << " : i64\n";
+    std::string rp = nv();
+    fn_ << "  " << rp << " = llvm.inttoptr " << r << " : i64 to !llvm.ptr\n";
+    return rp;
+  }
+
+  // Fast getitem: returns the result aval via the trailing ^DONE(%r) block
+  // arg. Slow shapes tail-call a_getitem from ^SLOW.
+  std::string emitIndexGet(const std::string& obj, const std::string& idx) {
+    std::string rdone = nv();
+    std::string lslow = nl(), ldone = nl();
+    // B0: idx must be an inline int
+    std::string ii = isInlineInt(idx);
+    std::string g1 = nl(), g2 = nl(), g3 = nl();
+    fn_ << "  llvm.cond_br " << ii << ", ^" << g1 << ", ^" << lslow << "\n";
+    fn_ << "^" << g1 << ":\n";
+    // B1: obj must be a heap pointer
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << g2 << ", ^" << lslow << "\n";
+    fn_ << "^" << g2 << ":\n";
+    std::string op = avalPayload(obj);
+    // type @0 i32 must be T_LIST(2) or T_TUPLE(3)
+    std::string tp = objField(op, 0);
+    std::string ty = ld(tp, "i32");
+    std::string c2 = nv(), c3 = nv(), e2 = nv(), e3 = nv(), islt = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    fn_ << "  " << c3 << " = llvm.mlir.constant(3 : i32) : i32\n";
+    fn_ << "  " << e2 << " = llvm.icmp \"eq\" " << ty << ", " << c2 << " : i32\n";
+    fn_ << "  " << e3 << " = llvm.icmp \"eq\" " << ty << ", " << c3 << " : i32\n";
+    fn_ << "  " << islt << " = llvm.or " << e2 << ", " << e3 << " : i1\n";
+    fn_ << "  llvm.cond_br " << islt << ", ^" << g3 << ", ^" << lslow << "\n";
+    fn_ << "^" << g3 << ":\n";
+    // len @4 u32 -> i64
+    std::string lp = objField(op, 4);
+    std::string len32 = ld(lp, "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    // decode + normalize index
+    std::string iv = decodeInlineInt(idx);
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv << ", " << z
+        << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ", "
+        << iv << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z
+        << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len
+        << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lget4 = nl(), ig = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm
+        << " : i64), ^" << lslow << "\n";
+    fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
+    // flags @32 i32: packed = flags & 1
+    std::string fl = objField(op, 32);
+    std::string flv = ld(fl, "i32");
+    std::string fone = nv(), fz = nv(), fpk = nv();
+    fn_ << "  " << fone << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << fpk << " = llvm.and " << flv << ", " << fone << " : i32\n";
+    std::string fpkb = nv();
+    fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
+        << " : i32\n";
+    std::string lpk = nl(), lunp = nl(), ipk = nv(), iup = nv();
+    fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << ig
+        << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+    // packed: iitems @24 -> i64 elem -> inline-range check -> a_mkint
+    fn_ << "^" << lpk << "(" << ipk << ": i64):\n";
+    {
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, ipk);
+      std::string e = ld(ep, "i64");
+      // in inline range? e + 2^46 <u 2^47
+      std::string l46 = i64c(1ULL << 46), l47 = i64c(1ULL << 47);
+      std::string es = nv(), eok = nv();
+      fn_ << "  " << es << " = llvm.add " << e << ", " << l46 << " : i64\n";
+      fn_ << "  " << eok << " = llvm.icmp \"ult\" " << es << ", " << l47
+          << " : i64\n";
+      std::string lmk = nl(), emk = nv();
+      fn_ << "  llvm.cond_br " << eok << ", ^" << lmk << "(" << e
+          << " : i64), ^" << lslow << "\n";
+      fn_ << "^" << lmk << "(" << emk << ": i64):\n";
+      // a_mkint(e): ((e<<1)|1) & 0xFFFFFFFFFFFF | TAG
+      std::string one = i64c(1), pm = i64c(0x0000FFFFFFFFFFFFULL);
+      std::string sh = nv(), o1 = nv(), pl = nv(), res = nv();
+      fn_ << "  " << sh << " = llvm.shl " << emk << ", " << one << " : i64\n";
+      fn_ << "  " << o1 << " = llvm.or " << sh << ", " << one << " : i64\n";
+      fn_ << "  " << pl << " = llvm.and " << o1 << ", " << pm << " : i64\n";
+      std::string tg = i64c((uint64_t)kAvalTag);
+      fn_ << "  " << res << " = llvm.or " << pl << ", " << tg << " : i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << res << " : i64)\n";
+    }
+    // unpacked: items @16 -> aval elem
+    fn_ << "^" << lunp << "(" << iup << ": i64):\n";
+    {
+      std::string ip = objField(op, 16);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, iup);
+      std::string ev = ld(ep, "i64");
+      fn_ << "  llvm.br ^" << ldone << "(" << ev << " : i64)\n";
+    }
+    // slow: full a_getitem (raises proper errors)
+    fn_ << "^" << lslow << ":\n";
+    {
+      std::string sr = callI64("a_getitem", {obj, idx});
+      fn_ << "  llvm.br ^" << ldone << "(" << sr << " : i64)\n";
+    }
+    fn_ << "^" << ldone << "(" << rdone << ": i64):\n";
+    return rdone;
+  }
+
+  // Fast setitem (result discarded): T_LIST + inline-int index + in-bounds.
+  // Packed arrays accept inline-int values -> raw iitems store. Unpacked
+  // arrays accept any non-pointer value when ARR_F_F64 is clear -> raw
+  // items store (a_region_store no-ops for non-pointers). Everything else —
+  // boxed indices/values, tuples, views, dicts, F64 lists, pointer values
+  // needing the region barrier, packed->mixed promotion — falls back to
+  // a_setitem so semantics stay identical.
+  void emitIndexSet(const std::string& obj, const std::string& idx,
+                    const std::string& val) {
+    std::string lslow = nl(), ldone = nl();
+    std::string l1 = nl(), l2 = nl(), l3 = nl();
+    std::string ii = isInlineInt(idx);
+    fn_ << "  llvm.cond_br " << ii << ", ^" << l1 << ", ^" << lslow << "\n";
+    fn_ << "^" << l1 << ":\n";
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << l2 << ", ^" << lslow << "\n";
+    fn_ << "^" << l2 << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tp = objField(op, 0);
+    std::string ty = ld(tp, "i32");
+    std::string c2 = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    std::string islist = nv();
+    fn_ << "  " << islist << " = llvm.icmp \"eq\" " << ty << ", " << c2
+        << " : i32\n";
+    fn_ << "  llvm.cond_br " << islist << ", ^" << l3 << ", ^" << lslow
+        << "\n";
+    fn_ << "^" << l3 << ":\n";
+    std::string lp = objField(op, 4);
+    std::string len32 = ld(lp, "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    std::string iv = decodeInlineInt(idx);
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv << ", " << z
+        << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ","
+        << " " << iv << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z
+        << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len
+        << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lset4 = nl(), is = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lset4 << "(" << inorm
+        << " : i64), ^" << lslow << "\n";
+    fn_ << "^" << lset4 << "(" << is << ": i64):\n";
+    // flags @32: packed = &1
+    std::string fl = objField(op, 32);
+    std::string flv = ld(fl, "i32");
+    std::string f1 = nv(), fz = nv();
+    fn_ << "  " << f1 << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    std::string fpk = nv();
+    fn_ << "  " << fpk << " = llvm.and " << flv << ", " << f1 << " : i32\n";
+    std::string fpkb = nv();
+    fn_ << "  " << fpkb << " = llvm.icmp \"ne\" " << fpk << ", " << fz
+        << " : i32\n";
+    std::string lpk = nl(), lunp = nl(), isp = nv(), isu = nv();
+    fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << is
+        << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+    // packed: iitems @24 store decoded val (val must be inline int)
+    fn_ << "^" << lpk << "(" << isp << ": i64):\n";
+    {
+      std::string viv = isInlineInt(val);
+      std::string lsv = nl();
+      fn_ << "  llvm.cond_br " << viv << ", ^" << lsv << ", ^"
+          << lslow << "\n";
+      fn_ << "^" << lsv << ":\n";
+      std::string vv = decodeInlineInt(val);
+      std::string ip = objField(op, 24);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, isp);
+      st(ep, "i64", vv);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // unpacked: reject F64 lists and pointer values (region barrier),
+    // else items @16 store val raw.
+    fn_ << "^" << lunp << "(" << isu << ": i64):\n";
+    {
+      // reload flags (same address as before the branch)
+      std::string fl2 = objField(op, 32);
+      std::string fv2 = ld(fl2, "i32");
+      std::string f4b = nv(), fzb = nv();
+      fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
+      fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
+      std::string ff = nv(), ffb = nv();
+      fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
+      fn_ << "  " << ffb << " = llvm.icmp \"ne\" " << ff << ", " << fzb
+          << " : i32\n";
+      std::string vptr = isPtrAval(val);
+      std::string lstor = nl(), lchk = nl();
+      fn_ << "  llvm.cond_br " << ffb << ", ^" << lslow << ", ^" << lchk
+          << "\n";
+      fn_ << "^" << lchk << ":\n";
+      fn_ << "  llvm.cond_br " << vptr << ", ^" << lslow << ", ^" << lstor
+          << "\n";
+      fn_ << "^" << lstor << ":\n";
+      std::string ip = objField(op, 16);
+      std::string ipv = ld(ip, "!llvm.ptr");
+      std::string ep = elemPtr(ipv, isu);
+      st(ep, "i64", val);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    }
+    // slow: full a_setitem (promotion, barriers, errors)
+    fn_ << "^" << lslow << ":\n";
+    callI64("a_setitem", {obj, idx, val});
+    fn_ << "  llvm.br ^" << ldone << "\n";
+    fn_ << "^" << ldone << ":\n";
+  }
+
+  // Stack-overflow guard. Linux fast path is fully inline: SP (approximated
+  // by an alloca address — the frame bottom is the lowest usable SP, so the
+  // check fires conservatively early) compared against g_stack_lo + 128KiB
+  // margin. Uninitialized, in-fiber, no-bounds, and actual-overflow cases
+  // call a_frame_guard, which owns init/probe/fiber logic and raises.
+  void emitFrameGuard() {
+#if defined(__linux__) && !defined(_WIN32)
+    emitFrameTLSDecls();
+    std::string one = nv(), sptr = nv(), sp = nv();
+    fn_ << "  " << one << " = llvm.mlir.constant(1 : i64) : i64\n";
+    fn_ << "  " << sptr << " = llvm.alloca " << one
+        << " x i8 : (i64) -> !llvm.ptr\n";
+    fn_ << "  " << sp << " = llvm.ptrtoint " << sptr
+        << " : !llvm.ptr to i64\n";
+    std::string fib = tlsLoad("a_fib_current", "!llvm.ptr");
+    std::string z64 = nv(), fibi = nv(), isfib = nv();
+    fn_ << "  " << z64 << " = llvm.mlir.constant(0 : i64) : i64\n";
+    fn_ << "  " << fibi << " = llvm.ptrtoint " << fib
+        << " : !llvm.ptr to i64\n";
+    fn_ << "  " << isfib << " = llvm.icmp \"ne\" " << fibi << ", " << z64
+        << " : i64\n";
+    std::string gi = tlsLoad("g_stack_guard_init", "i32");
+    std::string zi = nv(), uninit = nv();
+    fn_ << "  " << zi << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << uninit << " = llvm.icmp \"eq\" " << gi << ", " << zi
+        << " : i32\n";
+    std::string s1 = nv();
+    fn_ << "  " << s1 << " = llvm.or " << isfib << ", " << uninit << " : i1\n";
+    std::string hb = tlsLoad("g_stack_have_bounds", "i32");
+    std::string nob = nv();
+    fn_ << "  " << nob << " = llvm.icmp \"eq\" " << hb << ", " << zi
+        << " : i32\n";
+    std::string slow = nv();
+    fn_ << "  " << slow << " = llvm.or " << s1 << ", " << nob << " : i1\n";
+    std::string lslow = nl(), lfast = nl();
+    fn_ << "  llvm.cond_br " << slow << ", ^" << lslow << ", ^" << lfast
+        << "\n";
+    fn_ << "^" << lslow << ":\n";
+    fn_ << "  a.runtime.call \"a_frame_guard\"() {signature = \"() -> ()\"}"
+           " : () -> ()\n";
+    fn_ << "  llvm.br ^" << lfast << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string lo = tlsLoad("g_stack_lo", "!llvm.ptr");
+    std::string loi = nv(), marg = nv(), lim = nv(), ovf = nv();
+    fn_ << "  " << loi << " = llvm.ptrtoint " << lo
+        << " : !llvm.ptr to i64\n";
+    fn_ << "  " << marg << " = llvm.mlir.constant(131072 : i64) : i64\n";
+    fn_ << "  " << lim << " = llvm.add " << loi << ", " << marg << " : i64\n";
+    fn_ << "  " << ovf << " = llvm.icmp \"ult\" " << sp << ", " << lim
+        << " : i64\n";
+    std::string lovf = nl(), lok = nl();
+    fn_ << "  llvm.cond_br " << ovf << ", ^" << lovf << ", ^" << lok << "\n";
+    fn_ << "^" << lovf << ":\n";
+    fn_ << "  a.runtime.call \"a_frame_guard\"() {signature = \"() -> ()\"}"
+           " : () -> ()\n";
+    fn_ << "  llvm.br ^" << lok << "\n";
+    fn_ << "^" << lok << ":\n";
+#else
+    fn_ << "  a.runtime.call \"a_frame_guard\"() {signature = \"() -> ()\"}"
+           " : () -> ()\n";
+#endif
+  }
   // call-frame tracking for panic tracebacks + stack-overflow detection
   // (mirrors LlvmEmitter::emitFramePush/emitFramePop).
   void emitFramePush() {
@@ -1039,14 +1712,110 @@ class MlirDialectEmitter {
     std::string lp = nv();
     fn_ << "  " << lp << " = llvm.mlir.constant(" << curFnLine_
         << " : i32) : i32\n";
+#if !defined(_WIN32)
+    emitFrameTLSDecls();
+    emitFrameGuard();
+    // Mirrors a_frame_push(): grow on capacity miss, then record
+    // {name,file,line,has_region=0} and bump nframes + region depth.
+    std::string nf = tlsLoad("g_nframes", "i64");
+    std::string cf = tlsLoad("g_capframes", "i64");
+    std::string full = nv();
+    fn_ << "  " << full << " = llvm.icmp \"eq\" " << nf << ", " << cf
+        << " : i64\n";
+    std::string lgrow = nl(), lstore = nl();
+    fn_ << "  llvm.cond_br " << full << ", ^" << lgrow << ", ^" << lstore
+        << "\n";
+    fn_ << "^" << lgrow << ":\n";
+    fn_ << "  a.runtime.call \"a_frame_grow\"() {signature = \"() -> ()\"}"
+           " : () -> ()\n";
+    fn_ << "  llvm.br ^" << lstore << "\n";
+    fn_ << "^" << lstore << ":\n";
+    std::string gf = tlsLoad("g_frames", "!llvm.ptr");
+    std::string c24 = nv(), off = nv(), f = nv();
+    fn_ << "  " << c24 << " = llvm.mlir.constant(24 : i64) : i64\n";
+    fn_ << "  " << off << " = llvm.mul " << nf << ", " << c24 << " : i64\n";
+    fn_ << "  " << f << " = llvm.getelementptr " << gf << "[" << off
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    std::string fn0 = frameField(f, 0), fn8 = frameField(f, 8);
+    std::string fn16 = frameField(f, 16), fn20 = frameField(f, 20);
+    fn_ << "  llvm.store " << np << ", " << fn0
+        << " : !llvm.ptr, !llvm.ptr\n";
+    fn_ << "  llvm.store " << fp << ", " << fn8
+        << " : !llvm.ptr, !llvm.ptr\n";
+    fn_ << "  llvm.store " << lp << ", " << fn16
+        << " : i32, !llvm.ptr\n";
+    std::string hz = nv();
+    fn_ << "  " << hz << " = llvm.mlir.zero : i32\n";
+    fn_ << "  llvm.store " << hz << ", " << fn20
+        << " : i32, !llvm.ptr\n";
+    std::string one = nv(), nm1 = nv();
+    fn_ << "  " << one << " = llvm.mlir.constant(1 : i64) : i64\n";
+    fn_ << "  " << nm1 << " = llvm.add " << nf << ", " << one << " : i64\n";
+    tlsStore("g_nframes", "i64", nm1);
+    std::string d = tlsLoad("a_region_frame_depth", "i32");
+    std::string done = nv(), d1 = nv();
+    fn_ << "  " << done << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << d1 << " = llvm.add " << d << ", " << done << " : i32\n";
+    tlsStore("a_region_frame_depth", "i32", d1);
+#else
     fn_ << "  a.runtime.call \"a_frame_push\"(" << np << ", " << fp << ", "
         << lp << ") {signature = \"(!llvm.ptr, !llvm.ptr, i32) -> ()\"}"
         << " : (!llvm.ptr, !llvm.ptr, i32) -> ()\n";
+#endif
   }
   void emitFramePop() {
     if (suppressFramePop_ || curFnFrameFree_) return;
+#if !defined(_WIN32)
+    emitFrameTLSDecls();
+    // Mirrors a_frame_pop(): no-op at depth 0; otherwise pop the top
+    // record, decrement the saturating region depth, and leave the region
+    // only when the popped frame owned one.
+    std::string nf = tlsLoad("g_nframes", "i64");
+    std::string z64 = nv();
+    fn_ << "  " << z64 << " = llvm.mlir.constant(0 : i64) : i64\n";
+    std::string nz = nv();
+    fn_ << "  " << nz << " = llvm.icmp \"ne\" " << nf << ", " << z64
+        << " : i64\n";
+    std::string lpop = nl(), ldone = nl();
+    fn_ << "  llvm.cond_br " << nz << ", ^" << lpop << ", ^" << ldone << "\n";
+    fn_ << "^" << lpop << ":\n";
+    std::string c1 = nv(), nm1 = nv();
+    fn_ << "  " << c1 << " = llvm.mlir.constant(1 : i64) : i64\n";
+    fn_ << "  " << nm1 << " = llvm.sub " << nf << ", " << c1 << " : i64\n";
+    std::string gf = tlsLoad("g_frames", "!llvm.ptr");
+    std::string c24 = nv(), off = nv(), f = nv();
+    fn_ << "  " << c24 << " = llvm.mlir.constant(24 : i64) : i64\n";
+    fn_ << "  " << off << " = llvm.mul " << nm1 << ", " << c24 << " : i64\n";
+    fn_ << "  " << f << " = llvm.getelementptr " << gf << "[" << off
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    std::string hrp = frameField(f, 20);
+    std::string hr = tlsLoadAt(hrp, "i32");
+    tlsStore("g_nframes", "i64", nm1);
+    std::string d = tlsLoad("a_region_frame_depth", "i32");
+    std::string z32 = nv(), dz = nv(), dm1 = nv(), done = nv(), dm = nv();
+    fn_ << "  " << z32 << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << dz << " = llvm.icmp \"ne\" " << d << ", " << z32 << " : i32\n";
+    fn_ << "  " << done << " = llvm.mlir.constant(1 : i32) : i32\n";
+    fn_ << "  " << dm1 << " = llvm.sub " << d << ", " << done << " : i32\n";
+    fn_ << "  " << dm << " = llvm.select " << dz << ", " << dm1 << ", " << d
+        << " : i1, i32\n";
+    tlsStore("a_region_frame_depth", "i32", dm);
+    std::string zhr = nv(), hrnz = nv();
+    fn_ << "  " << zhr << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << hrnz << " = llvm.icmp \"ne\" " << hr << ", " << zhr
+        << " : i32\n";
+    std::string lleave = nl();
+    fn_ << "  llvm.cond_br " << hrnz << ", ^" << lleave << ", ^" << ldone
+        << "\n";
+    fn_ << "^" << lleave << ":\n";
+    fn_ << "  a.runtime.call \"a_region_leave\"() {signature = \"() -> ()\"}"
+           " : () -> ()\n";
+    fn_ << "  llvm.br ^" << ldone << "\n";
+    fn_ << "^" << ldone << ":\n";
+#else
     fn_ << "  a.runtime.call \"a_frame_pop\"() {signature = \"() -> ()\"}"
         << " : () -> ()\n";
+#endif
   }
   void emitReturn(const std::string& v) {
     emitFramePop();
@@ -1072,6 +1841,18 @@ class MlirDialectEmitter {
   // symbol remains as a thin boxed-ABI thunk so fn values, indirect calls,
   // and non-typed call sites keep working unchanged.
 
+
+  // Mojo-style `@inline(.always)/.never` -> LLVM func attribute via MLIR
+  // `passthrough`. `always_inline` -> alwaysinline, `noinline` -> noinline,
+  // `inline` -> inlinehint.
+  static std::string inlinePassthrough(FnDecl::InlineHint h) {
+    switch (h) {
+      case FnDecl::InlineHint::Always: return "passthrough = [\"alwaysinline\"]";
+      case FnDecl::InlineHint::Never:  return "passthrough = [\"noinline\"]";
+      case FnDecl::InlineHint::Hint:   return "passthrough = [\"inlinehint\"]";
+      default: return "";
+    }
+  }
   static const char* kindLLVMType(const std::string& k) {
     return k == "f64" ? "f64" : k == "i1" ? "i1" : "i64";
   }
@@ -1304,15 +2085,16 @@ class MlirDialectEmitter {
     }
     return true;
   }
-  // Memoized fixpoint over the direct-call graph. Functions in the current
-  // walk are assumed frame-free so direct/mutual recursion terminates; a
-  // cycle can only contain functions that otherwise qualify, and none of
-  // them allocates or calls out to a frame-requiring target.
+  // Memoized fixpoint over the direct-call graph. A revisited function means
+  // a call cycle: recursive calls still need a_frame_push for stack-depth
+  // checking, so cycles conservatively keep frames (returning true here let
+  // self/mutually-recursive typed cores skip the push and hang forever on
+  // unbounded recursion instead of reporting stack overflow).
   bool fnFrameFree(const FnDecl* fn) {
     if (!fn) return false;
     auto it = frameFreeMemo_.find(fn);
     if (it != frameFreeMemo_.end()) return it->second;
-    if (frameFreeVisiting_.count(fn)) return true;
+    if (frameFreeVisiting_.count(fn)) return false;
     frameFreeVisiting_.insert(fn);
     bool ok = stmtsFrameFree(fn->body);
     frameFreeVisiting_.erase(fn);
@@ -1356,8 +2138,13 @@ class MlirDialectEmitter {
       fn_ << "%p" << i << ": " << kindLLVMType(pkinds[i]);
     }
     fn_ << ") -> " << kindLLVMType(retkind);
-    if (!curOffloadAttr_.empty())
-      fn_ << " attributes {a.offload = \"" << curOffloadAttr_ << "\"}";
+    { std::string attrParts;
+      if (!curOffloadAttr_.empty())
+        attrParts += "a.offload = \"" + curOffloadAttr_ + "\"";
+      const std::string ia = inlinePassthrough(fn ? fn->inlineHint : FnDecl::InlineHint::Default);
+      if (!ia.empty()) { if (!attrParts.empty()) attrParts += " "; attrParts += ia; }
+      if (!attrParts.empty()) fn_ << " attributes {" << attrParts << "}";
+    }
     fn_ << " {\n";
     if (fn) scanAssignKinds(fn->body);
     assignScanPending_ = false;
@@ -1421,7 +2208,8 @@ class MlirDialectEmitter {
     constCache_.clear();
     vCounter_ = 0;
     labelCounter_ = 0;
-    fn_ << "llvm.func @" << cname << "(%argv: !llvm.ptr) -> i64 {\n";
+    { const std::string ia = inlinePassthrough(fn ? fn->inlineHint : FnDecl::InlineHint::Default);
+      fn_ << "llvm.func @" << cname << "(%argv: !llvm.ptr) -> i64" << (ia.empty() ? "" : (" attributes {" + ia + "}")) << " {\n"; }
     std::vector<std::string> argssa;
     for (size_t i = 0; i < fn->params.size(); ++i) {
       std::string av = load(gepIdx("%argv", c64((std::int64_t)i + 1)));
@@ -1434,6 +2222,7 @@ class MlirDialectEmitter {
       csig += kindLLVMType(pkinds[i]);
     }
     std::string r = nv();
+    flushShadows();  // typed core is user code: reads globals directly
     fn_ << "  " << r << " = llvm.call @" << core << "(";
     for (size_t i = 0; i < argssa.size(); ++i) {
       if (i) fn_ << ", ";
@@ -1656,13 +2445,25 @@ class MlirDialectEmitter {
       curModuleId_ = savedMod;
       if (failed_) return;
     }
+    // Each module's top-level statements get their own scope so typed
+    // global shadows (and destructure locals) cannot leak across modules:
+    // module N's `x` must resolve to N's global, never M's shadow slot.
+    int topScopeMod = -1;
+    bool topScopeOpen = false;
     for (const auto& ts : topStmts_) {
+      if (ts.moduleId != topScopeMod) {
+        if (topScopeOpen) popModuleScope();
+        pushScope();
+        topScopeOpen = true;
+        topScopeMod = ts.moduleId;
+      }
       int savedMod = curModuleId_;
       curModuleId_ = ts.moduleId;
       emitStmt(*ts.stmt);
       curModuleId_ = savedMod;
-      if (failed_) return;
+      if (failed_) { if (topScopeOpen) popModuleScope(); return; }
     }
+    if (topScopeOpen) popModuleScope();
     // test mode runs module inits only; entry body is skipped (mirrors
     // LlvmEmitter, where emitMainBody is not emitted under a_test_main).
     if (entry_ && !testMode_) {
@@ -1707,9 +2508,31 @@ class MlirDialectEmitter {
   // independent (each only calls *_slow/floor/fmod/a_pow, all declared).
   void emitUsedFastPaths() {
     const std::string body = body_.str();
-    for (const FastPathFrag& f : fastPathFrags()) {
-      if (body.find(f.name) != std::string::npos) body_ << f.text;
+    const auto& frags = fastPathFrags();
+    // One pass: every frag name ends in "_fast", so any occurrence of a frag
+    // name ends at a "_fast" hit — check which frag name (if any) ends
+    // there. Equivalent to body.find(f.name) per frag.
+    std::vector<char> used(frags.size(), 0);
+    for (std::size_t p = body.find("_fast"); p != std::string::npos;
+         p = body.find("_fast", p + 1)) {
+      const std::size_t end = p + 5;  // one past "_fast"
+      for (std::size_t i = 0; i < frags.size(); ++i) {
+        const std::string& name = frags[i].name;
+        if (!used[i] && name.size() <= end &&
+            body.compare(end - name.size(), name.size(), name) == 0)
+          used[i] = 1;
+      }
     }
+    // Fallback for frag names not ending in "_fast" (none today; keeps the
+    // scan correct if the generated set ever changes).
+    for (std::size_t i = 0; i < frags.size(); ++i)
+      if (!used[i] &&
+          (frags[i].name.size() < 5 ||
+           frags[i].name.compare(frags[i].name.size() - 5, 5, "_fast") != 0) &&
+          body.find(frags[i].name) != std::string::npos)
+        used[i] = 1;
+    for (std::size_t i = 0; i < frags.size(); ++i)
+      if (used[i]) body_ << frags[i].text;
   }
 
   // Test-mode main: run module inits (via __a_main_body on a fiber, same as
@@ -1842,7 +2665,7 @@ class MlirDialectEmitter {
         std::string v = evalExpr(*d.value);
         for (size_t i = 0; i < d.names.size(); ++i) {
           if (d.names[i] == "_") continue;
-          bindLocal(d.names[i], callI64("a_getitem", {v, avalInt((std::int64_t)i)}));
+          bindLocal(d.names[i], emitIndexGet(v, avalInt((std::int64_t)i)));
         }
         break;
       }
@@ -1943,7 +2766,7 @@ class MlirDialectEmitter {
         const IndexExpr& ix = static_cast<const IndexExpr&>(t);
         std::string obj = evalExpr(*ix.object);
         std::string idx = evalExpr(*ix.index);
-        callI64("a_setitem", {obj, idx, v});
+        emitIndexSet(obj, idx, v);
       } else if (t.kind == ExprKind::Field) {
         const FieldExpr& fx = static_cast<const FieldExpr&>(t);
         std::string obj = evalExpr(*fx.object);
@@ -1964,13 +2787,18 @@ class MlirDialectEmitter {
       bool firstBind = (inUserFn_ || inEntryBody_) && !lookup(an) &&
                        globalSymFor(an).empty();
       if (firstBind) bindLocalT(an, tv);
+      // top-level scalar global with no function writers: cache it in a
+      // typed slot (write-through keeps the global authoritative).
+      bool shadowBind = false;
+      if (!firstBind && !lookup(an) && !inUserFn_ && !inEntryBody_)
+        shadowBind = tryShadowBind(an, tv);
       MlBinding* old = lookup(an);
       bool hadDrop = old && !old->dropFn.empty();
       if (hadDrop) emitDropAt(old->slot, old->dropFn);
-      // firstBind already stored the value in bindLocalT; storing again
-      // would re-emit the box sequence for typed values. When typed_ is off
-      // keep the original double-store so output stays byte-identical.
-      if (!firstBind || !typed_) storeBindingT(an, tv);
+      // firstBind/shadowBind already stored the value; storing again would
+      // re-emit the box sequence for typed values. When typed_ is off keep
+      // the original double-store so output stays byte-identical.
+      if ((!firstBind && !shadowBind) || !typed_) storeBindingT(an, tv);
       std::string df = dropFnForExpr(as.value.get());
       if (MlBinding* nb = lookup(an)) {
         nb->dropFn = df;
@@ -1985,8 +2813,8 @@ class MlirDialectEmitter {
       }
     } else if (t.kind == ExprKind::Index) {
       const IndexExpr& ix = static_cast<const IndexExpr&>(t);
-      callI64("a_setitem", {evalExpr(*ix.object), evalExpr(*ix.index),
-                            boxToAval(tv)});
+      emitIndexSet(evalExpr(*ix.object), evalExpr(*ix.index),
+                   boxToAval(tv));
     } else if (t.kind == ExprKind::Field) {
       const FieldExpr& fx = static_cast<const FieldExpr&>(t);
       // module-global store: mod.name = v (mod is an A-module alias)
@@ -1996,9 +2824,11 @@ class MlirDialectEmitter {
         if (ma != aModuleAliases_.end()) {
           std::string gsym = moduleGlobalSym(ma->second, fx.field);
           if (!gsym.empty()) {
+            std::string av = boxToAval(tv);
             std::string r = nv();
             fn_ << "  " << r << " = llvm.mlir.addressof @" << gsym << " : !llvm.ptr\n";
-            store(r, boxToAval(tv));
+            store(r, av);
+            resyncShadowGlobal(gsym, av);
             return;
           }
         }
@@ -2438,7 +3268,7 @@ class MlirDialectEmitter {
       case ExprKind::Call: return evalCall(static_cast<const CallExpr&>(e));
       case ExprKind::Index: {
         const IndexExpr& ix = static_cast<const IndexExpr&>(e);
-        return callI64("a_getitem", {evalExpr(*ix.object), evalExpr(*ix.index)});
+        return emitIndexGet(evalExpr(*ix.object), evalExpr(*ix.index));
       }
       case ExprKind::Field: {
         const FieldExpr& fx = static_cast<const FieldExpr&>(e);
@@ -2565,6 +3395,12 @@ class MlirDialectEmitter {
   // typed result back to an aval word, so all legacy consumers (runtime
   // calls, argv packing, returns, stores into aval slots) keep working.
   std::string evalExpr(const Expr& e) {
+    // shadowed-global ident: read the cached aval word directly.
+    if (typed_ && e.kind == ExprKind::Ident) {
+      if (MlBinding* b = lookup(static_cast<const IdentExpr&>(e).name);
+          b && !b->avalSlot.empty())
+        return load(b->avalSlot);
+    }
     TypedVal tv = evalExprT(e);
     return boxToAval(tv);
   }
@@ -2672,6 +3508,7 @@ class MlirDialectEmitter {
       csig += kindLLVMType(scalarKindOfT(pit->second[i]));
     }
     std::string r = nv();
+    flushShadows();  // typed core is user code: reads globals directly
     fn_ << "  " << r << " = llvm.call @" << core << "(";
     for (size_t i = 0; i < argssa.size(); ++i) {
       if (i) fn_ << ", ";
@@ -3052,7 +3889,10 @@ class MlirDialectEmitter {
     std::map<std::string, std::string> caps;  // name -> alloca slot
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
-        if (!caps.count(kv.first)) caps[kv.first] = kv.second.slot;
+        // global shadows are not locals: the lambda must keep reading the
+        // live global (globals were never captured before shadows existed).
+        if (!caps.count(kv.first) && kv.second.shadowSym.empty())
+          caps[kv.first] = kv.second.slot;
     PendingLambda pl;
     pl.expr = &x;
     pl.cname = privPrefix() + "lam_" + std::to_string(lamCounter_++);
@@ -3206,7 +4046,8 @@ class MlirDialectEmitter {
     std::map<std::string, std::string> caps;
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
-        if (!caps.count(kv.first)) caps[kv.first] = kv.second.slot;
+        if (!caps.count(kv.first) && kv.second.shadowSym.empty())
+          caps[kv.first] = kv.second.slot;
     PendingParfor pf;
     pf.stmt = &s;
     pf.cname = privPrefix() + "pf_" + std::to_string(parforCounter_++);
@@ -3593,9 +4434,9 @@ class MlirDialectEmitter {
       const IndexExpr& ix = static_cast<const IndexExpr&>(target);
       std::string obj = evalExpr(*ix.object);
       std::string idx = evalExpr(*ix.index);
-      std::string cur = callI64("a_getitem", {obj, idx});
+      std::string cur = emitIndexGet(obj, idx);
       std::string nv2 = bump(cur);
-      callI64("a_setitem", {obj, idx, nv2});
+      emitIndexSet(obj, idx, nv2);
       return prefix ? nv2 : cur;
     }
     if (target.kind == ExprKind::Field) {
@@ -3838,31 +4679,10 @@ class MlirDialectEmitter {
       return v.name;
     }
     if (v.kind == "i64") {
-      // emitBoxI64: inline tag encoding in [-2^46, 2^46), else @a_i64n.
-      std::string nlim = c64(-kInlineLim), plim = c64(kInlineLim);
-      std::string lo = nv(), hi = nv(), inR = nv();
-      fn_ << "  " << lo << " = llvm.icmp \"sge\" " << v.name << ", " << nlim << " : i64\n";
-      fn_ << "  " << hi << " = llvm.icmp \"slt\" " << v.name << ", " << plim << " : i64\n";
-      fn_ << "  " << inR << " = llvm.and " << lo << ", " << hi << " : i1\n";
-      std::string one = c64(1), shl = nv(), pay = nv(), mask = nv(), tag = nv(), enc = nv();
-      fn_ << "  " << shl << " = llvm.shl " << v.name << ", " << one << " : i64\n";
-      fn_ << "  " << pay << " = llvm.or " << shl << ", " << one << " : i64\n";
-      fn_ << "  " << mask << " = llvm.mlir.constant(281474976710655 : i64) : i64\n";
-      // `pay` (the or-result) is the and's LEFT operand; the result needs a
-      // fresh name — reusing `pay` here emitted `llvm.and %vN, ...` with
-      // %vN as its own operand (use-before-def).
-      std::string masked = nv();
-      fn_ << "  " << masked << " = llvm.and " << pay << ", " << mask << " : i64\n";
-      fn_ << "  " << tag << " = llvm.mlir.constant(" << kAvalTag << " : i64) : i64\n";
-      enc = nv();
-      fn_ << "  " << enc << " = llvm.or " << tag << ", " << masked << " : i64\n";
-      // NOTE: keep this straight-line — boxToAval runs in contexts where a
-      // cond_br's successor labels are emitted later, so it must not open
-      // blocks of its own.
-      std::string boxed = callI64("a_i64n", {v.name});
-      std::string r = nv();
-      fn_ << "  " << r << " = llvm.select " << inR << ", " << enc << ", " << boxed << " : i1, i64\n";
-      return r;
+      // a_boxint_fast (fastpath clone of mkint_full): inline tag encoding
+      // for |v| < 2^46, real a_i64n boxing only out of range. Inlined by
+      // LLVM, so the common case is ~6 instructions with no call.
+      return callI64("a_boxint_fast", {v.name});
     }
     if (v.kind == "f64") {
       // NaN canonicalization (runtime mkdouble) then bitcast to i64.
@@ -3890,7 +4710,7 @@ class MlirDialectEmitter {
   // aval i64 word -> typed scalar (unchecked ABI unpack; only emitted where
   // Sema proved the dynamic type, mirroring a.from_aval's contract).
   TypedVal unboxFromAval(const std::string& aval, const std::string& kind) {
-    if (kind == "i64") return {callI64("a_int_full", {aval}), "i64"};
+    if (kind == "i64") return {callI64("a_unboxint_fast", {aval}), "i64"};
     if (kind == "f64") {
       std::string r = nv();
       fn_ << "  " << r << " = a.runtime.call \"num_to_double\"(" << aval
@@ -4054,6 +4874,7 @@ class MlirDialectEmitter {
     if (MlBinding* b = lookup(name)) {
       if (b->type == "aval") { store(b->slot, boxToAval(tv)); return; }
       storeTypedVal(*b, tv);
+      if (!b->avalSlot.empty()) store(b->avalSlot, boxToAval(tv));
       return;
     }
     storeBinding(name, boxToAval(tv));
@@ -4750,20 +5571,10 @@ class MlirDialectEmitter {
   void emitModuleDecls() {
     const std::string text = pre_.str() + body_.str();
     std::set<std::string> defined, referenced;
-    {
-      // function + global definitions: `llvm.func @sym(` /
-      // `llvm.mlir.global ... @sym(` — match the op name first so
-      // calls/addressofs of the same symbol don't count as definitions.
-      static const std::regex defRe(
-          "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)");
-      static const std::regex refRe("@([A-Za-z_][A-Za-z0-9_]*)");
-      for (std::sregex_iterator it(text.begin(), text.end(), defRe), end;
-           it != end; ++it)
-        defined.insert((*it)[1].str());
-      for (std::sregex_iterator it(text.begin(), text.end(), refRe), end;
-           it != end; ++it)
-        referenced.insert((*it)[1].str());
-    }
+    // function + global definitions: `llvm.func @sym(` /
+    // `llvm.mlir.global ... @sym(` — match the op name first so
+    // calls/addressofs of the same symbol don't count as definitions.
+    mlirutil::collectModuleSymbolRefs(text, defined, referenced);
     std::vector<std::string> funcDecls, globalDecls;
     for (const std::string& sym : referenced) {
       if (defined.count(sym)) continue;
@@ -4945,15 +5756,7 @@ bool MlirDialectEmitter::runEntryBody(std::string& out, std::string& support,
 // only llvm.* @refs need declarations here.
 std::string moduleTextWithDeclsAD(const std::string& text) {
   std::set<std::string> defined, referenced;
-  static const std::regex defRe(
-      "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)");
-  static const std::regex refRe("@([A-Za-z_][A-Za-z0-9_]*)");
-  for (std::sregex_iterator it(text.begin(), text.end(), defRe), end;
-       it != end; ++it)
-    defined.insert((*it)[1].str());
-  for (std::sregex_iterator it(text.begin(), text.end(), refRe), end;
-       it != end; ++it)
-    referenced.insert((*it)[1].str());
+  mlirutil::collectModuleSymbolRefs(text, defined, referenced);
   std::vector<std::string> funcDecls, globalDecls;
   for (const std::string& sym : referenced) {
     if (defined.count(sym)) continue;
@@ -5006,6 +5809,15 @@ bool emitEntrySupportMLIRDialect(const ModuleGraph& graph,
   MlirDialectEmitter emitter(graph, sema);
   std::string stmts;
   return emitter.runEntryBody(stmts, out, error);
+}
+
+bool emitEntryBodyAndSupportMLIRDialect(const ModuleGraph& graph,
+                                        const SemaResult& sema,
+                                        std::string& bodyOut,
+                                        std::string& supportOut,
+                                        std::string& error) {
+  MlirDialectEmitter emitter(graph, sema);
+  return emitter.runEntryBody(bodyOut, supportOut, error);
 }
 
 }  // namespace a

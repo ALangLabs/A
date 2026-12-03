@@ -72,15 +72,8 @@ fn mf_get(m, key: String, default: String):
         return default
     return s!
 
-"""_collect_dep(deps, k, out) -> copy one deps entry into out when string."""
-fn _collect_dep(deps, k: String, out):
-    s = json.as_str(json.get(deps, k))
-    if s == None:
-        return None
-    out[k] = s!
-    return None
-
-"""mf_deps(m, key) -> {String: String} dependency map ({} when absent)."""
+"""mf_deps(m, key) -> {String: String} dependency map ({} when absent).
+Shared by manifest and registry dependency extraction."""
 fn mf_deps(m, key: String):
     out = {}
     v = json.get(m, key)
@@ -88,20 +81,9 @@ fn mf_deps(m, key: String):
         return out
     deps = v!
     for k in json.keys(deps):
-        _collect_dep(deps, k, out)
+        s = json.as_str(json.get(deps, k))
+        if s == None:
+            continue
+        out[k] = s!
     return out
 
-"""add_dep(m, name, spec) -> manifest text with deps[name] = spec."""
-fn add_dep(m, name: String, spec: String):
-    deps = mf_deps(m, "dependencies")
-    deps[name] = spec
-    return manifest_text(mf_get(m, "name", "project"), mf_get(m, "version", "0.1.0"),
-                         mf_get(m, "description", ""), mf_get(m, "main", "main.astra"), deps)
-
-"""remove_dep(m, name) -> manifest text without deps[name]."""
-fn remove_dep(m, name: String):
-    deps = mf_deps(m, "dependencies")
-    if name in deps:
-        deps.pop(name)
-    return manifest_text(mf_get(m, "name", "project"), mf_get(m, "version", "0.1.0"),
-                         mf_get(m, "description", ""), mf_get(m, "main", "main.astra"), deps)

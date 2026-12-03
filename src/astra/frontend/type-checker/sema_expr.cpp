@@ -160,34 +160,8 @@ TypePtr Sema::inferIdent(IdentExpr& expr) {
 
 TypePtr Sema::inferUnary(UnaryExpr& expr) {
   TypePtr operand = inferExpr(*expr.operand);
-  if ((expr.op == "++" || expr.op == "--") && expr.postfix == false) {
-    // Prefix ++/-- : operand must be a mutable numeric variable.
-    if (auto* ident = dynamic_cast<IdentExpr*>(expr.operand.get())) {
-      VarSym* sym = lookupVar(ident->name);
-      if (!sym) {
-        std::string m = "Undefined variable '" + ident->name + "'.";
-        if (std::string sug = suggestName(ident->name); !sug.empty())
-          m += " Did you mean '" + sug + "'?";
-        sink_.error(expr.opSpan, m);
-        return typeError();
-      }
-      sym->used = true;
-    } else {
-      sink_.error(expr.operand->span, "Operand of '" + expr.op + "' must be a variable.");
-      return typeError();
-    }
-    TypePtr resolved = resolveType(operand);
-    if (resolved->kind == TypeKind::Int || resolved->kind == TypeKind::Float) {
-      return operand;
-    }
-    if (resolved->kind == TypeKind::Var && constrainVar(operand, Constraint::Numeric)) {
-      return operand;
-    }
-    sink_.error(expr.opSpan, "Operator '" + expr.op + "' requires a numeric operand, found " + typePhrase(operand) + ".");
-    return typeError();
-  }
-  if ((expr.op == "++" || expr.op == "--") && expr.postfix == true) {
-    // Postfix i++ / i-- : same rules as prefix.
+  if (expr.op == "++" || expr.op == "--") {
+    // Prefix/postfix ++/-- : operand must be a mutable numeric variable.
     if (auto* ident = dynamic_cast<IdentExpr*>(expr.operand.get())) {
       VarSym* sym = lookupVar(ident->name);
       if (!sym) {
@@ -280,8 +254,7 @@ TypePtr Sema::inferUnary(UnaryExpr& expr) {
   return typeError();
 }
 
-TypePtr Sema::numericBinaryResult(const std::string& op, TypePtr lhs, TypePtr rhs, Span span) {
-      (void)span; (void)op;  // Dynamic: promotion happens at runtime.
+TypePtr Sema::numericBinaryResult(TypePtr lhs, TypePtr rhs) {
       TypePtr l = resolveType(lhs);
       TypePtr r = resolveType(rhs);
       bool ln = isNumericType(l) || l->kind == TypeKind::Var;
@@ -555,7 +528,7 @@ TypePtr Sema::numericBinaryResult(const std::string& op, TypePtr lhs, TypePtr rh
     const int ls = plusShape(lhsResolved);
     const int rs = plusShape(rhsResolved);
     if (ls == 0 && rs == 0) {
-      return numericBinaryResult(op, lhs, rhs, expr.opSpan);
+      return numericBinaryResult(lhs, rhs);
     }
     if (ls == 0 || rs == 0) {
       // One side still unknown: bind it to the known operand when that
@@ -566,10 +539,10 @@ TypePtr Sema::numericBinaryResult(const std::string& op, TypePtr lhs, TypePtr rh
       TypePtr dyn = lhsUnknown ? lhs : rhs;
       const int ks = lhsUnknown ? rs : ls;
       if (ks >= 1 && ks <= 4 && unify(dyn, known)) return known;
-      return numericBinaryResult(op, lhs, rhs, expr.opSpan);
+      return numericBinaryResult(lhs, rhs);
     }
     if (ls == 1 && rs == 1) {
-      return numericBinaryResult(op, lhs, rhs, expr.opSpan);
+      return numericBinaryResult(lhs, rhs);
     }
     if (ls == rs && ls >= 2 && ls <= 4) {
       // Same-shape concatenation; unify so shared element types stay
@@ -644,10 +617,10 @@ TypePtr Sema::numericBinaryResult(const std::string& op, TypePtr lhs, TypePtr rh
         resolveType(rn)->kind == TypeKind::Error) {
       return typeError();
     }
-    return numericBinaryResult(op, lhs, rhs, expr.opSpan);
+    return numericBinaryResult(lhs, rhs);
   }
 
-  return numericBinaryResult(op, lhs, rhs, expr.opSpan);
+  return numericBinaryResult(lhs, rhs);
 }
 
 TypePtr Sema::inferCall(CallExpr& expr) {

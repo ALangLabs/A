@@ -47,8 +47,6 @@ TypePtr Sema::checkBuiltinMetrics(const std::string& name, CallExpr& call) {
     return typeVoid();
   }
 
-  // --------------------------------------------------------- trace module
-
   return nullptr;
 }
 

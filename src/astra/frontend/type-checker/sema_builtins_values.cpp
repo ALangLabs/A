@@ -51,6 +51,13 @@ TypePtr Sema::checkBuiltinValues(const std::string& name, CallExpr& call) {
     return t;
   }
 
+  if (name.rfind("py_", 0) == 0) {
+    // Remaining Python interop builtins (py.str, py.getattr, py.call, ...)
+    // return dynamic values; arity and payload checks happen in the runtime.
+    inferCallArgTypes(call);
+    return dynamicType();
+  }
+
   // Structured values (Json) are opaque; any non-void value may be serialized.
 
   if (name == "len") {
@@ -292,7 +299,7 @@ TypePtr Sema::checkBuiltinValues(const std::string& name, CallExpr& call) {
     return typeBool();
   }
 
-  if (name == "some") {
+  if (name == "some" || name == "Some") {
     if (call.args.size() != 1) {
       builtinArityError(name, call, 1);
       inferCallArgTypes(call);
@@ -300,12 +307,13 @@ TypePtr Sema::checkBuiltinValues(const std::string& name, CallExpr& call) {
     }
     TypePtr value = inferExpr(*call.args[0].value);
     if (resolveType(value)->kind == TypeKind::Void) {
-      sink_.error(call.args[0].value->span, "Cannot wrap a void value in 'some'.");
+      sink_.error(call.args[0].value->span,
+                  "Cannot wrap a void value in '" + name + "'.");
     }
     return typeOptional(value);
   }
 
-  if (name == "ok") {
+  if (name == "ok" || name == "Ok") {
     if (call.args.size() != 1) {
       builtinArityError(name, call, 1);
       inferCallArgTypes(call);
@@ -319,48 +327,7 @@ TypePtr Sema::checkBuiltinValues(const std::string& name, CallExpr& call) {
     return typeResult(value, e);
   }
 
-  if (name == "err") {
-    if (call.args.size() != 1) {
-      builtinArityError(name, call, 1);
-      inferCallArgTypes(call);
-      TypePtr t = freshVar(Constraint::None, call.span, "the value type of 'Result'");
-      t->allowUnresolved = true;
-      return typeResult(t, typeError());
-    }
-    TypePtr error = inferExpr(*call.args[0].value);
-    TypePtr t = freshVar(Constraint::None, call.span, "the value type of 'Result'");
-    t->allowUnresolved = true;
-    return typeResult(t, error);
-  }
-
-  if (name == "Some") {
-    if (call.args.size() != 1) {
-      builtinArityError(name, call, 1);
-      inferCallArgTypes(call);
-      return typeOptional(typeError());
-    }
-    TypePtr value = inferExpr(*call.args[0].value);
-    if (resolveType(value)->kind == TypeKind::Void) {
-      sink_.error(call.args[0].value->span, "Cannot wrap a void value in 'Some'.");
-    }
-    return typeOptional(value);
-  }
-
-  if (name == "Ok") {
-    if (call.args.size() != 1) {
-      builtinArityError(name, call, 1);
-      inferCallArgTypes(call);
-      TypePtr e = freshVar(Constraint::None, call.span, "the error type of 'Result'");
-      e->allowUnresolved = true;
-      return typeResult(typeError(), e);
-    }
-    TypePtr value = inferExpr(*call.args[0].value);
-    TypePtr e = freshVar(Constraint::None, call.span, "the error type of 'Result'");
-    e->allowUnresolved = true;
-    return typeResult(value, e);
-  }
-
-  if (name == "Err") {
+  if (name == "err" || name == "Err") {
     if (call.args.size() != 1) {
       builtinArityError(name, call, 1);
       inferCallArgTypes(call);

@@ -138,6 +138,11 @@ typedef struct AObj {
 #define ARR_F_NOMIX  2u
 #define ARR_F_F64    4u  /* aval items verified to be all unboxed doubles */
 #define ARR_F_HAS_VIEW 8u /* a T_VIEW aliases this array's items: never shrink */
+#define ARR_F_BOOLB  16u /* T_LIST element storage is `iitems` reinterpreted
+                            as uint8_t*: one byte per element, 0=false
+                            1=true. `items` is NULL. Reads funnel through
+                            arr_elem; anything needing aval elements calls
+                            arr_ensure_aval first (it materializes). */
 
 enum {
     T_STR = 1, T_LIST, T_TUPLE, T_DICT, T_SET, T_RANGE, T_ITER,
@@ -345,6 +350,7 @@ void arr_reserve(AArr *a, uint64_t need);
 void arr_reserve_i64(AArr *a, uint64_t need);
 void arr_push(AArr *a, aval v);
 int arr_packed(const AArr *a);
+int arr_boolb(const AArr *a);
 void arr_ensure_aval(AArr *a);
 void arr_try_pack(AArr *a);
 void arr_push_int(AArr *a, aval v);
@@ -682,6 +688,28 @@ void dict_put(ADict *d, aval k, aval v);
 void dict_remove_at(ADict *d, uint64_t i);
 void dict_clear(ADict *d);
 int set_contains(AArr *s, aval v);
+/* Set-membership hash shared by set ops, bulk set construction and set
+   equality. Open addressing over aval keys; probes compare with
+   values_equal semantics (aval_eq_fast), and the hash is only consulted
+   for "simple" scalar elements (arr_all_simple) where hash consistency
+   with values_equal is guaranteed — complex elements keep the linear
+   values_equal scans. */
+typedef struct {
+    aval *keys;
+    unsigned char *occ;
+    uint64_t mask;   /* capacity - 1 (capacity is a power of two) */
+} ASetHash;
+int arr_all_simple(AArr *a);
+void sethash_init(ASetHash *h, uint64_t want);
+void sethash_free(ASetHash *h);
+int sethash_add(ASetHash *h, aval v);
+int sethash_contains(const ASetHash *h, aval v);
+void sethash_fill(ASetHash *h, AArr *a);
+/* Append the avals in items[0..n) to a T_SET with dedup, one membership
+   structure for the whole batch (O(n) for simple elements instead of the
+   O(n^2) of repeated set_contains). Falls back to the linear scan when
+   any member is a complex value. */
+void set_add_bulk(AArr *set, const aval *items, uint64_t n);
 int kind_of(aval v);
 const char *type_name_cstr(aval v);
 const char *type_name_error_cstr(aval v);
@@ -710,6 +738,9 @@ aval list_from_vec(const aval *p, uint64_t n, int tuple);
 aval a_list_new(uint64_t n, aval *items);
 aval a_list_from_i64(const int64_t *v, uint64_t n);
 aval a_list_take_i64(int64_t *v, uint64_t n);
+/* Like list_from_vec but takes ownership of the xmalloc'd items array
+   (no copy, no free by the caller). */
+aval a_list_take_vec(aval *v, uint64_t n, int tuple);
 aval a_tuple_new(uint64_t n, aval *items);
 aval a_list_from_iter(aval it);
 aval a_dict_new(void);
@@ -982,6 +1013,80 @@ aval bi_linalg_einsum2(uint64_t n, aval *argv);
 aval bi_linalg_softmax(uint64_t n, aval *argv);
 aval bi_linalg_attention(uint64_t n, aval *argv);
 aval bi_f32s(uint64_t n, aval *argv);
+/* kernels.c: the `kernel_ops` dense-array kernel layer */
+aval kernels_fused_add(uint64_t n, aval *argv);
+aval kernels_fused_sub(uint64_t n, aval *argv);
+aval kernels_fused_mul(uint64_t n, aval *argv);
+aval kernels_fused_div(uint64_t n, aval *argv);
+aval kernels_fused_mul_add(uint64_t n, aval *argv);
+aval kernels_fused_scale(uint64_t n, aval *argv);
+aval kernels_fused_clamp(uint64_t n, aval *argv);
+aval kernels_dot(uint64_t n, aval *argv);
+aval kernels_reduce_sum(uint64_t n, aval *argv);
+aval kernels_reduce_max(uint64_t n, aval *argv);
+aval kernels_reduce_min(uint64_t n, aval *argv);
+aval kernels_reduce_mean(uint64_t n, aval *argv);
+aval kernels_reduce_argmax(uint64_t n, aval *argv);
+aval kernels_reduce_argmin(uint64_t n, aval *argv);
+aval kernels_matvec(uint64_t n, aval *argv);
+aval kernels_matmul(uint64_t n, aval *argv);
+aval kernels_transpose(uint64_t n, aval *argv);
+aval kernels_relu(uint64_t n, aval *argv);
+aval kernels_sigmoid(uint64_t n, aval *argv);
+aval kernels_tanh(uint64_t n, aval *argv);
+aval kernels_normalize(uint64_t n, aval *argv);
+aval kernels_bias_relu(uint64_t n, aval *argv);
+aval kernels_softmax(uint64_t n, aval *argv);
+aval kernels_softmax_rows(uint64_t n, aval *argv);
+aval kernels_fused_pow(uint64_t n, aval *argv);
+aval kernels_fused_min(uint64_t n, aval *argv);
+aval kernels_fused_max(uint64_t n, aval *argv);
+aval kernels_fused_sqrt(uint64_t n, aval *argv);
+aval kernels_fused_exp(uint64_t n, aval *argv);
+aval kernels_fused_log(uint64_t n, aval *argv);
+aval kernels_dt_round(uint64_t n, aval *argv);
+aval kernels_dt_round_arr(uint64_t n, aval *argv);
+aval kernels_dt_bits(uint64_t n, aval *argv);
+aval kernels_dt_bits_arr(uint64_t n, aval *argv);
+aval kernels_dt_from_bits(uint64_t n, aval *argv);
+aval kernels_dt_from_bits_arr(uint64_t n, aval *argv);
+aval kernels_dt_name(uint64_t n, aval *argv);
+aval kernels_dt_itemsize(uint64_t n, aval *argv);
+aval kernels_linear(uint64_t n, aval *argv);
+aval kernels_matmul_nt(uint64_t n, aval *argv);
+aval kernels_matmul_tn(uint64_t n, aval *argv);
+aval kernels_colsum(uint64_t n, aval *argv);
+aval kernels_fused_reciprocal(uint64_t n, aval *argv);
+aval kernels_reduce_prod(uint64_t n, aval *argv);
+aval kernels_reduce_var(uint64_t n, aval *argv);
+aval kernels_reduce_std(uint64_t n, aval *argv);
+aval kernels_reduce_norm(uint64_t n, aval *argv);
+aval kernels_outer(uint64_t n, aval *argv);
+aval kernels_eye(uint64_t n, aval *argv);
+aval kernels_zeros(uint64_t n, aval *argv);
+aval kernels_ones(uint64_t n, aval *argv);
+aval kernels_full(uint64_t n, aval *argv);
+aval kernels_trace(uint64_t n, aval *argv);
+aval kernels_diag(uint64_t n, aval *argv);
+aval kernels_reshape(uint64_t n, aval *argv);
+aval kernels_gelu(uint64_t n, aval *argv);
+aval kernels_silu(uint64_t n, aval *argv);
+aval kernels_elu(uint64_t n, aval *argv);
+aval kernels_leaky_relu(uint64_t n, aval *argv);
+aval kernels_softplus(uint64_t n, aval *argv);
+aval kernels_mish(uint64_t n, aval *argv);
+aval kernels_rms_norm(uint64_t n, aval *argv);
+aval kernels_layer_norm(uint64_t n, aval *argv);
+aval kernels_layer_norm_rows(uint64_t n, aval *argv);
+aval kernels_attention_scores(uint64_t n, aval *argv);
+aval kernels_attention(uint64_t n, aval *argv);
+aval kernels_conv1d(uint64_t n, aval *argv);
+aval kernels_max_pool1d(uint64_t n, aval *argv);
+aval kernels_avg_pool1d(uint64_t n, aval *argv);
+aval kernels_quantize_int8(uint64_t n, aval *argv);
+aval kernels_dequantize_int8(uint64_t n, aval *argv);
+aval kernels_log_softmax(uint64_t n, aval *argv);
+
 /* math_ew.c: std.math elementwise ufuncs + flat reductions over [f64] */
 aval bi_math_ew_un(uint64_t n, aval *argv);
 aval bi_math_ew_bin(uint64_t n, aval *argv);
@@ -1144,6 +1249,26 @@ aval bi_fib_cancel(uint64_t n, aval *argv);
    objects to the innermost region and store sites call
    a_region_store/a_promote. All no-ops when A_REGIONS=0 or GC is off. */
 extern A_RT_TLS uint32_t a_region_frame_depth;
+/* Traceback frame stack (core_util.c). Exposed so the MLIR emitter can
+   inline the a_frame_push/a_frame_pop fast paths; a_frame_guard /
+   a_frame_grow / a_region_leave remain the runtime slow paths. */
+typedef struct {
+    const char *name;
+    const char *file;
+    int line;
+    unsigned has_region;
+} AFrame;
+extern A_RT_TLS AFrame *g_frames;
+extern A_RT_TLS size_t g_nframes;
+extern A_RT_TLS size_t g_capframes;
+void a_frame_guard(void);
+void a_frame_grow(void);
+/* Stack-guard fast-path state (core_util.c): the MLIR emitter checks
+   SP against g_stack_lo inline and only calls a_frame_guard for the
+   uninitialized / fiber / no-bounds cases. */
+extern A_RT_TLS char *g_stack_lo;
+extern A_RT_TLS int g_stack_have_bounds;
+extern A_RT_TLS int g_stack_guard_init;
 const char *a_frame_top_name(void);
 void a_frame_note_region(void);
 void a_region_enter(const char *name);

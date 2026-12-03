@@ -214,6 +214,11 @@ class Sema {
   bool constrainVar(TypePtr var, Constraint constraint);
   TypePtr resolveTypeExpr(TypeExpr& expr);
   TypePtr resolveTypeExprImpl(TypeExpr& expr);
+  std::unordered_map<TypePtr, TypePtr> typeParamMapping(
+      const std::vector<TypePtr>& paramVars, const std::vector<TypePtr>& args) const;
+  std::unordered_map<TypePtr, TypePtr> callTypeParamMapping(
+      const std::vector<TypePtr>& paramVars, const std::vector<std::string>& paramNames,
+      const std::vector<TypePtr>& explicitTypes, std::vector<TypePtr>* typeArgs);
   TypePtr instantiateType(TypePtr type, const std::unordered_map<TypePtr, TypePtr>& mapping);
   TypePtr makeSignatureTypes(FnDecl& decl, TypePtr selfType, FnSig& sig);
 
@@ -350,8 +355,8 @@ class Sema {
   void requireBool(TypePtr type, Span span, const std::string& what);
   void requireInteger(TypePtr type, Span span, const std::string& what);
   TypePtr requireNumeric(TypePtr type, Span span, const std::string& what);
-  TypePtr numericBinaryResult(const std::string& op, TypePtr lhs, TypePtr rhs, Span span);
-  bool checkCompoundOp(const std::string& op, TypePtr targetType, Span span);
+  TypePtr numericBinaryResult(TypePtr lhs, TypePtr rhs);
+  void checkCompoundOp(TypePtr targetType);
   void reportMismatch(TypePtr actual, TypePtr expected, Span span, const std::string& context);
   // Payload of `T?` when T is still an unresolved inference variable — the
   // genuinely-dynamic optional produced by e.g. `map.get` on an untyped

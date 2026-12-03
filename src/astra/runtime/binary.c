@@ -23,11 +23,16 @@
 
 typedef struct { uint8_t *p; size_t len, cap; int err; } BinBuf;
 
+static void bin_reserve(BinBuf *b, size_t extra) {
+    if (b->len + extra <= b->cap) return;
+    size_t nc = b->cap ? b->cap : 64;
+    while (nc < b->len + extra) nc *= 2;
+    b->p = (uint8_t *)xrealloc(b->p, nc);
+    b->cap = nc;
+}
+
 static void bin_put(BinBuf *b, uint8_t v) {
-    if (b->len == b->cap) {
-        b->cap = b->cap ? b->cap * 2 : 64;
-        b->p = (uint8_t *)xrealloc(b->p, b->cap);
-    }
+    bin_reserve(b, 1);
     b->p[b->len++] = v;
 }
 
@@ -38,7 +43,10 @@ static void bin_varint(BinBuf *b, uint64_t v) {
 
 static void bin_str(BinBuf *b, const char *s, size_t n) {
     bin_varint(b, n);
-    for (size_t i = 0; i < n; ++i) bin_put(b, (uint8_t)s[i]);
+    /* One reserve + memcpy instead of a bounds-checked bin_put per byte. */
+    bin_reserve(b, n);
+    if (n) memcpy(b->p + b->len, s, n);
+    b->len += n;
 }
 
 static void bin_encode_val(BinBuf *b, aval v);
@@ -245,12 +253,11 @@ static aval bin_decode_val(BinReader *r) {
         }
         if (tag == BIN_SET) {
             aval set = a_set_new();
-            for (uint64_t i = 0; i < n; ++i) a_set_add(set, items[i]);
+            set_add_bulk((AArr *)obj_of(set), items, n);
             free(items);
             return set;
         }
-        aval out = list_from_vec(items, (uint64_t)n, tag == BIN_TUPLE);
-        free(items);
+        aval out = a_list_take_vec(items, (uint64_t)n, tag == BIN_TUPLE);
         return out;
     }
     case BIN_MAP: {
@@ -303,10 +310,11 @@ aval bi_binary_encode(uint64_t n, aval *argv) {
     want_args("binary.encode", n, 1, 1);
     BinBuf b = {0};
     bin_encode_val(&b, argv[0]);
-    aval *items = (aval *)xmalloc(sizeof(aval) * (b.len ? b.len : 1));
-    for (size_t i = 0; i < b.len; ++i) items[i] = a_mkint(b.p[i]);
-    aval out = list_from_vec(items, (uint64_t)b.len, 0);
-    free(items);
+    /* Packed int storage: one allocation, no aval round-trip (same shape
+       as net_bytes_out / fs read_bytes). */
+    int64_t *items = (int64_t *)xmalloc((b.len ? b.len : 1) * sizeof(int64_t));
+    for (size_t i = 0; i < b.len; ++i) items[i] = b.p[i];
+    aval out = a_list_take_i64(items, (uint64_t)b.len);
     free(b.p);
     return out;
 }
@@ -317,6 +325,7 @@ aval bi_binary_decode(uint64_t n, aval *argv) {
     if (!o || (o->type != T_LIST && o->type != T_TUPLE && o->type != T_SET))
         panicf("'binary.decode' expects an array of byte values (0-255)");
     AArr *a = (AArr *)o;
+    if (arr_boolb(a)) arr_ensure_aval(a);
     BinReader r;
     r.p = (uint8_t *)xmalloc(a->h.len ? a->h.len : 1);
     r.len = r.pos = 0;

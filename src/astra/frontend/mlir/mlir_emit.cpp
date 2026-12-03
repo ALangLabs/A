@@ -13,7 +13,6 @@
 #include <cstring>
 #include <map>
 #include <memory>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -3072,19 +3071,11 @@ void MlirEmitter::emitModuleDecls() {
   // consumer's job, so `a_*` names are skipped here.
   const std::string text = pre_.str() + body_.str();
   std::set<std::string> defined, referenced;
-  {
-    // function + global definitions: `llvm.func @sym(` ... `{` or
-    // `llvm.mlir.global [private constant] @sym(` — match the op name first
-    // so calls/addressofs of the same symbol don't count as definitions.
-    static const std::regex defRe(
-        "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)");
-    // any @symbol use (call target, addressof, global ref)
-    static const std::regex refRe("@([A-Za-z_][A-Za-z0-9_]*)");
-    for (std::sregex_iterator it(text.begin(), text.end(), defRe), end; it != end; ++it)
-      defined.insert((*it)[1].str());
-    for (std::sregex_iterator it(text.begin(), text.end(), refRe), end; it != end; ++it)
-      referenced.insert((*it)[1].str());
-  }
+  // function + global definitions: `llvm.func @sym(` ... `{` or
+  // `llvm.mlir.global [private constant] @sym(` — match the op name first
+  // so calls/addressofs of the same symbol don't count as definitions;
+  // any @symbol use (call target, addressof, global ref) is `referenced`.
+  mlirutil::collectModuleSymbolRefs(text, defined, referenced);
   std::vector<std::string> decls;
   std::vector<std::string> globalDecls;
   std::vector<std::pair<std::string, std::string>> runtimeDecls;
@@ -3254,15 +3245,7 @@ bool MlirEmitter::runEntryBody(std::string& out, std::string& support,
 // already-composed module text (the entry-body support document).
 std::string moduleTextWithDecls(const std::string& text) {
   std::set<std::string> defined, referenced;
-  static const std::regex defRe(
-      "llvm\\.(?:func|mlir\\.global)[^@\\n]*@([A-Za-z_][A-Za-z0-9_]*)");
-  static const std::regex refRe("@([A-Za-z_][A-Za-z0-9_]*)");
-  for (std::sregex_iterator it(text.begin(), text.end(), defRe), end;
-       it != end; ++it)
-    defined.insert((*it)[1].str());
-  for (std::sregex_iterator it(text.begin(), text.end(), refRe), end;
-       it != end; ++it)
-    referenced.insert((*it)[1].str());
+  mlirutil::collectModuleSymbolRefs(text, defined, referenced);
   std::vector<std::string> decls;
   std::vector<std::pair<std::string, std::string>> runtimeDecls;
   for (const std::string& sym : referenced) {
@@ -3306,6 +3289,13 @@ bool emitEntrySupportMLIR(const ModuleGraph& graph, const SemaResult& sema,
   MlirEmitter emitter(graph, sema);
   std::string stmts;
   return emitter.runEntryBody(stmts, out, error);
+}
+
+bool emitEntryBodyAndSupportMLIR(const ModuleGraph& graph,
+                                 const SemaResult& sema, std::string& bodyOut,
+                                 std::string& supportOut, std::string& error) {
+  MlirEmitter emitter(graph, sema);
+  return emitter.runEntryBody(bodyOut, supportOut, error);
 }
 
 }  // namespace a

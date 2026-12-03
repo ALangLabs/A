@@ -27,7 +27,7 @@ aval method_dict(aval obj, const char *name, uint64_t n, aval *argv) {
                     aval tmp = collect_iterable(argv[0]);
                     AArr *a = (AArr *)obj_of(tmp);
                     for (uint64_t i = 0; i < a->h.len; ++i) {
-                        aval p = a->items[i];
+                        aval p = arr_elem(a, i);
                         if (kind_of(p) != K_LIST && kind_of(p) != K_TUPLE)
                             panicf("cannot convert dictionary update sequence element #%llu", (unsigned long long)i);
                         AArr *pa = (AArr *)obj_of(p);

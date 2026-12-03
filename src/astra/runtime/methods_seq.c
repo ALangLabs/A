@@ -112,7 +112,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 }
                 aval tmp = collect_iterable(argv[0]);
                 AArr *e = (AArr *)obj_of(tmp);
-                for (uint64_t i = 0; i < e->h.len; ++i) arr_push(a, e->items[i]);
+                for (uint64_t i = 0; i < e->h.len; ++i) arr_push(a, arr_elem(e, i));
                 return A_NONE;
             }
             break;
@@ -135,6 +135,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     a->flags |= ARR_F_NOMIX;
                     arr_ensure_aval(a);
                 }
+                arr_ensure_aval(a);
                 arr_reserve(a, (uint64_t)a->h.len + 1);
                 if ((a->flags & ARR_F_F64) && !a_is_double(argv[1])) arr_f64_unmark(a);
                 memmove(a->items + i + 1, a->items + i,
@@ -158,6 +159,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     arr_shrink(a);
                     return mkint_full(r);
                 }
+                arr_ensure_aval(a);
                 aval r = a->items[i];
                 memmove(a->items + i, a->items + i + 1, (size_t)(a->h.len - (uint64_t)i - 1) * sizeof(aval));
                 a->h.len--;
@@ -220,6 +222,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     }
                     return A_NONE;
                 }
+                arr_ensure_aval(a);
                 for (uint64_t i = 0; i < a->h.len / 2; ++i) {
                     uint64_t j = a->h.len - 1 - i;
                     aval t = a->items[i]; a->items[i] = a->items[j]; a->items[j] = t;

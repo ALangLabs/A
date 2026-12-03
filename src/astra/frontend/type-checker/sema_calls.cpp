@@ -87,18 +87,8 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
     // for every other instantiation in the module.
     const StructSym& structSym = structIt->second;
     auto memberMapping = [&]() {
-      std::unordered_map<TypePtr, TypePtr> mapping;
-      for (std::size_t i = 0; i < structSym.typeParamVars.size(); ++i) {
-        if (i < object->params.size()) {
-          mapping[structSym.typeParamVars[i]] = object->params[i];
-        } else {
-          TypePtr fresh = freshVar(Constraint::None, structSym.typeParamVars[i]->varSpan,
-                                   "type parameter '" + structSym.typeParams[i] + "'");
-          fresh->allowUnresolved = true;
-          mapping[structSym.typeParamVars[i]] = fresh;
-        }
-      }
-      return mapping;
+      return callTypeParamMapping(structSym.typeParamVars, structSym.typeParams,
+                                  object->params, nullptr);
     };
     auto methodIt = structIt->second.methods.find(method);
     if (methodIt == structIt->second.methods.end()) {
@@ -130,11 +120,11 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
     // memberMapping comment above). The method's own type parameters (those
     // beyond the class's) get fresh vars per call, like generic functions —
     // or the explicit `<T, ...>` arguments when the call supplies them.
-    FnSig effective = methodIt->second;
+    const FnSig& declaredSig = methodIt->second;
     const std::size_t structParamCount = structSym.typeParamVars.size();
     const std::size_t ownParamCount =
-        effective.typeParamVars.size() > structParamCount
-            ? effective.typeParamVars.size() - structParamCount
+        declaredSig.typeParamVars.size() > structParamCount
+            ? declaredSig.typeParamVars.size() - structParamCount
             : 0;
     std::vector<TypePtr> explicitTypes;
     if (!call.typeArgs.empty()) {
@@ -159,11 +149,14 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
       explicitTypes.reserve(call.typeArgs.size());
       for (auto& ta : call.typeArgs) explicitTypes.push_back(resolveTypeExpr(*ta));
     }
-    if (!effective.typeParamVars.empty()) {
+    FnSig instantiated;
+    const FnSig* effectivePtr = &declaredSig;
+    if (!declaredSig.typeParamVars.empty()) {
+      instantiated = declaredSig;
       auto mapping = memberMapping();
       for (std::size_t i = structParamCount;
-           i < effective.typeParamVars.size(); ++i) {
-        TypePtr var = effective.typeParamVars[i];
+           i < instantiated.typeParamVars.size(); ++i) {
+        TypePtr var = instantiated.typeParamVars[i];
         std::size_t own = i - structParamCount;
         TypePtr fresh;
         if (own < explicitTypes.size()) {
@@ -178,13 +171,14 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
         mapping[var] = fresh;
       }
       std::vector<TypePtr> params;
-      params.reserve(effective.paramTypes.size());
-      for (const auto& p : effective.paramTypes)
+      params.reserve(instantiated.paramTypes.size());
+      for (const auto& p : instantiated.paramTypes)
         params.push_back(instantiateType(p, mapping));
-      effective.paramTypes = std::move(params);
-      effective.retType = instantiateType(effective.retType, mapping);
+      instantiated.paramTypes = std::move(params);
+      instantiated.retType = instantiateType(instantiated.retType, mapping);
+      effectivePtr = &instantiated;
     }
-    const FnSig& sig = effective;
+    const FnSig& sig = *effectivePtr;
     std::size_t total = sig.paramTypes.size();
     std::size_t expected = total - 1;  // exclude self
     // self is always required, so user-facing required count is requiredArgs()-1.

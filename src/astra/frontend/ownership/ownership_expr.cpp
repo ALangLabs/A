@@ -53,8 +53,7 @@ void Analyzer::useExpr(const Expr& expr) {
             // the same borrow bookkeeping as plain `xs.append(..)`.
             const std::string root = rootIdentName(*field.object);
             if (!root.empty()) {
-              auto kind = borrowKind_.find(root);
-              if (kind != borrowKind_.end() && kind->second == BorrowKind::Shared) {
+              if (isSharedBorrow(root)) {
                 // Mutating through a shared borrow is never allowed.
                 sink_.error(field.fieldSpan,
                             "Cannot call '" + field.field + "' through shared borrow '" +
@@ -161,12 +160,14 @@ void Analyzer::useExpr(const Expr& expr) {
 
 void Analyzer::analyzeComplexExpr(const Expr& expr) {
     if (const auto* lambda = dynamic_cast<const LambdaExpr*>(&expr)) {
-      Snapshot saved = snapshot();
+      // Expression bodies cannot create borrows or views (those come from
+      // let/assign), so only the scope stack needs restoring here.
+      auto savedScopes = scopes_;
       scopes_.emplace_back();
       for (const auto& param : lambda->params) declare(param.name);
       useExpr(*lambda->body);
       popScope();
-      restore(saved);
+      scopes_ = std::move(savedScopes);
       return;
     }
     if (const auto* match = dynamic_cast<const MatchExpr*>(&expr)) {
@@ -183,13 +184,13 @@ void Analyzer::analyzeComplexExpr(const Expr& expr) {
     }
     if (const auto* comprehension = dynamic_cast<const ComprehensionExpr*>(&expr)) {
       useExpr(*comprehension->iterable);
-      Snapshot saved = snapshot();
+      auto savedScopes = scopes_;
       scopes_.emplace_back();
       declare(comprehension->var);
       if (comprehension->condition) useExpr(*comprehension->condition);
       useExpr(*comprehension->element);
       popScope();
-      restore(saved);
+      scopes_ = std::move(savedScopes);
     }
   }
 
@@ -209,7 +210,6 @@ void Analyzer::analyzeMove(const CallExpr& call) {
         state = &scopes_.back().vars[ident.name];
       }
       state->moved = true;
-      state->movedAt = value.span;
       return;
     }
     // move() transfers ownership out of a binding. Field/index arguments

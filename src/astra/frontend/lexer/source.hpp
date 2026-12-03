@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace a {
@@ -14,13 +15,14 @@ class SourceFile {
   const std::string& text() const { return text_; }
 
   // Returns the text of a 1-based line without its line terminator. Out of
-  // range requests return an empty string.
-  std::string lineText(int line) const;
+  // range requests return an empty view.
+  std::string_view lineText(int line) const;
 
  private:
   std::string path_;
   std::string text_;
-  std::vector<std::string> lines_;
+  // Views into text_; populated once at construction, stable thereafter.
+  std::vector<std::string_view> lines_;
 };
 
 }  // namespace a

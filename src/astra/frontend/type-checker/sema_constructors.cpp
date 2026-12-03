@@ -1,6 +1,36 @@
 #include "type-checker/sema_internal.hpp"
 
 namespace a {
+
+std::unordered_map<TypePtr, TypePtr> Sema::typeParamMapping(
+    const std::vector<TypePtr>& paramVars, const std::vector<TypePtr>& args) const {
+  std::unordered_map<TypePtr, TypePtr> mapping;
+  const std::size_t count = std::min(paramVars.size(), args.size());
+  mapping.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) mapping[paramVars[i]] = args[i];
+  return mapping;
+}
+
+std::unordered_map<TypePtr, TypePtr> Sema::callTypeParamMapping(
+    const std::vector<TypePtr>& paramVars, const std::vector<std::string>& paramNames,
+    const std::vector<TypePtr>& explicitTypes, std::vector<TypePtr>* typeArgs) {
+  std::unordered_map<TypePtr, TypePtr> mapping;
+  mapping.reserve(paramVars.size());
+  for (std::size_t i = 0; i < paramVars.size(); ++i) {
+    TypePtr inst;
+    if (i < explicitTypes.size()) {
+      inst = explicitTypes[i];
+    } else {
+      inst = freshVar(Constraint::None, paramVars[i]->varSpan,
+                      "type parameter '" + paramNames[i] + "'");
+      inst->allowUnresolved = true;
+    }
+    mapping[paramVars[i]] = inst;
+    if (typeArgs) typeArgs->push_back(inst);
+  }
+  return mapping;
+}
+
 TypePtr Sema::checkFunctionValueCall(const std::string& name, TypePtr fnType, CallExpr& call) {
   if (!call.typeArgs.empty()) {
     // Function values (variables, lambdas, parameters) carry no generic
@@ -81,7 +111,8 @@ void Sema::checkOffloadCall(const FnDecl& callee, CallExpr& call) {
 }
 
 TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
-  FnSig effective = sig;
+  FnSig instantiated;
+  const FnSig* effectivePtr = &sig;
   // Explicit call-site type arguments (`f<i64>(x)`) pin the signature's type
   // parameters directly instead of leaving them to be inferred from the
   // arguments. Anything not pinned still gets a fresh variable per call.
@@ -109,25 +140,17 @@ TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
     for (auto& ta : call.typeArgs) explicitTypes.push_back(resolveTypeExpr(*ta));
   }
   if (!sig.typeParams.empty()) {
-    std::unordered_map<TypePtr, TypePtr> mapping;
-    for (std::size_t i = 0; i < sig.typeParamVars.size(); ++i) {
-      TypePtr inst;
-      if (i < explicitTypes.size()) {
-        inst = explicitTypes[i];
-      } else {
-        inst = freshVar(Constraint::None,
-                        sig.typeParamVars[i]->varSpan,
-                        "type parameter '" + sig.typeParams[i] + "'");
-        inst->allowUnresolved = true;
-      }
-      mapping[sig.typeParamVars[i]] = inst;
-    }
+    instantiated = sig;
+    auto mapping = callTypeParamMapping(sig.typeParamVars, sig.typeParams,
+                                        explicitTypes, nullptr);
     std::vector<TypePtr> params;
     params.reserve(sig.paramTypes.size());
     for (const auto& p : sig.paramTypes) params.push_back(instantiateType(p, mapping));
-    effective.paramTypes = std::move(params);
-    effective.retType = instantiateType(sig.retType, mapping);
+    instantiated.paramTypes = std::move(params);
+    instantiated.retType = instantiateType(sig.retType, mapping);
+    effectivePtr = &instantiated;
   }
+  const FnSig& effective = *effectivePtr;
 
   for (auto& arg : call.args) {
     if (!arg.name.empty()) {
@@ -206,17 +229,9 @@ TypePtr Sema::checkStructConstruction(const StructSym& sym, CallExpr& call) {
       return typeStruct(sym.name);
     }
     for (auto& ta : call.typeArgs) typeArgs.push_back(resolveTypeExpr(*ta));
-    for (std::size_t i = 0; i < sym.typeParamVars.size(); ++i) {
-      mapping[sym.typeParamVars[i]] = typeArgs[i];
-    }
+    mapping = typeParamMapping(sym.typeParamVars, typeArgs);
   } else {
-    for (std::size_t i = 0; i < sym.typeParamVars.size(); ++i) {
-      TypePtr fresh = freshVar(Constraint::None, sym.typeParamVars[i]->varSpan,
-                              "type parameter '" + sym.typeParams[i] + "'");
-      fresh->allowUnresolved = true;
-      mapping[sym.typeParamVars[i]] = fresh;
-      typeArgs.push_back(fresh);
-    }
+    mapping = callTypeParamMapping(sym.typeParamVars, sym.typeParams, {}, &typeArgs);
   }
   std::vector<std::pair<std::string, TypePtr>> fields;
   fields.reserve(sym.fields.size());
@@ -354,7 +369,12 @@ bool Sema::enumNamespaceUse(ExprPtr& object, const std::string& enumQ) {
     return alias != structAliases_.end() && alias->second == enumQ;
   }
   if (auto* fe = dynamic_cast<FieldExpr*>(object.get())) {
-    TypePtr inner = resolveType(inferExpr(*fe->object));
+    // The prefix is usually already inferred by the caller; reuse that type
+    // instead of re-running inference (which could double-report diagnostics).
+    TypePtr innerType = fe->object->inferredType
+                            ? fe->object->inferredType
+                            : inferExpr(*fe->object);
+    TypePtr inner = resolveType(innerType);
     if (inner->kind == TypeKind::Module) {
       if (inner->moduleId < 0) return false;
       const StringMap<std::string>& enumExports = exportsFor(inner->moduleId).enums;
@@ -410,17 +430,9 @@ TypePtr Sema::checkVariantConstruction(EnumInfo& info, FieldExpr& field, CallExp
       return result;
     }
     for (auto& ta : call.typeArgs) typeArgs.push_back(resolveTypeExpr(*ta));
-    for (std::size_t i = 0; i < info.typeParamVars.size(); ++i) {
-      mapping[info.typeParamVars[i]] = typeArgs[i];
-    }
+    mapping = typeParamMapping(info.typeParamVars, typeArgs);
   } else {
-    for (std::size_t i = 0; i < info.typeParamVars.size(); ++i) {
-      TypePtr fresh = freshVar(Constraint::None, info.typeParamVars[i]->varSpan,
-                               "type parameter '" + info.typeParams[i] + "'");
-      fresh->allowUnresolved = true;
-      mapping[info.typeParamVars[i]] = fresh;
-      typeArgs.push_back(fresh);
-    }
+    mapping = callTypeParamMapping(info.typeParamVars, info.typeParams, {}, &typeArgs);
   }
 
   std::vector<std::pair<std::string, TypePtr>> fields;

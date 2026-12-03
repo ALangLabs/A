@@ -445,6 +445,13 @@ aval a_setitem(aval obj, aval idx, aval val) {
         case K_LIST: {
             AArr *a = (AArr *)obj_of(obj);
             int64_t i = normalize_index(expect_int64(idx, "index"), a->h.len);
+            if (arr_boolb(a)) {
+                if (val == A_TRUE || val == A_FALSE) {
+                    ((uint8_t *)a->iitems)[i] = (val == A_TRUE) ? 1 : 0;
+                    return val;
+                }
+                arr_ensure_aval(a);
+            }
             if (arr_packed(a)) {
                 if (is_int_val(val)) {
                     a->iitems[i] = int_val_full(val);
@@ -586,15 +593,74 @@ aval a_slice(aval obj, aval lo, aval hi, aval step) {
     }
     if (o->type == T_STR || o->type == T_ROPE) {
         AStr *s = astr_flat(obj);
+        if (st == 1) {
+            /* Contiguous slice: two codepoint->byte walks, then one range
+               copy. The per-char loop below rescanned from byte 0 for every
+               emitted char — O(chars x bytes) on long strings. The stepped
+               u8_len segmentation is identical, so [cp_to_byte(start),
+               cp_to_byte(stop)) is exactly the concatenation of chars. */
+            uint64_t b0 = cp_to_byte(s->data, s->h.len, start);
+            uint64_t b1 = cp_to_byte(s->data, s->h.len, stop);
+            if (b1 <= b0) return a_str_new("", 0);
+            return a_str_new(s->data + b0, b1 - b0);
+        }
         Buf b;
         buf_init(&b);
-        for (int64_t i = start; st > 0 ? i < stop : i > stop;) {
-            uint64_t boff = cp_to_byte(s->data, s->h.len, i);
-            int l = u8_len((unsigned char)s->data[boff]);
-            if (boff + (uint64_t)l > s->h.len) l = 1;
-            if (boff < s->h.len) buf_addn(&b, s->data + boff, (size_t)l);
-            if (st > 0) { if (i > INT64_MAX - st) break; i += st; }
-            else { if (i < INT64_MIN - st) break; i += st; }
+        if (st > 0) {
+            /* Positive step: advance the byte cursor st code points per
+               emitted char — one forward pass total, same u8_len stepping
+               as cp_to_byte. */
+            uint64_t boff = cp_to_byte(s->data, s->h.len, start);
+            for (int64_t i = start; i < stop;) {
+                if (boff < s->h.len) {
+                    int l = u8_len((unsigned char)s->data[boff]);
+                    if (boff + (uint64_t)l > s->h.len) l = 1;
+                    buf_addn(&b, s->data + boff, (size_t)l);
+                }
+                for (int64_t k = 0; k < st && boff < s->h.len; ++k) {
+                    int l = u8_len((unsigned char)s->data[boff]);
+                    if (boff + (uint64_t)l > s->h.len) l = 1;
+                    boff += (uint64_t)l;
+                }
+                if (i > INT64_MAX - st) break;
+                i += st;
+            }
+            return buf_take(&b);
+        }
+        /* Negative step: indices descend, so collect the byte offset of
+           each emitted char in one forward pass (ascending order), then
+           emit in reverse. Same u8_len stepping as cp_to_byte. */
+        uint64_t cnt = 0;
+        for (int64_t i = start; i > stop;) {
+            ++cnt;
+            if (i < INT64_MIN - st) break;
+            i += st;
+        }
+        if (cnt) {
+            /* Byte offsets fit uint32: string length is a uint32 header. */
+            uint32_t *offs = (uint32_t *)xmalloc(cnt * sizeof(uint32_t));
+            int64_t last = start + (int64_t)(cnt - 1) * st;  /* smallest emitted index */
+            uint64_t boff = cp_to_byte(s->data, s->h.len, last);
+            /* -st overflows only for INT64_MIN, where the original index
+               loop was already UB; clamp to a huge-but-safe advance. */
+            int64_t adv = st == INT64_MIN ? INT64_MAX : -st;
+            for (uint64_t j = 0; j < cnt; ++j) {
+                offs[j] = (uint32_t)boff;
+                for (int64_t k = 0; k < adv && boff < s->h.len; ++k) {
+                    int l = u8_len((unsigned char)s->data[boff]);
+                    if (boff + (uint64_t)l > s->h.len) l = 1;
+                    boff += (uint64_t)l;
+                }
+            }
+            for (uint64_t t = 0; t < cnt; ++t) {
+                uint64_t o2 = offs[cnt - 1 - t];
+                if (o2 < s->h.len) {
+                    int l = u8_len((unsigned char)s->data[o2]);
+                    if (o2 + (uint64_t)l > s->h.len) l = 1;
+                    buf_addn(&b, s->data + o2, (size_t)l);
+                }
+            }
+            free(offs);
         }
         return buf_take(&b);
     }
@@ -764,7 +830,7 @@ aval a_iter_next(aval it, aval *out) {
             AArr *a = (AArr *)so;
             if (iter->idx >= a->h.len) { iter->src = A_NONE; return (aval)0; }
             uint64_t i = iter->idx++;
-            *out = arr_packed(a) ? mkint_full(a->iitems[i]) : a->items[i];
+            *out = arr_elem(a, i);
             return (aval)1;
         }
         case ITAG_VIEW: {

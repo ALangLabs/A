@@ -37,7 +37,6 @@ inline bool isMutatingMethod(const std::string& method) {
 
 struct OwnershipState {
   bool moved = false;
-  Span movedAt;
 };
 
 enum class BorrowKind { View, Shared, Mutable };
@@ -125,6 +124,9 @@ class Analyzer {
                                   const std::string& except = {}) const;
   void requireNotSharedBorrowed(const std::string& name, const std::string& action,
                                 Span span, const std::string& except = {});
+  bool isSharedBorrow(const std::string& name) const;
+  void reportBorrowConflict(const std::string& name, const std::string& action,
+                            Span span, const std::string& borrower) const;
 
   // --------------------------------------------------------- statements
 

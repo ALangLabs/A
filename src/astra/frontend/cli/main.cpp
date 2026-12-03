@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -65,6 +66,7 @@ void printUsage(std::ostream& os) {
      << "  -w, --write      rewrite source in place (fmt)\n"
      << "  --check          exit nonzero if file needs formatting (fmt)\n"
      << "  --indent <n>     indentation width (fmt, default 4)\n"
+     << "  --width <n>      max line width (fmt, default 100)\n"
      << "  --json           structured JSON (doc, check)\n"
      << "  --parallel       check modules in parallel (async type checking; same diagnostics)\n"
      << "  -j <n>, --jobs <n>  parallel jobs (default: serial; -j 0 = all cores)\n"
@@ -121,6 +123,7 @@ struct Options {
   bool optnone = false;
   int optimizationLevel = 3;  // 0..3 (Os/Oz map to 1, Ofast to 3)
   int indentWidth = 4;
+  int maxLineWidth = 0;  // 0 = formatter default (100)
   int jobs = 1;
 };
 
@@ -194,6 +197,13 @@ bool parseOptions(int argc, char** argv, Options& options, std::ostream& err) {
     } else if (arg.rfind("--indent=", 0) == 0) {
       try { options.indentWidth = std::stoi(arg.substr(9)); } catch (...) { err << "error: invalid indentation width\n"; return false; }
       if (options.indentWidth < 1 || options.indentWidth > 16) { err << "error: indentation width must be 1-16\n"; return false; }
+    } else if (arg == "--width") {
+      if (i + 1 >= argc) { err << "error: '--width' requires a number\n"; return false; }
+      try { options.maxLineWidth = std::stoi(argv[++i]); } catch (...) { err << "error: invalid line width\n"; return false; }
+      if (options.maxLineWidth < 20) { err << "error: line width must be >= 20\n"; return false; }
+    } else if (arg.rfind("--width=", 0) == 0) {
+      try { options.maxLineWidth = std::stoi(arg.substr(8)); } catch (...) { err << "error: invalid line width\n"; return false; }
+      if (options.maxLineWidth < 20) { err << "error: line width must be >= 20\n"; return false; }
     } else if (arg == "-o") {
       if (i + 1 >= argc) { err << "error: '-o' requires a path\n"; return false; }
       options.outputPath = argv[++i];
@@ -289,7 +299,7 @@ bool parseOptions(int argc, char** argv, Options& options, std::ostream& err) {
     }
   }
   if (options.command != "build" && options.command != "doc" && !options.outputPath.empty()) { err << "error: '-o' is only valid with 'build' or 'doc'\n"; return false; }
-  if (options.command != "fmt" && (options.writeInPlace || options.checkOnly || options.indentWidth != 4)) {
+  if (options.command != "fmt" && (options.writeInPlace || options.checkOnly || options.indentWidth != 4 || options.maxLineWidth != 0)) {
     err << "error: fmt options are only valid with 'fmt'\n"; return false;
   }
   if (options.command != "doc" && options.command != "check" && options.jsonOutput) {
@@ -332,10 +342,16 @@ int main(int argc, char** argv) {
   config.checkOnly = options.command == "check";
   config.useColor = options.useColor;
   config.jsonDiagnostics = options.jsonOutput && options.command == "check";
-  config.jobs = options.jobs == 0 ? 0 : options.jobs;  // 0 -> analyzeParallel resolves core count
+  config.jobs = options.jobs;
   config.optimizationLevel = options.optimizationLevel;
   if (const char* env = std::getenv("A_JOBS")) {
     try { if (options.jobs == 1) config.jobs = std::stoi(env); } catch (...) {}
+  }
+  // jobs <= 0 means "all cores" (--parallel / -j 0 / A_JOBS=0); resolve it
+  // here — the pipeline only parallelizes when jobs > 1.
+  if (config.jobs <= 0) {
+    const unsigned hc = std::thread::hardware_concurrency();
+    config.jobs = hc ? static_cast<int>(hc) : 4;
   }
   config.modulePaths = options.modulePaths;
   // apm packages are found automatically: for an `apm.json` project, add
@@ -375,7 +391,7 @@ int main(int argc, char** argv) {
   }
   if (options.command == "check") return a::runFile(options.path, config, std::cin, std::cout, std::cerr);
   if (options.command == "fmt") {
-    a::FormatFileOptions fmt; fmt.checkOnly = options.checkOnly; fmt.writeInPlace = options.writeInPlace; fmt.indentWidth = options.indentWidth; fmt.useColor = options.useColor;
+    a::FormatFileOptions fmt; fmt.checkOnly = options.checkOnly; fmt.writeInPlace = options.writeInPlace; fmt.indentWidth = options.indentWidth; fmt.maxLineWidth = options.maxLineWidth; fmt.useColor = options.useColor;
     return a::formatFile(options.path, fmt, std::cout, std::cerr);
   }
   if (options.command == "doc") {

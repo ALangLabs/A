@@ -6,7 +6,10 @@
 #include <atomic>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "name-resolution/native_modules.hpp"
 #include "tooling/source_text.hpp"
@@ -57,12 +60,9 @@ inline bool terminatesFlow(const Stmt& stmt) {
 }
 
 inline bool isConversionBuiltin(const std::string& name) {
-  static const char* names[] = {"i8", "i16",  "i32", "i64", "u8",
-                                "u16", "u32", "u64", "f32", "f64"};
-  for (const char* n : names) {
-    if (name == n) return true;
-  }
-  return false;
+  static const std::unordered_set<std::string> names = {
+      "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"};
+  return names.count(name) != 0;
 }
 
 // If `expr` is an integer literal (possibly behind unary '-'), writes its
@@ -103,16 +103,14 @@ inline bool sizedIntHolds(const TypePtr& type, std::int64_t value, bool negated)
 }
 
 inline bool isMathBuiltin(const std::string& name) {
-  static const char* names[] = {"sqrt", "sin",  "cos",   "tan",   "exp",  "log",
-                                "floor", "ceil", "round", "trunc", "log2", "log10"};
-  for (const char* n : names) {
-    if (name == n) return true;
-  }
-  return false;
+  static const std::unordered_set<std::string> names = {
+      "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log",
+      "floor", "ceil", "round", "trunc", "log2", "log10"};
+  return names.count(name) != 0;
 }
 
 inline bool isKnownBuiltin(const std::string& name) {
-  static const char* names[] = {
+  static const std::unordered_set<std::string> names = {
       "print",    "eprint",   "input",     "len",      "str",      "abs",
       "int",      "float",    "bool",      "min",      "max",      "pow",
       "flush",    "type",     "isinstance",
@@ -148,42 +146,42 @@ inline bool isKnownBuiltin(const std::string& name) {
       "sadd_overflow", "ssub_overflow", "smul_overflow",
       "uadd_overflow", "usub_overflow", "umul_overflow",
       "expect", "likely", "unlikely"};
-  for (const char* n : names) {
-    if (name == n) return true;
-  }
+  if (names.count(name) != 0) return true;
   return isConversionBuiltin(name) || isMathBuiltin(name) || isStdlibBuiltin(name);
 }
 
 inline TypePtr builtinConstantType(const std::string& name) {
   if (name == "PI" || name == "E") return typeFloat(64);
   if (name == "stdout" || name == "stderr") return typeIO();
-  struct IntConstant {
-    const char* name;
-    int bits;
-    bool isSigned;
-  };
-  static const IntConstant ints[] = {
-      {"I8_MIN", 8, true},   {"I8_MAX", 8, true},   {"I16_MIN", 16, true},
-      {"I16_MAX", 16, true}, {"I32_MIN", 32, true}, {"I32_MAX", 32, true},
-      {"I64_MIN", 64, true}, {"I64_MAX", 64, true}, {"U8_MAX", 8, false},
-      {"U16_MAX", 16, false}, {"U32_MAX", 32, false}};
-  for (const auto& entry : ints) {
-    if (name == entry.name) return typeInt(entry.bits, entry.isSigned);
+  // (bits, isSigned) per sized-int constant.
+  static const std::unordered_map<std::string, std::pair<int, bool>> ints = {
+      {"I8_MIN", {8, true}},   {"I8_MAX", {8, true}},
+      {"I16_MIN", {16, true}}, {"I16_MAX", {16, true}},
+      {"I32_MIN", {32, true}}, {"I32_MAX", {32, true}},
+      {"I64_MIN", {64, true}}, {"I64_MAX", {64, true}},
+      {"U8_MAX", {8, false}},  {"U16_MAX", {16, false}},
+      {"U32_MAX", {32, false}}};
+  if (auto it = ints.find(name); it != ints.end()) {
+    return typeInt(it->second.first, it->second.second);
   }
-  struct FloatConstant {
-    const char* name;
-    int bits;
-  };
-  static const FloatConstant floats[] = {
+  static const std::unordered_map<std::string, int> floats = {
       {"F32_MIN", 32}, {"F32_MAX", 32}, {"F64_MIN", 64}, {"F64_MAX", 64}};
-  for (const auto& entry : floats) {
-    if (name == entry.name) return typeFloat(entry.bits);
+  if (auto it = floats.find(name); it != floats.end()) {
+    return typeFloat(it->second);
   }
   return nullptr;
 }
 
 inline bool isBuiltinConstant(const std::string& name) {
   return builtinConstantType(name) != nullptr;
+}
+
+// A fresh unconstrained type variable for values whose type is only known at
+// runtime (Python interop results, dynamic builtin returns).
+inline TypePtr dynamicType() {
+  auto type = makeType(TypeKind::Var);
+  type->allowUnresolved = true;
+  return type;
 }
 
 // Collapses every whitespace run in an `ic` argument's source slice to a

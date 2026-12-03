@@ -52,16 +52,39 @@ aval a_str_joinsep(aval sep, uint64_t n, aval *items) {
     return outv;
 }
 
-aval list_from_vec(const aval *p, uint64_t n, int tuple) {
+aval a_list_take_vec(aval *v, uint64_t n, int tuple) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->h.type = tuple ? T_TUPLE : T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
-    a->items = (aval *)xmalloc((size_t)(n ? n : 1) * sizeof(aval));
+    a->items = v;
     a->iitems = NULL;
     a->flags = 0;
-    if (n) memcpy(a->items, p, (size_t)n * sizeof(aval));
+    if (!tuple && n) {
+        /* all-bool literal: keep byte-packed storage (8x smaller) */
+        int all_bool = 1;
+        for (uint64_t i = 0; i < n; ++i)
+            if (v[i] != A_TRUE && v[i] != A_FALSE) {
+                all_bool = 0;
+                break;
+            }
+        if (all_bool) {
+            uint8_t *bb = (uint8_t *)xmalloc((size_t)n);
+            for (uint64_t i = 0; i < n; ++i) bb[i] = (v[i] == A_TRUE) ? 1 : 0;
+            free(v);
+            a->items = NULL;
+            a->iitems = (int64_t *)bb;
+            arr_iitems_raw(a);
+            a->flags = ARR_F_BOOLB;
+        }
+    }
     return mkobj(&a->h);
+}
+
+aval list_from_vec(const aval *p, uint64_t n, int tuple) {
+    aval *items = (aval *)xmalloc((size_t)(n ? n : 1) * sizeof(aval));
+    if (n) memcpy(items, p, (size_t)n * sizeof(aval));
+    return a_list_take_vec(items, n, tuple);
 }
 
 /* Packed int list straight from int64 storage: no aval round-trip, so a
@@ -293,8 +316,11 @@ static aval deepcopy(aval v, int depth, DCMap *m) {
             AArr *a = (AArr *)o;
             aval r = a_set_new();
             dcmap_put(m, o, r);
+            AVec sv = { NULL, 0, 0 };
             for (uint64_t i = 0; i < a->h.len; ++i)
-                a_set_add(r, deepcopy(arr_elem(a, i), depth + 1, m));
+                avec_push(&sv, deepcopy(arr_elem(a, i), depth + 1, m));
+            set_add_bulk((AArr *)obj_of(r), sv.p, sv.len);
+            free(sv.p);
             return r;
         }
         case T_DICT:

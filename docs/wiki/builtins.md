@@ -78,6 +78,53 @@ empty string when it is unset — it is *not* an `Optional`. Use
 `fs.getenv(name) -> String?` (or `std:os`'s `getenv`) when unset and empty
 must be distinguished.
 
+### `kernel_ops` — native ML kernels
+
+`kernel_ops` is the fused dense-array layer that `std:math` is built on
+(`src/astra/runtime/kernels.c`; signatures also in
+`frontend/name-resolution/builtin_docs_kernels.hpp`). 1-D kernels take and
+return flat `[number]` lists; 2-D kernels take nested `[[number]]` lists and
+return `[[f64]]` (a flat argument is read as a single row). Binary fused ops
+require equal lengths — broadcasting is `std:math`'s job. Reductions over an
+all-int list return an int; everything else returns `f64`.
+
+- Elementwise: `fused_add`, `fused_sub`, `fused_mul`, `fused_div`,
+  `fused_mul_add` (single-rounding `fma`), `fused_scale`, `fused_clamp`,
+  `fused_pow`, `fused_min`, `fused_max`, `fused_sqrt`, `fused_exp`,
+  `fused_log`, `fused_reciprocal`.
+- Activations: `relu`, `leaky_relu`, `elu`, `sigmoid`, `tanh`, `gelu`,
+  `silu`, `softplus`, `mish`, `bias_relu`, `normalize` (L2).
+- Reductions: `dot`, `reduce_sum`, `reduce_prod`, `reduce_min`,
+  `reduce_max`, `reduce_mean`, `reduce_var`, `reduce_std`,
+  `reduce_norm(xs, ord)`, `argmax`, `argmin`.
+- Matrices: `matvec`, `matmul`, `transpose`, `outer`, `eye`, `zeros`,
+  `ones`, `full`, `reshape`, `trace`, `diag`, `colsum` (column sums),
+  `linear(x, w, b)` (fused `x @ w^T + b`, torch `F.linear` layout),
+  `matmul_nt` (`a @ b^T`), `matmul_tn` (`a^T @ b`).
+- Normalizations: `softmax`, `softmax_rows`, `log_softmax`, `rms_norm`,
+  `layer_norm`, `layer_norm_rows`.
+- Attention: `attention_scores(q, k)`, `attention(q, k, v)` (single-query
+  scaled dot-product, softmax and value mix fused in one pass).
+- Signal: `conv1d(input, kernel, stride)`, `max_pool1d(input, size, stride)`,
+  `avg_pool1d(input, size, stride)`.
+- Quantization: `quantize_int8(xs, scale)` (`round(clamp(x/scale, -127, 127))`),
+  `dequantize_int8(xs, scale)`.
+- Low-precision dtypes (`0=f64`, `1=f32`, `2=bf16`, `3=f16`, or the dtype
+  name as a string): `dt_round`, `dt_round_arr`, `dt_bits`, `dt_bits_arr`,
+  `dt_from_bits`, `dt_from_bits_arr`, `dt_name`, `dt_itemsize`.
+  Rounding is round-to-nearest-even, and `dt_bits`/`dt_from_bits` expose the
+  packed bit pattern (f64: 64, f32: 32, bf16/f16: 16 bits) so buffers can be
+  stored at low precision while staying `[f64]`-backed.
+
+```python
+import std:kernel_ops
+
+w = [[1.0, 0.0], [0.0, 1.0]]
+print(kernel_ops.linear([[1.0, 2.0]], w, [10.0, 20.0]))   # [[11.0, 22.0]]
+print(kernel_ops.log_softmax([1.0, 2.0]))                # [-1.313…, -0.313…]
+print(kernel_ops.dt_round(0.1, 1))                       # 0.10000000149011612
+```
+
 `core.bytes_utf8_decode(bytes) -> String?` and `core.bytes_utf8_encode(s) ->
 [i64]` are the single-pass native conversions behind `std:bytes`
 `utf8_decode`/`utf8_encode`; they exist so a multi-megabyte body decodes in

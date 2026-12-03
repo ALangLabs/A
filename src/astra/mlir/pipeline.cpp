@@ -44,11 +44,22 @@ void registerADialect(mlir::MLIRContext &ctx) {
   ctx.getOrLoadDialect("a");
 }
 
-void registerAllDialects(mlir::MLIRContext &ctx) {
-  ctx.loadDialect<mlir::LLVM::LLVMDialect, mlir::func::FuncDialect,
-                  mlir::scf::SCFDialect, mlir::cf::ControlFlowDialect,
+void registerCoreDialectAllocators(mlir::DialectRegistry &registry) {
+  registry.insert<mlir::func::FuncDialect, mlir::LLVM::LLVMDialect,
+                  mlir::cf::ControlFlowDialect, mlir::scf::SCFDialect,
                   mlir::arith::ArithDialect, mlir::index::IndexDialect,
                   mlir::vector::VectorDialect>();
+}
+
+void loadCoreDialects(mlir::MLIRContext &ctx) {
+  ctx.loadDialect<mlir::func::FuncDialect, mlir::LLVM::LLVMDialect,
+                  mlir::cf::ControlFlowDialect, mlir::scf::SCFDialect,
+                  mlir::arith::ArithDialect, mlir::index::IndexDialect,
+                  mlir::vector::VectorDialect>();
+}
+
+void registerAllDialects(mlir::MLIRContext &ctx) {
+  loadCoreDialects(ctx);
   registerADialect(ctx);
 }
 

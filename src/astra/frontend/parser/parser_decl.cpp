@@ -2,6 +2,19 @@
 
 namespace a {
 
+bool Parser::matchPass() {
+  if (!check(Tok::KwPass)) return false;
+  advance();
+  expectNewline();
+  return true;
+}
+
+std::unique_ptr<FnDecl> Parser::parseMethodDecl(PendingDoc& docs) {
+  auto method = parseFnDecl();
+  static_cast<FnDecl*>(method.get())->doc = docs.takePending();
+  return std::unique_ptr<FnDecl>(static_cast<FnDecl*>(method.release()));
+}
+
 void Parser::parseTypeParams(std::vector<std::string>& typeParams,
                              std::vector<std::string>& bounds,
                              std::vector<Span>& boundSpans) {
@@ -68,6 +81,24 @@ StmtPtr Parser::parseOffloadDecl() {
 
 StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
   Span start = cur().span;
+  // Mojo-style inlining control as a contextual keyword before `fn`
+  // (`always_inline` / `noinline` / `inline`); identifiers keep their
+  // ordinary meaning anywhere else. `entry` is a separate modifier.
+  FnDecl::InlineHint inlineHint = FnDecl::InlineHint::Default;
+  if (!entryKw && cur().kind == Tok::Ident &&
+      peek(1).kind == Tok::KwFn) {
+    const std::string& mod = cur().lexeme;
+    if (mod == "always_inline") {
+      inlineHint = FnDecl::InlineHint::Always;
+      advance();
+    } else if (mod == "noinline") {
+      inlineHint = FnDecl::InlineHint::Never;
+      advance();
+    } else if (mod == "inline") {
+      inlineHint = FnDecl::InlineHint::Hint;
+      advance();
+    }
+  }
   if (entryKw) {
     advance();  // consume 'entry'
   } else {
@@ -80,6 +111,7 @@ StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
   decl->name = nameTok.lexeme;
   decl->nameSpan = nameTok.span;
   decl->isEntry = entryKw;
+  decl->inlineHint = inlineHint;
 
   if (check(Tok::Lt)) {
     parseTypeParams(decl->typeParams, decl->whereClause, decl->whereSpans);
@@ -155,24 +187,23 @@ StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
     --fnDepth_;
     return decl;
   }
-  if (match(Tok::Colon)) {
-    if (match(Tok::Eq)) {
-      auto value = parseExpression();
-      auto ret = std::make_unique<ReturnStmt>();
-      ret->span = spanOf(value);
-      ret->value = std::move(value);
-      expectNewline();
-      decl->body.push_back(std::move(ret));
-    } else {
-      decl->body = parseSuite();
-    }
-  } else if (match(Tok::Eq)) {
+  // `name: expr` / `name = expr` expression bodies all become `return expr`.
+  auto exprBody = [&]() {
     auto value = parseExpression();
     auto ret = std::make_unique<ReturnStmt>();
     ret->span = spanOf(value);
     ret->value = std::move(value);
     expectNewline();
     decl->body.push_back(std::move(ret));
+  };
+  if (match(Tok::Colon)) {
+    if (match(Tok::Eq)) {
+      exprBody();
+    } else {
+      decl->body = parseSuite();
+    }
+  } else if (match(Tok::Eq)) {
+    exprBody();
   } else {
     fail(cur().span, "Expected ':' or '=' after function signature.");
   }
@@ -201,10 +232,7 @@ StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
           asg->op = "=";
           asg->binop = BinOp::Invalid;
           asg->opSpan = decl->nameSpan;
-          auto tgt = std::make_unique<IdentExpr>();
-          tgt->name = decl->name;
-          tgt->span = decl->nameSpan;
-          asg->target = std::move(tgt);
+          asg->target = makeIdent(decl->name, decl->nameSpan);
           asg->value = std::move(lam);
           return asg;
         }
@@ -265,7 +293,9 @@ StmtPtr Parser::parseStructDecl() {
   decl->name = nameTok.lexeme;
   decl->nameSpan = nameTok.span;
 
-  if (match(Tok::Lt)) {
+  // `parseTypeParamNames` consumes the '<' itself, so peek with `check`
+  // rather than `match` (matching would eat the '<' and drop every name).
+  if (check(Tok::Lt)) {
     parseTypeParamNames(decl->typeParams);
   }
 
@@ -300,19 +330,16 @@ StmtPtr Parser::parseStructDecl() {
   PendingDoc docs;
   while (!check(Tok::Dedent) && !check(Tok::Eof)) {
     if (match(Tok::Newline)) continue;
-    if (check(Tok::KwPass)) {
-      advance();
-      expectNewline();
-      continue;
-    }
+    if (matchPass()) continue;
     // Python-style docstring inside struct / class body
     if (consumeBodyDocstring(docs, !(decl->fields.empty() && decl->methods.empty()))) {
       continue;
     }
-    if (check(Tok::KwFn)) {
-      auto method = parseFnDecl();
-      static_cast<FnDecl*>(method.get())->doc = docs.takePending();
-      decl->methods.push_back(std::unique_ptr<FnDecl>(static_cast<FnDecl*>(method.release())));
+    if (check(Tok::KwFn) ||
+        (check(Tok::Ident) && peek(1).kind == Tok::KwFn &&
+         (cur().lexeme == "always_inline" || cur().lexeme == "noinline" ||
+          cur().lexeme == "inline"))) {
+      decl->methods.push_back(parseMethodDecl(docs));
       continue;
     }
     const Token& fieldTok = expect(Tok::Ident, "a field or method declaration");
@@ -384,11 +411,7 @@ StmtPtr Parser::parseTraitDecl() {
   PendingDoc docs;
   while (!check(Tok::Dedent) && !check(Tok::Eof)) {
     if (match(Tok::Newline)) continue;
-    if (check(Tok::KwPass)) {
-      advance();
-      expectNewline();
-      continue;
-    }
+    if (matchPass()) continue;
     if (consumeBodyDocstring(docs, !decl->methods.empty())) continue;
     expect(Tok::KwFn, "a trait method signature");
     const Token& methodTok = expect(Tok::Ident, "a method name");
@@ -441,16 +464,13 @@ StmtPtr Parser::parseImplDecl() {
     docs.allowTypeDoc = false;
     while (!check(Tok::Dedent) && !check(Tok::Eof)) {
       if (match(Tok::Newline)) continue;
-      if (check(Tok::KwPass)) {
-        advance();
-        expectNewline();
-        continue;
-      }
+      if (matchPass()) continue;
       if (consumeBodyDocstring(docs, !decl->methods.empty())) continue;
-      if (check(Tok::KwFn)) {
-        auto method = parseFnDecl();
-        static_cast<FnDecl*>(method.get())->doc = docs.takePending();
-        decl->methods.push_back(std::unique_ptr<FnDecl>(static_cast<FnDecl*>(method.release())));
+      if (check(Tok::KwFn) ||
+          (check(Tok::Ident) && peek(1).kind == Tok::KwFn &&
+           (cur().lexeme == "always_inline" || cur().lexeme == "noinline" ||
+            cur().lexeme == "inline"))) {
+        decl->methods.push_back(parseMethodDecl(docs));
         continue;
       }
       fail(cur().span, "Expected a method definition or 'pass' in the impl body.");
@@ -473,7 +493,7 @@ StmtPtr Parser::parseImplDecl() {
   decl->name = nameTok.lexeme;
   decl->nameSpan = nameTok.span;
 
-  if (match(Tok::Lt)) {
+  if (check(Tok::Lt)) {
     parseTypeParamNames(decl->typeParams);
   }
 
@@ -543,25 +563,6 @@ StmtPtr Parser::parseTypedDeclaration() {
   decl->init = std::move(init);
   decl->mutableBinding = true;
   return decl;
-}
-
-StmtPtr Parser::parseDestructureDecl(bool mutableBinding, Span start) {
-  expect(Tok::LParen, "'('");
-  auto stmt = std::make_unique<DestructureStmt>();
-  while (true) {
-    const Token& nameTok = expect(Tok::Ident, "a binding name or '_'");
-    stmt->names.push_back(nameTok.lexeme);
-    stmt->nameSpans.push_back(nameTok.span);
-    if (!match(Tok::Comma)) break;
-    if (check(Tok::RParen)) break;
-  }
-  expect(Tok::RParen, "')' after the destructuring targets");
-  expect(Tok::Eq, "'=' (variables must be initialized)");
-  stmt->value = parseExpression();
-  expectNewline();
-  stmt->mutableBinding = mutableBinding;
-  stmt->span = Span::join(start, previousSpan());
-  return stmt;
 }
 
 StmtPtr Parser::buildDestructure(ExprPtr target, ExprPtr value, bool mutableBinding,

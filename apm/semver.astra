@@ -50,16 +50,16 @@ fn satisfies(version: String, spec: String):
     spec = spec.strip()
     if spec == "" or spec == "*" or spec == "latest":
         return true
+    v = parse_version(version)
     clauses = spec.split(",")
     for c in clauses:
-        if not _satisfies_one(version, c.strip()):
+        if not _satisfies_one(v, c.strip()):
             return false
     return true
 
-fn _satisfies_one(version: String, clause: String):
+fn _satisfies_one(v, clause: String):
     if clause == "" or clause == "*" or clause == "latest":
         return true
-    v = parse_version(version)
     if clause.startswith(">="):
         return cmp_ver(v, parse_version(clause[2..])) >= 0
     if clause.startswith("<="):
@@ -87,23 +87,12 @@ fn _satisfies_one(version: String, clause: String):
 """max_satisfying(versions, spec) -> highest version String, or "" when none."""
 fn max_satisfying(versions, spec: String):
     best = ""
+    best_v = [0, 0, 0]
     for v in versions:
         if satisfies(v, spec):
-            if best == "" or cmp_ver(parse_version(v), parse_version(best)) > 0:
+            pv = parse_version(v)
+            if best == "" or cmp_ver(pv, best_v) > 0:
                 best = v
+                best_v = pv
     return best
 
-"""valid_version(s) -> whether s parses as a numeric dotted version."""
-fn valid_version(s: String):
-    t = s.strip()
-    if t.startswith("v"):
-        t = t[1..]
-    if t == "":
-        return false
-    for p in t.split("."):
-        if p == "":
-            return false
-        for c in p.chars():
-            if str(c) < "0" or str(c) > "9":
-                return false
-    return true

@@ -136,11 +136,13 @@ inline int scopeAt(const FileIndex& file, int line, int col) {
   return best;
 }
 
-inline const SymbolDef* findGlobalTopLevel(const Compilation& compilation, const std::string& name) {
+inline ResolvedSymbol findGlobalTopLevel(const Compilation& compilation, const std::string& name) {
   for (const FileIndex& file : compilation.indexes) {
-    if (const SymbolDef* symbol = findTopLevel(file, name)) return symbol;
+    if (const SymbolDef* symbol = findTopLevel(file, name)) {
+      return ResolvedSymbol{symbol, &file};
+    }
   }
-  return nullptr;
+  return {};
 }
 
 inline ResolvedSymbol findModuleMember(const Compilation& compilation, int moduleId,
@@ -154,15 +156,20 @@ inline ResolvedSymbol findModuleMember(const Compilation& compilation, int modul
 
 inline ResolvedSymbol resolveName(const Compilation& compilation, const FileIndex& file, int scope,
                            const std::string& name, int line, int col) {
-  for (int current = scope; current >= 0;
-       current = file.scopes[static_cast<std::size_t>(current)].parent) {
-    const SymbolDef* best = nullptr;
-    for (const SymbolDef& symbol : file.symbols) {
-      if (symbol.scope != current || symbol.name != name) continue;
-      if (!symbol.hoisted && !startsBeforeOrAt(symbol.span, line, col)) continue;
-      if (!best || startsAfter(symbol.span, best->span)) best = &symbol;
+  const auto nameIt = file.symbolsByName.find(name);
+  if (nameIt != file.symbolsByName.end()) {
+    const std::vector<int>& candidates = nameIt->second;
+    for (int current = scope; current >= 0;
+         current = file.scopes[static_cast<std::size_t>(current)].parent) {
+      const SymbolDef* best = nullptr;
+      for (const int index : candidates) {
+        const SymbolDef& symbol = file.symbols[static_cast<std::size_t>(index)];
+        if (symbol.scope != current) continue;
+        if (!symbol.hoisted && !startsBeforeOrAt(symbol.span, line, col)) continue;
+        if (!best || startsAfter(symbol.span, best->span)) best = &symbol;
+      }
+      if (best) return ResolvedSymbol{best, &file};
     }
-    if (best) return ResolvedSymbol{best, &file};
   }
 
   for (const ImportDef& import : file.imports) {
@@ -173,14 +180,7 @@ inline ResolvedSymbol resolveName(const Compilation& compilation, const FileInde
     }
   }
 
-  if (const SymbolDef* symbol = findGlobalTopLevel(compilation, name)) {
-    for (const FileIndex& candidate : compilation.indexes) {
-      for (const SymbolDef& local : candidate.symbols) {
-        if (&local == symbol) return ResolvedSymbol{&local, &candidate};
-      }
-    }
-  }
-  return {};
+  return findGlobalTopLevel(compilation, name);
 }
 
 inline ResolvedSymbol resolveMember(const Compilation& compilation, const FileIndex& file,

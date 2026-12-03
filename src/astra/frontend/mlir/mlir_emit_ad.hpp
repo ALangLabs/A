@@ -37,4 +37,11 @@ bool emitEntryBodyMLIRDialect(const ModuleGraph& graph,
 bool emitEntrySupportMLIRDialect(const ModuleGraph& graph,
                                  const SemaResult& sema, std::string& out,
                                  std::string& error);
+// Single-run variant of the emitEntryBodyMLIRDialect /
+// emitEntrySupportMLIRDialect pair — same outputs, one runEntryBody pass.
+bool emitEntryBodyAndSupportMLIRDialect(const ModuleGraph& graph,
+                                        const SemaResult& sema,
+                                        std::string& bodyOut,
+                                        std::string& supportOut,
+                                        std::string& error);
 }  // namespace a

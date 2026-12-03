@@ -14,6 +14,9 @@
 namespace mlir {
 class ModuleOp;
 }
+namespace llvm {
+class Module;
+}
 
 namespace a {
 
@@ -39,6 +42,13 @@ void initMLIRBackend();
 int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
                        int optLevel, const std::string& objPath,
                        std::ostream& err);
+
+// Runs the standard per-module LLVM optimization pipeline
+// (buildPerModuleDefaultPipeline at the given 0..3 level) on `mod` — the
+// in-process equivalent of `opt -O<n>`. Shared by the host path
+// (mlirModuleToObject) and the GPU offload device path
+// (prepareGpuOffload); callers set any target-cpu/features attrs first.
+void runOptPipeline(llvm::Module& mod, int level);
 
 // GPU offload extraction (Mojo-style compile_offload): compiles llvm.funcs
 // stamped with `a.offload` into a device module (NVPTX->PTX, AMDGPU->code
