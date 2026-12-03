@@ -5,15 +5,16 @@ static int join_scalar_kind(int k) {
            k == K_STR || k == K_CHAR || k == K_RANGE || k == K_FNON;
 }
 
-static int arr_join_scalar_safe(const AArr *a) {
+static int arr_join_scalar_safe(AArr *a) {
     if (arr_packed(a)) return 1;
+    arr_ensure_aval(a);
     for (uint64_t i = 0; i < a->h.len; ++i)
         if (!join_scalar_kind(kind_of(a->items[i]))) return 0;
     return 1;
 }
 
 static void join_buf_array(Buf *b, const char *sep, uint64_t sn,
-                           const AArr *a) {
+                           AArr *a) {
     if (arr_packed(a)) {
         for (uint64_t i = 0; i < a->h.len; ++i) {
             if (i) buf_addn(b, sep, (size_t)sn);
@@ -21,6 +22,7 @@ static void join_buf_array(Buf *b, const char *sep, uint64_t sn,
         }
         return;
     }
+    arr_ensure_aval(a);
     int all_str = a->h.len != 0;
     uint64_t total = (a->h.len ? (a->h.len - 1) * sn : 0);
     for (uint64_t i = 0; i < a->h.len; ++i) {
@@ -60,8 +62,8 @@ aval bi_join(uint64_t n, aval *argv) {
     AObj *src = obj_of(argv[0]);
     if (src && (src->type == T_LIST || src->type == T_TUPLE ||
                 src->type == T_SET) &&
-        arr_join_scalar_safe((const AArr *)src)) {
-        const AArr *a = (const AArr *)src;
+        arr_join_scalar_safe((AArr *)src)) {
+        AArr *a = (AArr *)src;
         if (!arr_packed(a) && a->h.len != 0) {
             uint64_t total = (a->h.len - 1) * sn;
             int all_str = 1;
@@ -98,8 +100,9 @@ aval a_join_len(aval values, aval sep) {
     AObj *src = a_is_ptr(values) ? (AObj *)(uintptr_t)A_PAYLOAD(values) : NULL;
     if (so && (so->type == T_STR || so->type == T_ROPE) && src &&
         (src->type == T_LIST || src->type == T_TUPLE || src->type == T_SET) &&
-        !arr_packed((const AArr *)src)) {
-        const AArr *a = (const AArr *)src;
+        !arr_packed((AArr *)src)) {
+        AArr *a = (AArr *)src;
+        arr_ensure_aval(a);
         uint64_t n = a->h.len;
         const AStr *ss = astr_flat(sep);
         uint64_t sep_cp = u8_count(ss->data, ss->h.len);
