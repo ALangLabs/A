@@ -380,3 +380,23 @@ documented deviations (`[f64]`-only storage, 1-D/2-D `pad`, dominant-pair
 Verified: `A_NO_CACHE=1 tests/integration/run_tests.sh build/a` → 164/164
 passed (uncached); ctest 6/6; every `stdlib/std/math/_check_*.astra` and
 `selftest.astra` pass.
+
+### Actionable diagnostics for the two NumPy-porting traps (usability)
+
+The static-typing deviations are cheap to *hit* but were not cheap to
+*diagnose*: `math.array([1.0, 2.0, 3.0])` and `math.sum([1.0, 2.0, 3.0], 0)`
+failed with the bare `Expected a [[float]], found a [a float type] …`. Both
+are now followed by a concrete fix, from `Sema::listCoercionHint`
+(a compile-error `= help:` line, so it costs nothing at run time):
+
+- 1-D list where a 2-D one is wanted (and vice versa): "Wrap each row in its
+  own list, e.g. [[1.0, 2.0], [3.0, 4.0]]; for a 1-D array use the *_flat
+  helper (array_flat/asarray_flat)."
+- list where an `NDArray` is wanted: "Lists are not NDArrays; convert first
+  with the module's constructor, e.g. array(...), array_flat(...),
+  asarray_list(...) or asarray_flat(...)."
+
+The hint classifies by the rendered type name, so unresolved element types
+("[a float type]") behave like concrete ones ("[float]"). Existing `.err`
+goldens still pass (the runner checks expected lines are present, so the added
+help line is invisible to them).

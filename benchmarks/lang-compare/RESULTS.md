@@ -294,3 +294,42 @@ is preserved and the store stays inline (other kinds still materialize
 via `a_setitem` to clear the flag). A 200^3 f64 matmul microbenchmark
 (8M FMAs, all element access unboxed) runs correctly at ~0.9 s — the
 typed-array foundation for AI/ML kernels is functional end-to-end.
+
+### Phase 8 — fn-local clean arrays + literal densification
+
+- **Per-body proofs** (`cleanLocalElem_`, keyed by `FnDecl*`): a fn-local
+  `xs = [1,2,3]` now qualifies for typed element loads/stores when its
+  own body proves single-write + no-escape + matching store kinds.
+  Params can never qualify (caller controls pre-assign values), and any
+  body containing a lambda is disqualified wholesale — `evalLambda`
+  captures every in-scope local's aval into the closure env, so an
+  escaping closure could mutate the array invisibly. Lambda/parfor/thunk
+  bodies emit under throwaway `FnDecl`s and never match, so they always
+  take the aval path.
+- **Scan gaps closed** (affected the global proof too): `for` loop vars,
+  match `case` binding patterns, and `import`/`from`-imported names now
+  count as rebinds/disqualifiers — previously `for xs in ...` could
+  rebind a proven name without the scan noticing.
+- **Unresolved numeric vars**: int/float literals infer as
+  `Var{Integer|Floating}` that may never link to a concrete type;
+  `elemScalarKindOf` maps them to the runtime storage kind ("i64"/"f64"),
+  so `[1,2,3]` and `[1.5,2.5]` literals now qualify (previously only
+  `[bool]` literals did).
+- **`arr_try_scalar`** (new runtime fn, `core_arr.c`): one-shot O(n)
+  densification emitted after every proven-scalar array literal,
+  `[x]*n` repeat, and list comprehension — all-bool -> BOOLB bytes,
+  all-int -> PACKED i64, all-double -> F64 raw words. Self-verifies at
+  runtime, so a wrong guess costs only the scan.
+
+Verified in LLVM IR: `xs[i]` inside `fn s(n:int)` compiles to a packed
+flag check + raw `i64` load feeding `llvm.sadd.with.overflow` — zero
+avals in the loop. A 1M-element store+load/mul/add fn-local benchmark
+runs correctly and effectively instantly with `A_PARFOR=0`.
+
+**Pre-existing issue found (not a regression)**: `for i in range(n)`
+inside any fn body auto-parfor-eligibles and emits `a_fib_spawn_handle`
+**per element** — n=50000 spawns 50k fibers (~4.4 GB, effectively
+hangs). `A_PARFOR=0` disables it. Worth a chunked-spawn or eligibility
+threshold before this bites real code.
+
+Integration suite: **164/164 pass**.

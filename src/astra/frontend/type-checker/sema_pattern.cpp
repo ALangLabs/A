@@ -491,6 +491,36 @@ void Sema::checkCompoundOp(TypePtr targetType) {
       }
     }
 
+    // NumPy hands out `array(...)` for both 1-D and n-D input; A carries the
+    // rank in the parameter type, so a flat list where a nested one is wanted
+    // (and vice versa) is a compile error. Neither message is self-evident to
+    // someone porting NumPy code, so spell the fix out.
+    std::string Sema::listCoercionHint(const TypePtr& actual, const TypePtr& expected) const {
+      // Classify by the rendered type name so unresolved element types
+      // ("[a float type]") are handled the same as concrete ones ("[float]").
+      std::string actName = actual ? typeName(resolveType(actual)) : "";
+      std::string expName = expected ? typeName(resolveType(expected)) : "";
+      bool actualList = !actName.empty() && actName[0] == '[';
+      if (!actualList) return "";
+      bool actualNested = actName.size() > 1 && actName[1] == '[';
+      bool expectedList = !expName.empty() && expName[0] == '[';
+      bool expectedNested = expName.size() > 1 && expName[1] == '[';
+      if (expectedList) {
+        if (expectedNested && !actualNested)
+          return "Wrap each row in its own list, e.g. [[1.0, 2.0], [3.0, 4.0]]; "
+                 "for a 1-D array use the *_flat helper (array_flat/asarray_flat).";
+        if (!expectedNested && actualNested)
+          return "Pass a flat list of numbers, e.g. [1.0, 2.0, 3.0]; for a 2-D "
+                 "array use the *_list helper (array/asarray_list).";
+        return "";
+      }
+      if (expName.find("NDArray") != std::string::npos)
+        return "Lists are not NDArrays; convert first with the module's "
+               "constructor, e.g. array(...), array_flat(...), asarray_list(...) "
+               "or asarray_flat(...).";
+      return "";
+    }
+
     void Sema::reportMismatch(TypePtr actual, TypePtr expected, Span span,
                               const std::string& context) {
       TypePtr actualResolved = resolveType(actual);
@@ -509,7 +539,7 @@ void Sema::checkCompoundOp(TypePtr targetType) {
       std::string message = "Expected " + typePhrase(expected) + ", found " + typePhrase(actual);
       if (!context.empty()) message += " " + context;
       message += ".";
-      sink_.error(span, message);
+      sink_.error(span, message, listCoercionHint(actualResolved, expectedResolved));
     }
 
     std::string Sema::typePhrase(const TypePtr& type) const {

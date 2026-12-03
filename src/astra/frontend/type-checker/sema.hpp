@@ -358,6 +358,9 @@ class Sema {
   TypePtr numericBinaryResult(TypePtr lhs, TypePtr rhs);
   void checkCompoundOp(TypePtr targetType);
   void reportMismatch(TypePtr actual, TypePtr expected, Span span, const std::string& context);
+  // "" unless `actual` is a list literal type and `expected` wants a
+  // different rank / an NDArray — then a concrete "how to fix it" line.
+  std::string listCoercionHint(const TypePtr& actual, const TypePtr& expected) const;
   // Payload of `T?` when T is still an unresolved inference variable — the
   // genuinely-dynamic optional produced by e.g. `map.get` on an untyped
   // receiver or a bare `None`. Returns nullptr for concrete optionals.
