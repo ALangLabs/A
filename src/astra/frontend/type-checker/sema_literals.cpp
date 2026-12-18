@@ -469,7 +469,14 @@ void Sema::checkArgAgainst(Expr& expr, TypePtr expected, const std::string& cont
     return;
   }
   TypePtr actual = inferExpr(expr);
-  if (!coerceVectorInit(expr, expected) && !isOpenDynamic(actual) &&
+  // An open value fits a concrete target without pinning its own placeholder
+  // type. Against a placeholder target it still unifies, so an unannotated
+  // parameter learns that this call site's shape is unknown and stays dynamic.
+  TypePtr expectedResolved = resolveType(expected);
+  const bool mergeOpenIntoPlaceholder =
+      expectedResolved && expectedResolved->kind == TypeKind::Var;
+  if (!coerceVectorInit(expr, expected) &&
+      !(isOpenDynamic(actual) && !mergeOpenIntoPlaceholder) &&
       !unify(actual, expected)) {
     reportMismatch(actual, expected, expr.span, context);
     return;

@@ -82,6 +82,10 @@ struct Type {
   // inferred defaults never turn into spurious range errors.
   bool implicitDefault = false;
   bool allowUnresolved = false;  // e.g. the element type of a bare `None`
+  // True for the inferred type of an unannotated parameter: its type comes
+  // from call sites, and they may disagree (`assert_eq("a", "b")` and
+  // `assert_eq(["a"], ["b"])`), so no single one of them may pin it.
+  bool paramPlaceholder = false;
   // True when this type was written explicitly in source (a variable/field/
   // parameter/return annotation) rather than inferred. Type errors are only
   // hard-failed against annotated types, so dynamically inferred container
