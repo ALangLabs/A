@@ -124,6 +124,9 @@ void Sema::checkLet(LetStmt& stmt) {
     if (coerceVectorInit(*stmt.init, declared)) {
       // List literal / scalar broadcast adopted as vector[T, N].
       variableType = declared;
+    } else if (isOpenDynamic(initType)) {
+      // A dynamic value fits any annotation without pinning its source type.
+      variableType = declared;
     } else if (!unify(initType, declared)) {
       reportMismatch(initType, declared, stmt.init->span,
                      "in the initializer for '" + stmt.name + "'");
@@ -204,6 +207,7 @@ void Sema::checkAssign(AssignStmt& stmt) {
       if (declared && declared->kind != TypeKind::Var &&
           declared->kind != TypeKind::Error && declared->kind != TypeKind::Void) {
         if (!coerceVectorInit(*stmt.value, sym->declaredType) &&
+            !isOpenDynamic(valueType) &&
             !unify(valueType, sym->declaredType)) {
           reportMismatch(valueType, sym->declaredType, stmt.value->span,
                          "in assignment to '" + ident->name + "'");
@@ -281,7 +285,10 @@ void Sema::checkDestructure(DestructureStmt& stmt) {
       std::int64_t knownLength = -1;
       switch (resolved->kind) {
         case TypeKind::Tuple:
-          knownLength = static_cast<std::int64_t>(resolved->params.size());
+          // `tuple[T, ...]` has any arity; fixed tuples have a known length.
+          knownLength = resolved->length == -2
+                            ? -1
+                            : static_cast<std::int64_t>(resolved->params.size());
           break;
         case TypeKind::Array:
           knownLength = resolved->length;  // -1 for dynamically sized arrays
@@ -313,14 +320,35 @@ void Sema::checkDestructure(DestructureStmt& stmt) {
     }
   }
 
-  // Dynamic: always bind names (arity/type checked at runtime).
+  // Infer each bound name from the iterable's element type so destructuring
+  // keeps full type information (arrays, ranges, strings, maps, sets, bytes,
+  // tuples) instead of falling back to a dynamic binding.
+  auto elementAt = [&](std::size_t i) -> TypePtr {
+    switch (resolved->kind) {
+      case TypeKind::Tuple:
+        if (resolved->length == -2 && !resolved->params.empty())
+          return resolved->params[0];
+        if (i < resolved->params.size()) return resolved->params[i];
+        return dynamicType();
+      case TypeKind::Array:
+      case TypeKind::Range:
+      case TypeKind::Set:
+      case TypeKind::Map:
+        return resolved->elem ? resolved->elem : dynamicType();
+      case TypeKind::String:
+        return typeChar();
+      case TypeKind::Bytes:
+        return typeInt(64, true);
+      case TypeKind::Optional:
+      default:
+        return dynamicType();
+    }
+  };
   for (std::size_t i = 0; i < stmt.names.size(); ++i) {
     const std::string& name = stmt.names[i];
     if (name == "_") continue;
-    TypePtr element = typeError();
-    if (resolved->kind == TypeKind::Tuple && i < resolved->params.size())
-      element = resolved->params[i];
-    if (resolveType(element)->kind == TypeKind::Void) element = typeError();
+    TypePtr element = elementAt(i);
+    if (resolveType(element)->kind == TypeKind::Void) element = dynamicType();
     declareVar(name, stmt.nameSpans[i], element, stmt.mutableBinding);
   }
 }
@@ -481,8 +509,9 @@ TypePtr Sema::iterableElementType(TypePtr iterableType, Span span, const std::st
                     "the element type iterated over an optional");
   }
   if (resolved->kind == TypeKind::Tuple) {
-    // Tuples iterate element-by-element at runtime (a_iter handles them), but
-    // elements may be heterogeneous, so the loop variable is unconstrained.
+    // Homogeneous tuples (including tuple[T, ...]) keep their element type;
+    // heterogeneous tuples stay dynamic because iteration mixes types.
+    if (TypePtr elem = homogeneousTupleElement(iterableType)) return elem;
     return freshVar(Constraint::None, span,
                     "the element type iterated over a tuple");
   }
@@ -535,8 +564,11 @@ void Sema::checkReturn(ReturnStmt& stmt) {
                       "' has return type void and cannot return a value.");
       return;
     }
-    if (!coerceVectorInit(*stmt.value, expected) &&
-        !unify(valueType, expected)) {
+    if (isOpenDynamic(valueType) && isOpenDynamic(expected)) {
+      // Returning an open dynamic value keeps the unannotated return open
+      // (do not couple the function's return variable to a parameter's).
+    } else if (!coerceVectorInit(*stmt.value, expected) &&
+               !isOpenDynamic(valueType) && !unify(valueType, expected)) {
       // A function with no declared return type has its return inferred (and is
       // dynamically typed in practice), so do not hard-fail later `return`s
       // that disagree with the first one; only enforce an explicit `-> T`.

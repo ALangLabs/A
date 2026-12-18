@@ -343,7 +343,11 @@ bool Sema::unify(TypePtr a, TypePtr b) {
     };
     b->constraint = merge(a->constraint, b->constraint);
     b->allowDefault = a->allowDefault || b->allowDefault;
-    b->allowUnresolved = a->allowUnresolved || b->allowUnresolved;
+    // A variable that gained a numeric constraint (e.g. an empty list hitting
+    // its first appended literal) is no longer a placeholder that must stay
+    // unresolved: it has been inferred.
+    b->allowUnresolved = (a->allowUnresolved || b->allowUnresolved) &&
+                         b->constraint == Constraint::None;
     a->link = b;
     return true;
   }
@@ -483,6 +487,9 @@ bool Sema::constrainVar(TypePtr var, Constraint constraint) {
   TypePtr resolved = resolveType(var);
   if (!resolved) return false;
   if (resolved->kind == TypeKind::Var) {
+    // A used-as-numeric constraint means the placeholder has been inferred;
+    // once constrained it must participate in type checking again.
+    resolved->allowUnresolved = false;
     if (resolved->constraint == Constraint::None) {
       resolved->constraint = constraint;
       return true;

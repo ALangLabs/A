@@ -113,5 +113,31 @@ access, indexing, arithmetic — are checked dynamically at runtime, like
 untyped values. A union-typed value assigned to a concrete type must have
 every member fit; assigning to a union target needs only one member to fit.
 
+### Automatic inference
+
+Annotations are optional wherever a type can be inferred:
+
+- `x = expr` infers the binding type from the initializer; `x: T = expr` is
+  only needed to require a specific type.
+- Function and method parameters without annotations are inferred from their
+  body uses (`fn g(a): return a + 1` pins `a` to a number) and call-site
+  argument types. Return types without `-> T` are inferred from returned
+  values; one the body leaves unpinned stays dynamic rather than forcing an
+  annotation.
+- Dynamic values flow through `??`, `!`, `?.`, and `?` without casts, and are
+  accepted where a concrete type is expected without pinning their origin.
+- Container literals infer their element types (`[1, 2]` → `[int]`,
+  `[1, 2.5]` promotes to `[float]`); empty containers adopt a type from an
+  annotation or later use (`xs = []; xs.append(1)`).
+- Destructuring infers each name from the iterable (`a, b = [1, 2]` gives
+  two `int`s; strings give `char`s; maps give key types).
+- Lambdas infer unannotated parameter/return types from their body, or from
+  the expected `fn(...) -> ...` type when passed as an argument.
+- Dynamic values are accepted where a concrete type is expected without
+  pinning their origin (so a polymorphic function can feed several annotated
+  bindings), and flow through `??`, `!`, `?.`, and `?` without extra casts.
+- Numeric literals default to `int`/`float` (64-bit); sized annotations like
+  `u8` or `f32` opt into width checks.
+
 See [types in declarations](declarations.md) and
 [expressions](statements-and-expressions.md).

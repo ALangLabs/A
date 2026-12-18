@@ -330,6 +330,7 @@ TypePtr Sema::makeSignatureTypes(FnDecl& decl, TypePtr selfType, FnSig& sig) {
   } else {
     sig.retType = freshVar(Constraint::None, decl.nameSpan,
                            "the return type of '" + decl.name + "'");
+    resolveType(sig.retType)->allowUnresolved = true;
   }
   return sig.retType;
 }

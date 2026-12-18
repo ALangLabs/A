@@ -78,11 +78,11 @@ TypePtr Sema::inferIndex(IndexExpr& expr) {
         return object->params[static_cast<std::size_t>(i)];
     }
     if (tupleParamsShareKind(object)) return object->params[0];
-    auto t = std::make_shared<Type>(); t->kind = TypeKind::Var; t->allowUnresolved = true; return t;
+    return dynamicType();
   }
   if (object->kind == TypeKind::Var || object->kind == TypeKind::Union ||
       object->kind == TypeKind::Any) {
-    /* dynamic: inferred at runtime */ auto t=std::make_shared<Type>(); t->kind=TypeKind::Var; t->allowUnresolved=true; return t;
+    /* dynamic: inferred at runtime */ return dynamicType();
   }
   if (isNdarrayStruct(object)) {
     // Components: a plain index must be an integer; a tuple index
@@ -140,7 +140,7 @@ TypePtr Sema::inferSlice(SliceExpr& expr) {
   if (isNdarrayStruct(object)) return object;
   if (object->kind == TypeKind::Var || object->kind == TypeKind::Union ||
       object->kind == TypeKind::Any) {
-    /* dynamic: inferred at runtime */ auto t=std::make_shared<Type>(); t->kind=TypeKind::Var; t->allowUnresolved=true; return t;
+    /* dynamic: inferred at runtime */ return dynamicType();
   }
   sink_.error(expr.object->span,
               "Values of type '" + typeName(object) + "' cannot be sliced.");
@@ -270,7 +270,7 @@ TypePtr Sema::inferField(FieldExpr& expr) {
 
   if (object->kind == TypeKind::Var || object->kind == TypeKind::Union ||
       object->kind == TypeKind::Any) {
-    /* dynamic: inferred at runtime */ auto t=std::make_shared<Type>(); t->kind=TypeKind::Var; t->allowUnresolved=true; return t;
+    /* dynamic: inferred at runtime */ return dynamicType();
   }
 
   if (object->kind == TypeKind::Array || object->kind == TypeKind::String) {
@@ -295,12 +295,14 @@ TypePtr Sema::inferArrayLiteral(ArrayLitExpr& expr) {
   TypePtr elementType = inferExpr(*expr.elements[0]);
   for (std::size_t i = 1; i < expr.elements.size(); ++i) {
     TypePtr nextType = inferExpr(*expr.elements[i]);
+    TypePtr promoted = promotedNumeric(elementType, nextType);
     if (!unify(elementType, nextType)) {
       sink_.error(expr.elements[i]->span,
                   "All array elements must have the same type, found " + typeName(elementType) +
                       " and " + typeName(nextType) + ".");
       return typeError();
     }
+    if (promoted) elementType = promoted;
   }
   return typeArray(elementType);
 }
@@ -318,17 +320,23 @@ TypePtr Sema::inferMapLiteral(MapLitExpr& expr) {
   for (std::size_t i = 1; i < expr.entries.size(); ++i) {
     TypePtr nextKey = inferExpr(*expr.entries[i].first);
     TypePtr nextValue = inferExpr(*expr.entries[i].second);
+    TypePtr promotedKey = promotedNumeric(keyType, nextKey);
+    TypePtr promotedValue = promotedNumeric(valueType, nextValue);
     if (!unify(keyType, nextKey)) {
       sink_.error(expr.entries[i].first->span,
                   "All map keys must have the same type, found " + typeName(keyType) + " and " +
                       typeName(nextKey) + ".");
       keyType = typeError();
+    } else if (promotedKey) {
+      keyType = promotedKey;
     }
     if (!unify(valueType, nextValue)) {
       sink_.error(expr.entries[i].second->span,
                   "All map values must have the same type, found " + typeName(valueType) +
                       " and " + typeName(nextValue) + ".");
       valueType = typeError();
+    } else if (promotedValue) {
+      valueType = promotedValue;
     }
   }
   return typeMap(keyType, valueType);
@@ -344,12 +352,14 @@ TypePtr Sema::inferSetLiteral(SetLitExpr& expr) {
   TypePtr elementType = inferExpr(*expr.elements[0]);
   for (std::size_t i = 1; i < expr.elements.size(); ++i) {
     TypePtr nextType = inferExpr(*expr.elements[i]);
+    TypePtr promoted = promotedNumeric(elementType, nextType);
     if (!unify(elementType, nextType)) {
       sink_.error(expr.elements[i]->span,
                   "All set elements must have the same type, found " + typeName(elementType) +
                       " and " + typeName(nextType) + ".");
       return typeError();
     }
+    if (promoted) elementType = promoted;
   }
   return typeSet(elementType);
 }
@@ -382,6 +392,8 @@ TypePtr Sema::inferLambda(LambdaExpr& expr) {
     } else {
       type = freshVar(Constraint::None, param.span,
                       "the type of lambda parameter '" + param.name + "'");
+      // Like named functions: stay polymorphic until the body pins the type.
+      resolveType(type)->allowUnresolved = true;
     }
     params.push_back(type);
   }
@@ -389,6 +401,7 @@ TypePtr Sema::inferLambda(LambdaExpr& expr) {
   TypePtr ret = expr.returnType
                     ? resolveTypeExpr(*expr.returnType)
                     : freshVar(Constraint::None, expr.span, "the return type of a lambda");
+  if (!expr.returnType) resolveType(ret)->allowUnresolved = true;
 
   pushScope();
   for (std::size_t i = 0; i < expr.params.size(); ++i) {
@@ -456,7 +469,8 @@ void Sema::checkArgAgainst(Expr& expr, TypePtr expected, const std::string& cont
     return;
   }
   TypePtr actual = inferExpr(expr);
-  if (!coerceVectorInit(expr, expected) && !unify(actual, expected)) {
+  if (!coerceVectorInit(expr, expected) && !isOpenDynamic(actual) &&
+      !unify(actual, expected)) {
     reportMismatch(actual, expected, expr.span, context);
     return;
   }
@@ -513,9 +527,10 @@ TypePtr Sema::inferSafeNav(SafeNavExpr& expr) {
   TypePtr object = resolveType(objectType);
 
   if (object->kind == TypeKind::Error) return typeError();
-  if (object->kind == TypeKind::Var) {
-    /* dynamic: inferred at runtime */ (void)0;
-    return typeError();
+  if (object->kind == TypeKind::Var || object->kind == TypeKind::Any ||
+      object->kind == TypeKind::Union) {
+    // Dynamic receiver: the field/optional shape is decided at runtime.
+    return dynamicType();
   }
   if (object->kind != TypeKind::Optional) {
     sink_.error(expr.fieldSpan,
@@ -524,9 +539,11 @@ TypePtr Sema::inferSafeNav(SafeNavExpr& expr) {
     return typeError();
   }
   TypePtr inner = resolveType(object->elem);
-  if (inner->kind == TypeKind::Var) {
-    /* dynamic: inferred at runtime */ (void)0;
-    return typeError();
+  if (inner->kind == TypeKind::Var || inner->kind == TypeKind::Any ||
+      inner->kind == TypeKind::Union) {
+    // Untyped optional payload (e.g. a field with no annotation): keep the
+    // chain dynamic instead of failing to resolve the member.
+    return dynamicType();
   }
   if (inner->kind != TypeKind::Struct) {
     sink_.error(expr.fieldSpan,

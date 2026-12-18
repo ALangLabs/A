@@ -142,6 +142,7 @@ TypePtr Sema::checkBuiltinCollections(const std::string& name, CallExpr& call) {
       case TypeKind::Bytes:
         return typeInt(64, true);
       case TypeKind::Tuple:
+        if (TypePtr elem = homogeneousTupleElement(type)) return elem;
         return freshVar(Constraint::None, arg.span,
                         "the element type iterated by '" + fn + "'");
       case TypeKind::Var:
@@ -191,8 +192,11 @@ TypePtr Sema::checkBuiltinCollections(const std::string& name, CallExpr& call) {
           elem = probe->elem;
           break;
         case TypeKind::Tuple:
-          elem = freshVar(Constraint::None, call.args[0].value->span,
-                          "the element type iterated by 'sorted'");
+          elem = homogeneousTupleElement(probe);
+          if (!elem) {
+            elem = freshVar(Constraint::None, call.args[0].value->span,
+                            "the element type iterated by 'sorted'");
+          }
           break;
         case TypeKind::Var:
           if (probe->constraint == Constraint::Integer ||

@@ -74,10 +74,16 @@ TypePtr Sema::checkFunctionValueCall(const std::string& name, TypePtr fnType, Ca
     return typeError();
   }
   for (std::size_t i = 0; i < call.args.size(); ++i) {
-    checkArgAgainst(*call.args[i].value, resolved->params[i],
-                    "in argument " + std::to_string(i + 1) + " to '" + name + "'");
+    // A lambda/function value with an unannotated open parameter stays
+    // polymorphic; do not bind it to the first call site's argument.
+    if (!isOpenDynamic(resolved->params[i])) {
+      checkArgAgainst(*call.args[i].value, resolved->params[i],
+                      "in argument " + std::to_string(i + 1) + " to '" + name + "'");
+    } else {
+      inferExpr(*call.args[i].value);
+    }
   }
-  return resolved->ret;
+  return isOpenDynamic(resolved->ret) ? dynamicType() : resolved->ret;
 }
 
 TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
@@ -180,7 +186,9 @@ TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
     checkArgAgainst(*call.args[i].value, effective.paramTypes[i],
                    "in argument " + std::to_string(i + 1) + " to '" + effective.name + "'");
   }
-  return effective.retType;
+  // An unannotated return type the body left open is genuinely dynamic per
+  // call; return a fresh placeholder so a caller's annotation cannot pin it.
+  return isOpenDynamic(effective.retType) ? dynamicType() : effective.retType;
 }
 
 TypePtr Sema::checkStructConstruction(const StructSym& sym, CallExpr& call) {
@@ -230,7 +238,7 @@ TypePtr Sema::checkStructConstruction(const StructSym& sym, CallExpr& call) {
     }
     for (std::size_t i = 0; i < call.args.size(); ++i) {
       TypePtr argType = inferExpr(*call.args[i].value);
-      if (!unify(argType, fields[i].second)) {
+      if (!isOpenDynamic(argType) && !unify(argType, fields[i].second)) {
         reportMismatch(argType, fields[i].second, call.args[i].value->span,
                        "in field '" + fields[i].first + "' of '" + sym.name + "'");
       }
@@ -261,7 +269,7 @@ TypePtr Sema::checkStructConstruction(const StructSym& sym, CallExpr& call) {
     }
     provided[index] = true;
     TypePtr argType = inferExpr(*arg.value);
-    if (!unify(argType, fields[index].second)) {
+    if (!isOpenDynamic(argType) && !unify(argType, fields[index].second)) {
       reportMismatch(argType, fields[index].second, arg.value->span,
                      "in field '" + arg.name + "' of '" + sym.name + "'");
     }
@@ -423,7 +431,7 @@ TypePtr Sema::checkVariantConstruction(EnumInfo& info, FieldExpr& field, CallExp
   }
   for (std::size_t i = 0; i < call.args.size(); ++i) {
     TypePtr argType = inferExpr(*call.args[i].value);
-    if (!unify(argType, fields[i].second)) {
+    if (!isOpenDynamic(argType) && !unify(argType, fields[i].second)) {
       reportMismatch(argType, fields[i].second, call.args[i].value->span,
                      "in payload field '" + fields[i].first + "' of '" + variant->name + "'");
     }

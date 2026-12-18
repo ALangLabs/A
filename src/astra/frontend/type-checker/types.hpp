@@ -78,8 +78,8 @@ struct Type {
   Constraint constraint = Constraint::None;
   bool allowDefault = false;
   // Set on the concrete type a type variable defaults to (e.g. an unconstrained
-  // integer literal becoming i32). Literal range checks skip these so
-  // `x = 5000000000` keeps its historical i32 default instead of erroring.
+  // integer literal becoming int). Literal range checks skip these so broad
+  // inferred defaults never turn into spurious range errors.
   bool implicitDefault = false;
   bool allowUnresolved = false;  // e.g. the element type of a bare `None`
   // True when this type was written explicitly in source (a variable/field/
@@ -252,6 +252,15 @@ inline bool isFloatType(const TypePtr& type) {
 inline bool isNumericType(const TypePtr& type) {
   TypePtr t = resolveType(type);
   return t && (t->kind == TypeKind::Int || t->kind == TypeKind::Float);
+}
+
+// True for the dynamic placeholder type: an unresolved variable left open on
+// purpose (`allowUnresolved`). Unannotated parameters/returns stay like this
+// when the body never pins them, so each use is polymorphic.
+inline bool isOpenDynamic(const TypePtr& type) {
+  TypePtr t = resolveType(type);
+  return t && t->kind == TypeKind::Var && t->constraint == Constraint::None &&
+         t->allowUnresolved;
 }
 
 inline TypePtr builtinTypeByName(const std::string& name) {

@@ -190,6 +190,11 @@ TypePtr Sema::inferUnary(UnaryExpr& expr) {
     TypePtr resolved = resolveType(operand);
     if (resolved->kind == TypeKind::Error) return typeError();
     if (resolved->kind == TypeKind::Optional) return resolved->elem;
+    // Dynamic values may hold an optional at runtime; unwrap dynamically.
+    if (resolved->kind == TypeKind::Var || resolved->kind == TypeKind::Any ||
+        resolved->kind == TypeKind::Union) {
+      return dynamicType();
+    }
     sink_.error(expr.opSpan,
                 "'!' can only unwrap an optional value, found " + typePhrase(operand) + ".",
                 "Only values of type 'T?' can be unwrapped.");
@@ -290,8 +295,9 @@ TypePtr Sema::numericBinaryResult(TypePtr lhs, TypePtr rhs) {
     TypePtr leftResolved = resolveType(lhs);
     if (leftResolved->kind == TypeKind::Error) return rhs;
     if (leftResolved->kind == TypeKind::Union ||
-        leftResolved->kind == TypeKind::Any) {
-      // Not statically known to be optional; pass the value through.
+        leftResolved->kind == TypeKind::Any ||
+        leftResolved->kind == TypeKind::Var) {
+      // Not statically known to be optional; the fallback decides at runtime.
       return lhs;
     }
     if (leftResolved->kind != TypeKind::Optional) {

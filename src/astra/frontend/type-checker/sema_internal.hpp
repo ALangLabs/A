@@ -122,7 +122,7 @@ inline bool isKnownBuiltin(const std::string& name) {
       "linalg_matmul", "linalg_softmax", "linalg_attention", "f32s",
       "math_ew_un", "math_ew_bin", "math_ew_bin_scalar", "math_ew_reduce",
       "linalg_bmm", "linalg_einsum2",
-      "fib_spawn", "fib_join", "fib_done", "fib_cancel",
+      "fib_spawn", "fib_join", "fib_done",
       "list_dir", "remove_file", "create_dir",
       "remove_dir", "rename", "current_dir", "now", "sleep", "panic", "assert",
       "open", "close",
@@ -182,6 +182,51 @@ inline TypePtr dynamicType() {
   auto type = makeType(TypeKind::Var);
   type->allowUnresolved = true;
   return type;
+}
+
+// Promote the element types seen in a container literal so `[1, 2.0]` infers
+// `[float]` instead of keeping the first element's integer constraint.
+// Returns nullptr when no promotion is needed.
+inline TypePtr promotedNumeric(const TypePtr& a, const TypePtr& b) {
+  auto isFloatish = [](TypePtr t) {
+    t = resolveType(t);
+    if (!t) return false;
+    return t->kind == TypeKind::Float ||
+           (t->kind == TypeKind::Var && t->constraint == Constraint::Floating);
+  };
+  auto isIntish = [](TypePtr t) {
+    t = resolveType(t);
+    if (!t) return false;
+    return t->kind == TypeKind::Int ||
+           (t->kind == TypeKind::Var && t->constraint == Constraint::Integer);
+  };
+  TypePtr ar = resolveType(a);
+  TypePtr br = resolveType(b);
+  if (!ar || !br) return nullptr;
+  if (ar->kind == TypeKind::Float && br->kind == TypeKind::Float) {
+    return ar->bits >= br->bits ? a : b;
+  }
+  if ((isFloatish(a) && isIntish(b)) || (isIntish(a) && isFloatish(b))) {
+    return typeFloat(64);
+  }
+  return nullptr;
+}
+
+// Element type of a homogeneous tuple (including `tuple[T, ...]`), or nullptr
+// when the tuple is heterogeneous and iteration must stay dynamic.
+inline TypePtr homogeneousTupleElement(const TypePtr& tuple) {
+  TypePtr t = resolveType(tuple);
+  if (!t || t->kind != TypeKind::Tuple || t->params.empty()) return nullptr;
+  if (t->length == -2) return t->params[0];
+  TypePtr first = resolveType(t->params[0]);
+  if (!first) return nullptr;
+  for (std::size_t i = 1; i < t->params.size(); ++i) {
+    TypePtr p = resolveType(t->params[i]);
+    if (!p || p->kind != first->kind) return nullptr;
+    if (p->kind == TypeKind::Var && p->constraint != first->constraint)
+      return nullptr;
+  }
+  return t->params[0];
 }
 
 // Collapses every whitespace run in an `ic` argument's source slice to a

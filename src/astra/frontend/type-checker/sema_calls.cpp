@@ -220,7 +220,7 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
       checkArgAgainst(*call.args[i].value, sig.paramTypes[i + 1],
                       "in argument " + std::to_string(i + 1) + " to method '" + method + "'");
     }
-    return sig.retType;
+    return isOpenDynamic(sig.retType) ? dynamicType() : sig.retType;
   }
 
   // Only generic struct methods accept explicit `<T, ...>` call-site type

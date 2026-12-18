@@ -18,7 +18,7 @@ void Sema::checkTypeVariables() {
     };
     if (resolved->allowDefault) {
       if (resolved->constraint == Constraint::Integer) {
-        linkDefault(typeInt(32, true));
+        linkDefault(typeInt(64, true));
         continue;
       }
       if (resolved->constraint == Constraint::Floating) {
@@ -26,7 +26,7 @@ void Sema::checkTypeVariables() {
         continue;
       }
     }
-    if (resolved->constraint == Constraint::Integer) linkDefault(typeInt(32, true));
+    if (resolved->constraint == Constraint::Integer) linkDefault(typeInt(64, true));
     else if (resolved->constraint == Constraint::Floating) linkDefault(typeFloat(64));
     else if (resolved->constraint == Constraint::Numeric) linkDefault(typeInt(64, true));
     continue;

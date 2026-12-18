@@ -63,6 +63,13 @@ void Sema::checkPattern(Pattern& pattern, TypePtr subjectType, std::vector<Patte
         }
         return;
       }
+      // `tuple[T, ...]` matches a tuple of any arity, binding every name to T.
+      if (subject->length == -2 && !subject->params.empty()) {
+        for (std::size_t i = 0; i < pattern.subpatterns.size(); ++i) {
+          checkPattern(pattern.subpatterns[i], subject->params[0], bindings);
+        }
+        return;
+      }
       if (subject->params.size() != pattern.subpatterns.size()) {
         sink_.error(pattern.span,
                     "This tuple has " + std::to_string(subject->params.size()) +
@@ -349,6 +356,12 @@ TypePtr Sema::inferTry(TryExpr& expr) {
       }
     }
     return resolved->elem;
+  }
+  if (resolved->kind == TypeKind::Var || resolved->kind == TypeKind::Any ||
+      resolved->kind == TypeKind::Union) {
+    // Dynamic value: propagate whatever optional/result shape it carries at
+    // runtime; the unwrapped value stays dynamic.
+    return dynamicType();
   }
   if (resolved->kind != TypeKind::Result) {
     // `prelude.Err(...)`/`prelude.Ok(...)` return the plain `prelude.Result`

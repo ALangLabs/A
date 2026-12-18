@@ -1,0 +1,47 @@
+# Auto-inference: unannotated functions stay polymorphic across call types.
+fn first(xs):
+    return xs[0]
+fn identity(x):
+    return x
+fn double(x):
+    return x * 2
+
+class User:
+    name
+
+a: int = first([1, 2])
+b: String = first(["x", "y"])
+c: String = identity("hi")
+d: int = identity(7)
+print(a, b, c, d)
+print(double(2), double(2.5))
+
+# Destructuring infers element types from arrays, strings, and tuples.
+nums = [4, 5]
+n0, n1 = nums
+s0, s1 = "hi"
+t0, t1 = (10, 20)
+print(n0 + n1, s0, s1, t0 * t1)
+
+# Numeric literals in containers promote to a common float type.
+mixed = [1, 2.5]
+print(sum(mixed))
+
+# Unannotated lambdas and dynamic values flow through ??, !, ?., and ?.
+idf = fn(x) => x
+print(idf(1), idf("s"))
+
+val = identity(Some(9))
+print(val ?? 0)
+v = identity(Some(4))
+print(v!)
+u = identity(Some(User("ann")))
+print(u?.name)
+
+fn get():
+    return Ok(5)
+fn use():
+    x = get()
+    y = x?
+    return Some(y + 1)
+print(use())

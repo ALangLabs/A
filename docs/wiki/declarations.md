@@ -15,6 +15,11 @@ fn greet(name: String) -> String:
 ```
 
 - Optional parameter/return type annotations; types may be omitted.
+  Unannotated parameters and returns are inferred automatically from the body
+  and call arguments: the body pins a parameter when it uses it in a
+  type-specific way (`a + 1` makes `a` numeric), and a return the body leaves
+  unpinned stays flexible instead of demanding an annotation. Values still
+  flow through `any`, `T?`, `??`, `?.`, `!`, and `?` without casts.
 - Default values on trailing params: `fn f(x = 1)`; variadic `*args` collects
   extras into a list.
 - Generic type params: `fn id<T>(x: T) -> T`; generic bounds use
