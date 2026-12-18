@@ -321,15 +321,13 @@ class MlirDialectEmitter {
     std::vector<std::string> capNames;
     std::string cname;
     int moduleId = -1;
+    bool unitStep = false;    // step is the literal +-1 (worker fast advance)
   };
   std::vector<PendingParfor> pendingParfors_;
   int parforCounter_ = 0;
-  // Adaptive chunk sizing: aim for ~kParforTargetFibers worker fibers,
-  // never more than kParforChunkMax items per chunk list. kParforChunk is
-  // the fixed fallback when a_range_len can't prove a count (-1).
-  static constexpr int kParforTargetFibers = 512;
-  static constexpr int kParforChunkMax = 1048576;
-  static constexpr int kParforChunk = 2048;
+  // memo for "may this function park a fiber", per candidate-body scan
+  std::map<const FnDecl*, bool> pfBlockMemo_;
+  std::set<const FnDecl*> pfBlockStack_;
   // >=0 restricts emission to one module's owned decls (runModule path);
   // symbol tables still cover the whole graph so cross-module references
   // resolve to identical mangled names. -1 = whole-graph mode.
@@ -353,6 +351,10 @@ class MlirDialectEmitter {
   std::string privPrefix() const { return entryBodyMode_ ? "__a_e" : "__a_"; }
   bool inFnBody_ = false;
   bool inUserFn_ = false;  // inside a user fn/lambda/parfor body (not main_body)
+  // Enclosing loop statements around the statement being emitted. Auto-parfor
+  // only fires at depth 0: a loop nested in another loop runs its workers
+  // once per outer iteration, which costs more than the serial loop.
+  int loopNestDepth_ = 0;
   bool inEntryBody_ = false;  // inside the entry fn's body in __a_main_body
   // Unboxed i64/f64/i1 scalars for Sema-proven Int/Float/Bool exprs are the
   // only representation: the boxed llvm-dialect emitter and the flag that
@@ -954,9 +956,51 @@ class MlirDialectEmitter {
     return elemScalarKindOf(r->elem);
   }
 
+  // Sema's array type is the join of every use of the name (a list built from
+  // float literals that later took an int through `xs[i] = 7` is typed [i64])
+  // and says nothing about the storage `arr_try_scalar`/`arr_to_packed` gave
+  // it, so the clean-element proof below needs a kind derived from the
+  // expressions themselves. Unification rewrites even a literal expression's
+  // inferred type, so only the literal form is trustworthy.
+  static std::string litScalarKind(const Expr* e) {
+    if (!e) return "";
+    switch (e->kind) {
+      case ExprKind::IntLit: return "i64";
+      case ExprKind::FloatLit: return "f64";
+      case ExprKind::BoolLit: return "i1";
+      default: return "";
+    }
+  }
+  // Element kind the runtime densifier will give a fresh array expression:
+  // an all-of-one-literal-kind `[a, b, c]` or `[v] * n`, "" otherwise.
+  static std::string arrayCtorElemKind(const Expr* e) {
+    if (!e) return "";
+    if (e->kind == ExprKind::ArrayLit) {
+      const auto& lit = static_cast<const ArrayLitExpr&>(*e);
+      if (lit.elements.empty()) return "";
+      std::string k = litScalarKind(lit.elements[0].get());
+      if (k.empty()) return "";
+      for (const ExprPtr& el : lit.elements)
+        if (litScalarKind(el.get()) != k) return "";
+      return k;
+    }
+    if (e->kind == ExprKind::Binary) {
+      // `[v] * n` repeats one element n times; `+` concat is not densified.
+      const auto& b = *static_cast<const BinaryExpr*>(e);
+      if (b.binop == BinOp::Mul) {
+        if (b.lhs->kind == ExprKind::ArrayLit) return arrayCtorElemKind(b.lhs.get());
+        if (b.rhs->kind == ExprKind::ArrayLit) return arrayCtorElemKind(b.rhs.get());
+      }
+    }
+    return "";
+  }
+
   struct ElemArrScan {
     std::unordered_map<std::string, int> writes;
     std::unordered_map<std::string, std::string> initEk;
+    // storage kind the runtime densifier gives the initialiser (see
+    // arrayCtorElemKind), "" when it cannot be proven
+    std::unordered_map<std::string, std::string> initStorageEk;
     std::unordered_map<std::string, std::vector<std::string>> storeKinds;
     std::unordered_set<std::string> bad;
     std::unordered_set<std::string> fields;
@@ -1125,6 +1169,8 @@ class MlirDialectEmitter {
         sc.writes[l.name]++;
         sc.initEk[l.name] =
             l.init ? arrayElemKindOf(l.init->inferredType) : "";
+        sc.initStorageEk[l.name] =
+            l.init ? arrayCtorElemKind(l.init.get()) : "";
         if (l.init && isFreshArrayCtor(l.init.get())) sc.fresh.insert(l.name);
         if (l.init) elemScanExpr(*l.init, false, sc);
         return;
@@ -1137,6 +1183,7 @@ class MlirDialectEmitter {
           sc.writes[nm]++;
           sc.initEk[nm] = a.value ? arrayElemKindOf(a.value->inferredType)
                                   : "";
+          sc.initStorageEk[nm] = a.value ? arrayCtorElemKind(a.value.get()) : "";
           if (a.value && isFreshArrayCtor(a.value.get())) sc.fresh.insert(nm);
           if (a.value) elemScanExpr(*a.value, false, sc);
           return;
@@ -1149,7 +1196,12 @@ class MlirDialectEmitter {
             if (a.binop != BinOp::Invalid) {
               sc.bad.insert(on);  // compound index store: result type unproven
             } else {
-              std::string vk = elemScalarKindOf(a.value->inferredType);
+              // The stored kind must be the kind the emitter actually
+              // writes: an int literal assigned to a float-typed element
+              // still stores an i64 word (which clears ARR_F_F64), so a
+              // literal's syntax wins over its unified type.
+              std::string vk = litScalarKind(a.value.get());
+              if (vk.empty()) vk = elemScalarKindOf(a.value->inferredType);
               if (vk.empty()) sc.bad.insert(on);
               else sc.storeKinds[on].push_back(vk);
             }
@@ -1272,7 +1324,13 @@ class MlirDialectEmitter {
           if (vk != ek) { ok = false; break; }
       if (ok) {
         cleanElemNames_[name] = ek;
-        if (sc.fresh.count(name)) invHdrNames_.insert(name);
+        // Header invariance additionally needs the storage the runtime
+        // actually built to be `ek` right now — otherwise the raw
+        // element-pointer load would read a buffer of another kind.
+        const auto sik = sc.initStorageEk.find(name);
+        if (sc.fresh.count(name) && sik != sc.initStorageEk.end() &&
+            sik->second == ek)
+          invHdrNames_.insert(name);
       }
     }
     // Per-body proofs for fn-local arrays. A body's local `xs` is only
@@ -1306,7 +1364,10 @@ class MlirDialectEmitter {
             if (vk != ek) { ok = false; break; }
         if (ok) {
           cleanLocalElem_[fn][name] = ek;
-          if (ls.fresh.count(name)) invHdrLocal_[fn].insert(name);
+          const auto sik = ls.initStorageEk.find(name);
+          if (ls.fresh.count(name) && sik != ls.initStorageEk.end() &&
+              sik->second == ek)
+            invHdrLocal_[fn].insert(name);
         }
       }
     };
@@ -1635,6 +1696,7 @@ class MlirDialectEmitter {
     inTypedCore_ = false;
     curFnFrameFree_ = false;
     curFnGuardOnly_ = false;
+    loopNestDepth_ = 0;
     // typed-binding safety scan runs on the first emitStatements of this fn
     assignScanPending_ = true;
     assignKindMask_.clear();
@@ -4008,7 +4070,9 @@ class MlirDialectEmitter {
     fn_ << "^" << lbody << ":\n";
     terminated_ = false;
     pushScope();
+    ++loopNestDepth_;
     emitStatements(ws.body);
+    --loopNestDepth_;
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lafter << ":\n";
@@ -4025,7 +4089,9 @@ class MlirDialectEmitter {
     fn_ << "^" << lbody << ":\n";
     terminated_ = false;
     pushScope();
+    ++loopNestDepth_;
     emitStatements(dw.body);
+    --loopNestDepth_;
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lcond << ":\n";
@@ -4114,7 +4180,9 @@ class MlirDialectEmitter {
       }
       scopes_.back()[s.var] = mb;
     }
+    ++loopNestDepth_;
     emitStatements(s.body);
+    --loopNestDepth_;
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lincr << "\n";
     fn_ << "^" << lincr << ":\n";
@@ -4202,6 +4270,10 @@ class MlirDialectEmitter {
 
   void emitFor(const ForStmt& fs) {
     if (parforEligible(fs)) { emitForParfor(fs); return; }
+    emitForSerial(fs);
+  }
+
+  void emitForSerial(const ForStmt& fs) {
     if (fs.iterable && fs.iterable->kind == ExprKind::Range) {
       emitForRange(fs);
       return;
@@ -4239,7 +4311,9 @@ class MlirDialectEmitter {
       mb.slot = itemSlot;
       scopes_.back()[fs.var] = mb;
     }
+    ++loopNestDepth_;
     emitStatements(fs.body);
+    --loopNestDepth_;
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lend << ":\n";
@@ -4256,7 +4330,9 @@ class MlirDialectEmitter {
     fn_ << "^" << lhead << ":\n";
     terminated_ = false;
     pushScope();
+    ++loopNestDepth_;
     emitStatements(ls.body);
+    --loopNestDepth_;
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lend << ":\n";
@@ -4575,7 +4651,10 @@ class MlirDialectEmitter {
       case ExprKind::Binary:
         return evalBinaryT(static_cast<const BinaryExpr&>(e));
       case ExprKind::Call: {
-        TypedVal tv = tryTypedCall(static_cast<const CallExpr&>(e));
+        const CallExpr& c = static_cast<const CallExpr&>(e);
+        TypedVal cf = tryScalarFloat(c);
+        if (!cf.kind.empty()) return cf;
+        TypedVal tv = tryTypedCall(c);
         if (!tv.kind.empty()) return tv;
         return {evalExprImpl(e), "aval"};
       }
@@ -4658,6 +4737,59 @@ class MlirDialectEmitter {
     // function, so header loads get !invariant.load and LLVM hoists them
     // out of loops. Clean-but-aliased names keep the per-access checks.
     return emitIndexGetElem(obj, it, ek, inv);
+  }
+
+  // `float(x)` / `f64(x)` over an unboxed scalar lowers to a plain sitofp
+  // (identity for an f64 argument) instead of boxing the operand and
+  // dispatching a_bi_call: index-fill loops call it once per element.
+  // Every bail-out precedes evaluation, so a rejected call emits nothing.
+  TypedVal tryScalarFloat(const CallExpr& c) {
+    const bool isFloatBuiltin =
+        c.builtinId == BuiltinId::F64 ||
+        (c.calleeIsBuiltin && (c.calleeBuiltin == "float" || c.calleeBuiltin == "f64"));
+    if (!isFloatBuiltin || !c.typeArgs.empty() || c.args.size() != 1 ||
+        !c.args[0].name.empty() || !c.args[0].value)
+      return {"", ""};
+    switch (c.args[0].value->kind) {
+      // scalar producers evalExprT types natively; anything else (string
+      // parsing, method calls, ...) keeps the generic builtin call.
+      case ExprKind::IntLit:
+      case ExprKind::FloatLit:
+      case ExprKind::Ident:
+      case ExprKind::Unary:
+      case ExprKind::Binary:
+      case ExprKind::Index:
+      case ExprKind::Call:
+        break;
+      default:
+        return {"", ""};
+    }
+    TypedVal at = evalExprT(*c.args[0].value);
+    if (failed_) return {"", "aval"};
+    if (at.kind == "f64") return at;
+    if (at.kind == "i64") {
+      if (at.isConst) return {"", "f64", true, 0, (double)at.iConst};
+      std::string r = nv();
+      fn_ << "  " << r << " = llvm.sitofp " << at.name << " : i64 to f64\n";
+      return {r, "f64"};
+    }
+    // A boxed but Sema-typed Int operand (loop variables, frame slots)
+    // unboxes with a_inline_int's sibling a_unboxint_fast — re-emitted as a
+    // definition below, so the tag check inlines — exactly what a_float
+    // does internally, minus the builtin dispatch.
+    if (at.kind == "aval" &&
+        elemScalarKindOf(c.args[0].value->inferredType) == "i64") {
+      std::string iv = callI64("a_unboxint_fast", {at.name});
+      std::string r = nv();
+      fn_ << "  " << r << " = llvm.sitofp " << iv << " : i64 to f64\n";
+      return {r, "f64"};
+    }
+    // bool/aval operand: keep the runtime builtin on the value already
+    // evaluated rather than re-emitting its expression.
+    int bid = builtinIdForBuiltin(c.builtinId != BuiltinId::None ? c.builtinId
+                                                               : BuiltinId::F64);
+    if (bid < 0) return {"", ""};
+    return {callBuiltin(bid, {boxToAval(at)}), "aval"};
   }
 
   // Attempt a typed-ABI direct call to a `__a_tc_<cname>` core. Every
@@ -5112,22 +5244,26 @@ class MlirDialectEmitter {
   // fn(args) => body: snapshot-capture visible locals into a closure env,
   // return a fnon value. Mirrors LlvmEmitter::evalLambda/emitLambdaFn.
   std::string evalLambda(const LambdaExpr& x) {
-    std::map<std::string, std::string> caps;  // name -> alloca slot
+    std::set<std::string> caps;  // captured names, sorted
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
         // global shadows are not locals: the lambda must keep reading the
         // live global (globals were never captured before shadows existed).
         if (!caps.count(kv.first) && kv.second.shadowSym.empty())
-          caps[kv.first] = kv.second.slot;
+          caps.insert(kv.first);
     PendingLambda pl;
     pl.expr = &x;
     pl.cname = privPrefix() + "lam_" + std::to_string(lamCounter_++);
-    for (auto& kv : caps) pl.captures.push_back(kv.first);
+    pl.captures.assign(caps.begin(), caps.end());
     pl.moduleId = curModuleId_;
     pendingLambdas_.push_back(pl);
     std::string env = callI64("a_closure_env_new", {c64((std::int64_t)pl.captures.size())});
     for (size_t i = 0; i < pl.captures.size(); ++i) {
-      std::string cv = load(caps[pl.captures[i]]);
+      // bindingValue re-boxes Sema-typed scalars: their slot holds a raw
+      // unboxed i64/f64, which the lambda body would read back as a garbage
+      // aval.
+      bool isGlobal = false;
+      std::string cv = bindingValue(pl.captures[i], isGlobal);
       callI64("a_env_set", {env, c64((std::int64_t)i), cv});
     }
     // fnon(ptrtoint(@lam), env, "<lambda>")
@@ -5139,9 +5275,24 @@ class MlirDialectEmitter {
     return callI64T("a_fnon_new", {{"i64", fp}, {"i64", env}, {"!llvm.ptr", nm}});
   }
 
-  // ---- auto-parfor (port of LlvmEmitter's emitForParfor/emitParforFn) ----
-  // pfDenyName/parforEnabled live in mlir_util.hpp (shared with the
-  // boxed llvm-dialect emitter).
+  // ---- auto-parfor ----
+  // pfDenyName/parforEnabled live in mlir_util.hpp (shared with the boxed
+  // llvm-dialect emitter).
+  //
+  // A `for x in range(...)` is parallelized only when its body can park a
+  // worker (sleep/yield, directly or through a user function). Fibers are
+  // cooperative coroutines on ONE OS thread: overlapping blocking work is
+  // the only thing a parfor can win. Compute-bound bodies gain nothing and
+  // measure 6-9% slower in parfor (extra fiber stacks + GC scan per
+  // collection), so they keep the exact serial loop, and a loop nested in
+  // another loop is never parallelized.
+  //
+  // The parent hands each worker its own contiguous (start, stop, step)
+  // block as plain integers; the index is never materialized as a boxed
+  // aval in the parent (the previous chunk-list design built one boxed index
+  // per iteration plus a closure env of them, which cost 60-140x the serial
+  // loop).
+
   // name resolves to a binding that would be shared under capture
   bool pfOuterBinding(const std::string& name) {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
@@ -5255,39 +5406,195 @@ class MlirDialectEmitter {
       default: return false;
     }
   }
-  bool parforEligible(const ForStmt& s) {
-    if (!parforEnabled() || !inFnBody_ || s.body.empty()) return false;
-    const Expr* it = s.iterable.get();
-    if (!it || it->kind != ExprKind::Call) return false;
-    const auto& call = *static_cast<const CallExpr*>(it);
-    // builtin range() only: guarantees a T_RANGE object so a_range_len
-    // gives an exact trip count, and a user shadow named `range` keeps
-    // ordinary serial semantics instead of being parallelized.
-    if (!call.calleeIsBuiltin || call.calleeBuiltin != "range") return false;
-    for (const StmtPtr& b : s.body) if (!pfStmtOk(b.get(), s.var)) return false;
-    return true;
+
+  // Builtins that park the running fiber (the runtime name and the A-level
+  // builtin both appear as call targets here).
+  static bool pfBlockingName(const std::string& n) {
+    return n == "sleep" || n == "yield";
+  }
+  // Does `fn` (transitively) park a worker? Memoized per candidate body; a
+  // call cycle counts as non-blocking, so the loop conservatively stays
+  // serial.
+  bool pfFnMayBlock(const FnDecl* fn) {
+    if (!fn) return false;
+    auto memo = pfBlockMemo_.find(fn);
+    if (memo != pfBlockMemo_.end()) return memo->second;
+    if (!pfBlockStack_.insert(fn).second) return false;
+    bool r = pfBlocksBody(fn->body);
+    pfBlockStack_.erase(fn);
+    pfBlockMemo_[fn] = r;
+    return r;
+  }
+  // Can anything reachable from `e` park the fiber (sleep/yield, directly or
+  // through a user function)? Only such a body can get faster in parallel.
+  bool pfBlocksExpr(const Expr* e) {
+    if (!e) return false;
+    switch (e->kind) {
+      case ExprKind::Call: {
+        const auto& c = *static_cast<const CallExpr*>(e);
+        if (c.callee && c.callee->kind == ExprKind::Ident &&
+            pfBlockingName(static_cast<const IdentExpr*>(c.callee.get())->name))
+          return true;
+        if (pfFnMayBlock(resolveCallFn(c))) return true;
+        if (pfBlocksExpr(c.callee.get())) return true;
+        for (const CallArg& a : c.args) if (pfBlocksExpr(a.value.get())) return true;
+        return false;
+      }
+      case ExprKind::Unary:
+        return pfBlocksExpr(static_cast<const UnaryExpr*>(e)->operand.get());
+      case ExprKind::Binary: {
+        const auto& b = *static_cast<const BinaryExpr*>(e);
+        return pfBlocksExpr(b.lhs.get()) || pfBlocksExpr(b.rhs.get());
+      }
+      case ExprKind::Index: {
+        const auto& x = *static_cast<const IndexExpr*>(e);
+        return pfBlocksExpr(x.object.get()) || pfBlocksExpr(x.index.get());
+      }
+      case ExprKind::Slice: {
+        const auto& x = *static_cast<const SliceExpr*>(e);
+        return pfBlocksExpr(x.object.get()) || pfBlocksExpr(x.start.get()) ||
+               pfBlocksExpr(x.end.get()) || pfBlocksExpr(x.step.get());
+      }
+      case ExprKind::Field:
+        return pfBlocksExpr(static_cast<const FieldExpr*>(e)->object.get());
+      case ExprKind::SafeNav:
+        return pfBlocksExpr(static_cast<const SafeNavExpr*>(e)->object.get());
+      case ExprKind::ArrayLit:
+        for (const ExprPtr& el : static_cast<const ArrayLitExpr*>(e)->elements)
+          if (pfBlocksExpr(el.get())) return true;
+        return false;
+      case ExprKind::Tuple:
+        for (const ExprPtr& el : static_cast<const TupleExpr*>(e)->elements)
+          if (pfBlocksExpr(el.get())) return true;
+        return false;
+      case ExprKind::MapLit:
+        for (const auto& kv : static_cast<const MapLitExpr*>(e)->entries)
+          if (pfBlocksExpr(kv.first.get()) || pfBlocksExpr(kv.second.get())) return true;
+        return false;
+      case ExprKind::SetLit:
+        for (const ExprPtr& el : static_cast<const SetLitExpr*>(e)->elements)
+          if (pfBlocksExpr(el.get())) return true;
+        return false;
+      case ExprKind::Range: {
+        const auto& x = *static_cast<const RangeExpr*>(e);
+        return pfBlocksExpr(x.start.get()) || pfBlocksExpr(x.end.get()) ||
+               pfBlocksExpr(x.step.get());
+      }
+      case ExprKind::Ternary: {
+        const auto& x = *static_cast<const TernaryExpr*>(e);
+        return pfBlocksExpr(x.cond.get()) || pfBlocksExpr(x.thenValue.get()) ||
+               pfBlocksExpr(x.elseValue.get());
+      }
+      case ExprKind::Comprehension: {
+        const auto& x = *static_cast<const ComprehensionExpr*>(e);
+        return pfBlocksExpr(x.iterable.get()) || pfBlocksExpr(x.element.get()) ||
+               (x.condition && pfBlocksExpr(x.condition.get()));
+      }
+      default: return false;
+    }
+  }
+  bool pfBlocksStmt(const Stmt* st) {
+    if (!st) return false;
+    switch (st->kind) {
+      case StmtKind::Let:
+        return pfBlocksExpr(static_cast<const LetStmt*>(st)->init.get());
+      case StmtKind::Destructure:
+        return pfBlocksExpr(static_cast<const DestructureStmt*>(st)->value.get());
+      case StmtKind::Assign: {
+        const auto& a = *static_cast<const AssignStmt*>(st);
+        return pfBlocksExpr(a.value.get()) || pfBlocksExpr(a.target.get());
+      }
+      case StmtKind::Expr:
+        return pfBlocksExpr(static_cast<const ExprStmt*>(st)->expr.get());
+      case StmtKind::If: {
+        const auto& f = *static_cast<const IfStmt*>(st);
+        for (const auto& br : f.branches) {
+          if (pfBlocksExpr(br.cond.get())) return true;
+          for (const StmtPtr& b : br.body) if (pfBlocksStmt(b.get())) return true;
+        }
+        for (const StmtPtr& b : f.elseBody) if (pfBlocksStmt(b.get())) return true;
+        return false;
+      }
+      default: return false;
+    }
+  }
+  bool pfBlocksBody(const std::vector<StmtPtr>& body) {
+    for (const StmtPtr& b : body)
+      if (pfBlocksStmt(b.get())) return true;
+    return false;
   }
 
-  // spawn loop: for each item, a_fib_spawn_handle(fnval,1,&arg) -> hs list
+  // Structural test only (no emission): is `it` a plain range loop whose
+  // (lo, hi, step) we can take as raw i64 bounds? Mirrors rangeCallBounds +
+  // emitForRange; a user shadow named `range` keeps serial semantics.
+  static bool pfRangeShape(const Expr* it) {
+    if (!it) return false;
+    if (it->kind == ExprKind::Range) return true;
+    if (it->kind != ExprKind::Call) return false;
+    const auto& c = *static_cast<const CallExpr*>(it);
+    if (!c.calleeIsBuiltin || c.calleeBuiltin != "range") return false;
+    if (c.args.empty() || c.args.size() > 3) return false;
+    for (const CallArg& a : c.args) if (!a.name.empty()) return false;
+    return true;
+  }
+  // Emit the raw i64 bounds for a range loop (same evaluation order and
+  // panics as emitForRange/bi_range).
+  bool pfRangeBounds(const ForStmt& s, std::string& lo, std::string& hi,
+                     std::string& st, bool& unit) {
+    const Expr* it = s.iterable.get();
+    if (it && it->kind == ExprKind::Range) {
+      const auto& r = *static_cast<const RangeExpr*>(it);
+      lo = callI64("a_range_bound", {evalExpr(*r.start), c64(0)});
+      hi = callI64("a_range_bound", {evalExpr(*r.end), c64(0)});
+      unit = !r.step || isUnitStepLit(r.step.get());
+      st = r.step ? callI64("a_range_bound", {evalExpr(*r.step), c64(1)})
+                  : c64(1);
+      return true;
+    }
+    if (!pfRangeShape(it)) return false;
+    return rangeCallBounds(*static_cast<const CallExpr*>(it), lo, hi, st, unit);
+  }
+
+  bool parforEligible(const ForStmt& s) {
+    if (!parforEnabled() || !inFnBody_ || s.body.empty()) return false;
+    // Nested loops stay serial: a parfor'd inner loop re-spawns its workers
+    // on every outer iteration, which always costs more than the serial
+    // loop it replaces.
+    if (loopNestDepth_ > 0) return false;
+    if (!pfRangeShape(s.iterable.get())) return false;
+    for (const StmtPtr& b : s.body) if (!pfStmtOk(b.get(), s.var)) return false;
+    // Only a body that can block gets faster in parallel.
+    pfBlockMemo_.clear();
+    pfBlockStack_.clear();
+    return pfBlocksBody(s.body);
+  }
+
   void emitForParfor(const ForStmt& s) {
-    // capture visible locals (same rule as evalLambda)
-    std::map<std::string, std::string> caps;
+    std::string lo, hi, st; bool unit = false;
+    if (!pfRangeBounds(s, lo, hi, st, unit)) { emitForSerial(s); return; }
+
+    // capture visible locals as avals (same rule as evalLambda)
+    std::set<std::string> caps;
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
         if (!caps.count(kv.first) && kv.second.shadowSym.empty())
-          caps[kv.first] = kv.second.slot;
+          caps.insert(kv.first);
     PendingParfor pf;
     pf.stmt = &s;
     pf.cname = privPrefix() + "pf_" + std::to_string(parforCounter_++);
-    for (auto& kv : caps) pf.capNames.push_back(kv.first);
+    pf.capNames.assign(caps.begin(), caps.end());
     pf.moduleId = curModuleId_;
+    pf.unitStep = unit;
     pendingParfors_.push_back(pf);
 
-    std::string env = callI64("a_closure_env_new", {c64((std::int64_t)caps.size())});
-    { size_t i = 0;
-      for (auto& kv : caps) {
-        callI64("a_env_set", {env, c64((std::int64_t)i++), load(kv.second)});
-      } }
+    std::string env = callI64("a_closure_env_new", {c64((std::int64_t)pf.capNames.size())});
+    for (size_t i = 0; i < pf.capNames.size(); ++i) {
+      bool isGlobal = false;
+      // bindingValue re-boxes Sema-typed scalars: a raw unboxed i64 in the
+      // env would be read back as a garbage aval by the worker.
+      std::string cv = bindingValue(pf.capNames[i], isGlobal);
+      callI64("a_env_set", {env, c64((std::int64_t)i), cv});
+    }
     // fnon(ptrtoint(@pf), env, "<parfor>")
     std::string r = nv();
     fn_ << "  " << r << " = llvm.mlir.addressof @" << pf.cname << " : !llvm.ptr\n";
@@ -5300,99 +5607,98 @@ class MlirDialectEmitter {
     pin(fnSlot);
     store(fnSlot, fnval);
 
-    // Chunked spawn: fibers cost ~512KB of stack each, so spawning one per
-    // element hangs beyond a few hundred iterations. Instead, batch items
-    // into chunk-sized lists and spawn one worker per chunk; the worker
-    // fn iterates its chunk exactly like a serial for-loop body. Chunk
-    // size adapts to the range's exact trip count (~512 workers max,
-    // 1M items per chunk cap) so small loops keep per-element parallelism
-    // while huge loops stay bounded.
-    std::string rangeObj = evalExpr(*s.iterable);
-    std::string it = callI64("a_iter_new", {rangeObj});
-    std::string itSlot = allocaI64(); pin(itSlot); store(itSlot, it);
-    std::string hs = callI64T("a_list_new", {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}});
-    std::string hsSlot = allocaI64(); pin(hsSlot); store(hsSlot, hs);
-    std::string argArr = allocaArr(1); pin(argArr);
-    std::string chunk = callI64T("a_list_new", {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}});
-    std::string chunkSlot = allocaI64(); pin(chunkSlot); store(chunkSlot, chunk);
-    std::string cnSlot = allocaI64(); store(cnSlot, c64(0));
-
-    // chunkSize = est < 0 ? kParforChunk
-    //           : min(ceil(est / kParforTargetFibers), kParforChunkMax)
-    std::string chunkSize;
+    // trip = exact iteration count. An empty range (or a zero step, which
+    // the serial path must panic on) takes the serial branch; every other
+    // trip is worth overlapping because the body parks its worker.
+    std::string trip = callI64("a_parfor_trip", {lo, hi, st});
+    std::string small = nv();
     {
-      std::string est = callI64("a_range_len", {rangeObj});
-      std::string neg = nv(), q = nv(), rr = nv(), hasrem = nv();
-      std::string zr = nv(), ceilv = nv(), big = nv(), capped = nv();
-      std::string zero = c64(0), cdiv = c64(kParforTargetFibers);
-      std::string cap = c64(kParforChunkMax);
-      fn_ << "  " << neg << " = llvm.icmp \"slt\" " << est << ", " << zero
+      std::string one = c64(1);
+      fn_ << "  " << small << " = llvm.icmp \"slt\" " << trip << ", " << one
           << " : i64\n";
-      fn_ << "  " << q << " = llvm.sdiv " << est << ", " << cdiv << " : i64\n";
-      fn_ << "  " << rr << " = llvm.srem " << est << ", " << cdiv << " : i64\n";
-      fn_ << "  " << hasrem << " = llvm.icmp \"ne\" " << rr << ", " << zero
-          << " : i64\n";
-      fn_ << "  " << zr << " = llvm.zext " << hasrem << " : i1 to i64\n";
-      fn_ << "  " << ceilv << " = llvm.add " << q << ", " << zr << " : i64\n";
-      fn_ << "  " << big << " = llvm.icmp \"sgt\" " << ceilv << ", " << cap
-          << " : i64\n";
-      fn_ << "  " << capped << " = llvm.select " << big << ", " << cap << ", "
-          << ceilv << " : i1, i64\n";
-      std::string fixed = c64(kParforChunk);
-      chunkSize = nv();
-      fn_ << "  " << chunkSize << " = llvm.select " << neg << ", " << fixed
-          << ", " << capped << " : i1, i64\n";
     }
+    std::string lser = nl(), lpar = nl(), ldone = nl();
+    fn_ << "  llvm.cond_br " << small << ", ^" << lser << ", ^" << lpar << "\n";
 
-    std::string lhead = nl(), lbody = nl(), lspawn = nl(), lend = nl();
-    std::string lrem = nl(), ljoin = nl();
-    fn_ << "  llvm.br ^" << lhead << "\n";
-    fn_ << "^" << lhead << ":\n";
+    fn_ << "^" << lser << ":\n";
+    terminated_ = false;
+    emitCountedLoop(s, lo, hi, st, unit);
+    if (!terminated_) fn_ << "  llvm.br ^" << ldone << "\n";
+
+    fn_ << "^" << lpar << ":\n";
+    terminated_ = false;
+    // One worker per contiguous block: worker w owns the items
+    // [w*per, (w+1)*per) of the range, so its walk is the serial loop over
+    // a slice of it (no index list, no strided cache pattern). The parent
+    // still only hands out (start, stop, step).
+    std::string nw = callI64("a_parfor_workers", {trip, c64(1)});
+    std::string per = nv(), perR = nv(), perNZ = nv(), perUp = nv();
+    {
+      std::string one = c64(1), zero = c64(0);
+      fn_ << "  " << per << " = llvm.sdiv " << trip << ", " << nw << " : i64\n";
+      fn_ << "  " << perR << " = llvm.srem " << trip << ", " << nw << " : i64\n";
+      fn_ << "  " << perNZ << " = llvm.icmp \"ne\" " << perR << ", " << zero
+          << " : i64\n";
+      std::string zx = nv();
+      fn_ << "  " << zx << " = llvm.zext " << perNZ << " : i1 to i64\n";
+      fn_ << "  " << perUp << " = llvm.add " << per << ", " << zx << " : i64\n";
+    }
+    std::string hsSlot = allocaI64();
+    pin(hsSlot);
+    store(hsSlot, callI64T("a_list_new", {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}}));
+    std::string argArr = allocaArr(3);
+    std::string wSlot = allocaI64();
+    store(wSlot, c64(0));
+    std::string lw = nl(), lws = nl(), lwe = nl();
+    fn_ << "  llvm.br ^" << lw << "\n";
+    fn_ << "^" << lw << ":\n";
     terminated_ = false;
     {
-      std::string itv = load(itSlot);
-      std::string nx = callI64T("a_iter_next",
-          {{"i64", itv}, {"!llvm.ptr", gepIdx(itemSlotTmp(), c64(0))}});
-      std::string zero = c64(0);
-      std::string b = nv();
-      fn_ << "  " << b << " = llvm.icmp \"ne\" " << nx << ", " << zero << " : i64\n";
-      fn_ << "  llvm.cond_br " << b << ", ^" << lbody << ", ^" << lend << "\n";
+      std::string w = load(wSlot);
+      std::string more = nv();
+      fn_ << "  " << more << " = llvm.icmp \"slt\" " << w << ", " << nw << " : i64\n";
+      fn_ << "  llvm.cond_br " << more << ", ^" << lws << ", ^" << lwe << "\n";
     }
-    fn_ << "^" << lbody << ":\n";
+    fn_ << "^" << lws << ":\n";
     terminated_ = false;
     {
-      // append the item aval to the open chunk; spawn when it fills
-      std::string iv = load(itemSlotTmp());
-      callI64("a_list_append", {load(chunkSlot), iv});
-      std::string cn = load(cnSlot);
-      std::string cn1 = nv();
+      std::string w = load(wSlot);
+      std::string off = nv(), startOff = nv(), start = nv(), wend = nv();
+      std::string endOff = nv(), end = nv(), pos = nv(), lt = nv(), gt = nv();
+      std::string endLo = nv(), endHi = nv(), stop = nv();
+      fn_ << "  " << off << " = llvm.mul " << w << ", " << perUp << " : i64\n";
+      fn_ << "  " << startOff << " = llvm.mul " << off << ", " << st << " : i64\n";
+      fn_ << "  " << start << " = llvm.add " << lo << ", " << startOff << " : i64\n";
+      {
+        std::string zero = c64(0);
+        fn_ << "  " << wend << " = llvm.add " << off << ", " << perUp << " : i64\n";
+        fn_ << "  " << endOff << " = llvm.mul " << wend << ", " << st << " : i64\n";
+        fn_ << "  " << end << " = llvm.add " << lo << ", " << endOff << " : i64\n";
+        fn_ << "  " << pos << " = llvm.icmp \"sgt\" " << st << ", " << zero << " : i64\n";
+        fn_ << "  " << lt << " = llvm.icmp \"slt\" " << end << ", " << hi << " : i64\n";
+        fn_ << "  " << gt << " = llvm.icmp \"sgt\" " << end << ", " << hi << " : i64\n";
+        fn_ << "  " << endLo << " = llvm.select " << lt << ", " << end << ", " << hi
+            << " : i1, i64\n";
+        fn_ << "  " << endHi << " = llvm.select " << gt << ", " << end << ", " << hi
+            << " : i1, i64\n";
+        fn_ << "  " << stop << " = llvm.select " << pos << ", " << endLo << ", " << endHi
+            << " : i1, i64\n";
+      }
+      // worker args: start, stop, step. Boxed once per worker (not per
+      // element) because the fiber ABI carries avals through GC scans.
+      storeIdx(argArr, c64(0), callI64("a_boxint_fast", {start}));
+      storeIdx(argArr, c64(1), callI64("a_boxint_fast", {stop}));
+      storeIdx(argArr, c64(2), callI64("a_boxint_fast", {st}));
+      std::string h = callI64T("a_fib_spawn_handle",
+          {{"i64", load(fnSlot)}, {"i64", c64(3)}, {"!llvm.ptr", argArr}});
+      callI64("a_list_append", {load(hsSlot), h});
+      std::string w1 = nv();
       { std::string one = c64(1);
-        fn_ << "  " << cn1 << " = llvm.add " << cn << ", " << one << " : i64\n"; }
-      store(cnSlot, cn1);
-      std::string full = nv();
-      fn_ << "  " << full << " = llvm.icmp \"eq\" " << cn1 << ", " << chunkSize
-          << " : i64\n";
-      fn_ << "  llvm.cond_br " << full << ", ^" << lspawn << ", ^" << lhead << "\n";
+        fn_ << "  " << w1 << " = llvm.add " << w << ", " << one << " : i64\n"; }
+      store(wSlot, w1);
     }
-    fn_ << "^" << lspawn << ":\n";
-    terminated_ = false;
-    emitParforSpawnChunk(fnSlot, hsSlot, chunkSlot, cnSlot, argArr);
-    fn_ << "  llvm.br ^" << lhead << "\n";
-    fn_ << "^" << lend << ":\n";
-    terminated_ = false;
-    {
-      // trailing partial chunk (cn > 0) still needs a worker
-      std::string cn = load(cnSlot);
-      std::string nz = nv();
-      { std::string zero = c64(0);
-        fn_ << "  " << nz << " = llvm.icmp \"ne\" " << cn << ", " << zero << " : i64\n"; }
-      fn_ << "  llvm.cond_br " << nz << ", ^" << lrem << ", ^" << ljoin << "\n";
-    }
-    fn_ << "^" << lrem << ":\n";
-    terminated_ = false;
-    emitParforSpawnChunk(fnSlot, hsSlot, chunkSlot, cnSlot, argArr);
-    fn_ << "  llvm.br ^" << ljoin << "\n";
-    fn_ << "^" << ljoin << ":\n";
+    fn_ << "  llvm.br ^" << lw << "\n";
+    fn_ << "^" << lwe << ":\n";
     terminated_ = false;
 
     // join loop: for h in hs: a_fib_join_handle(h)
@@ -5421,6 +5727,10 @@ class MlirDialectEmitter {
     if (!terminated_) fn_ << "  llvm.br ^" << h2 << "\n";
     fn_ << "^" << e2 << ":\n";
     terminated_ = false;
+    fn_ << "  llvm.br ^" << ldone << "\n";
+
+    fn_ << "^" << ldone << ":\n";
+    terminated_ = false;
   }
 
   std::string itemSlotTmp() {
@@ -5437,26 +5747,16 @@ class MlirDialectEmitter {
   }
   std::string itemSlot_, itemSlot2_;
 
-  void emitParforSpawnChunk(const std::string& fnSlot,
-                            const std::string& hsSlot,
-                            const std::string& chunkSlot,
-                            const std::string& cnSlot,
-                            const std::string& argArr) {
-    // args[0] = open chunk list; spawn one worker, reset for next chunk
-    storeIdx(argArr, c64(0), load(chunkSlot));
-    std::string h = callI64T("a_fib_spawn_handle",
-        {{"i64", load(fnSlot)}, {"i64", c64(1)}, {"!llvm.ptr", argArr}});
-    callI64("a_list_append", {load(hsSlot), h});
-    store(cnSlot, c64(0));
-    store(chunkSlot, callI64T("a_list_new",
-        {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}}));
-  }
-
+  // parfor worker: env = argv[0], argv[1..3] = start, stop, step of its
+  // contiguous block. It runs that block as an ordinary counted loop,
+  // exactly like the serial path would; nested loops are not re-parallelized
+  // (loopNestDepth_ = 1).
   void emitParforFn(const PendingParfor& pf) {
     const ForStmt& x = *pf.stmt;
     FnDecl dummy;
     dummy.moduleId = pf.moduleId;
     beginFunction(pf.cname, &dummy);
+    loopNestDepth_ = 1;
     // env = argv[0]
     std::string env = load(gepIdx("%argv", c64(0)));
     // captures -> locals
@@ -5464,37 +5764,12 @@ class MlirDialectEmitter {
       std::string cv = callI64("a_env_get", {env, c64((std::int64_t)i)});
       bindLocal(pf.capNames[i], cv);
     }
-    // argv[1] = chunk list; iterate it like a serial for-loop
-    std::string chunk = load(gepIdx("%argv", c64(1)));
-    std::string it = callI64("a_iter_new", {chunk});
-    std::string itemSlot = allocaI64(); pin(itemSlot);
-    std::string lhead = nl(), lbody = nl(), lend = nl();
-    fn_ << "  llvm.br ^" << lhead << "\n";
-    fn_ << "^" << lhead << ":\n";
-    terminated_ = false;
-    {
-      std::string nx = callI64T("a_iter_next",
-          {{"i64", it}, {"!llvm.ptr", gepIdx(itemSlot, c64(0))}});
-      std::string zero = c64(0);
-      std::string b = nv();
-      fn_ << "  " << b << " = llvm.icmp \"ne\" " << nx << ", " << zero << " : i64\n";
-      fn_ << "  llvm.cond_br " << b << ", ^" << lbody << ", ^" << lend << "\n";
-    }
-    fn_ << "^" << lbody << ":\n";
-    terminated_ = false;
-    pushScope();
-    {
-      MlBinding mb;
-      mb.slot = itemSlot;
-      scopes_.back()[x.var] = mb;
-    }
+    std::string start = callI64("a_unboxint_fast", {load(gepIdx("%argv", c64(1)))});
+    std::string stop = callI64("a_unboxint_fast", {load(gepIdx("%argv", c64(2)))});
+    std::string step = callI64("a_unboxint_fast", {load(gepIdx("%argv", c64(3)))});
     inFnBody_ = true; inUserFn_ = true;
-    emitStatements(x.body);
+    emitCountedLoop(x, start, stop, step, pf.unitStep);
     inFnBody_ = false; inUserFn_ = false;
-    popScope();
-    if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
-    fn_ << "^" << lend << ":\n";
-    terminated_ = false;
     emitPendingDefers();
     std::string kn = c64(kAvalTag | 0x2);
     emitReturn(kn);
@@ -5648,10 +5923,99 @@ class MlirDialectEmitter {
          {"!llvm.ptr", av}});
   }
 
+  // Static method fast path: Sema's receiver type names the concrete runtime
+  // entry for a handful of container/string methods, so the call skips
+  // a_method's kind switch and method_seq/method_str's name dispatch. The
+  // receiver's *runtime* kind is still guarded in the emitted IR — a view, a
+  // tuple, or a value whose runtime kind Sema's type does not pin down takes
+  // the ordinary dynamic call, error text included — and a method name a user
+  // type could own (the receiver is then not a container at run time) is
+  // covered by the same guard. Arguments are evaluated once, before the
+  // guard, and used by both branches. Returns "" to leave the call alone.
+  std::string tryStaticMethodCall(const Expr& objExpr, const std::string& field,
+                                  const CallExpr& call) {
+    if (!typed_ || !objExpr.inferredType) return "";
+    TypePtr rt = resolveType(objExpr.inferredType);
+    if (!rt) return "";
+    for (const CallArg& a : call.args)
+      if (!a.name.empty()) return "";  // keyword args: dynamic path only
+    const std::size_t na = call.args.size();
+    enum Fast { F_NONE, F_APPEND, F_POP, F_GET, F_LEN, F_CASE } fast = F_NONE;
+    int objType = 0;            // AObj::type the fast entry requires
+    std::int64_t caseMode = 0;
+    if (rt->kind == TypeKind::Array) {
+      objType = 2;  // T_LIST
+      if (field == "append" && na == 1) fast = F_APPEND;
+      else if (field == "pop" && na <= 1) fast = F_POP;
+      else if (field == "len" && na == 0) fast = F_LEN;
+    } else if (rt->kind == TypeKind::Map) {
+      objType = 4;  // T_DICT
+      if (field == "get" && (na == 1 || na == 2)) fast = F_GET;
+      else if (field == "len" && na == 0) fast = F_LEN;
+    } else if (rt->kind == TypeKind::String) {
+      objType = 1;  // T_STR
+      if (field == "len" && na == 0) fast = F_LEN;
+      else if (na == 0) {
+        static const char* const kCase[4] = {"lower", "upper", "capitalize", "title"};
+        for (int i = 0; i < 4; ++i)
+          if (field == kCase[i]) { fast = F_CASE; caseMode = i; break; }
+      }
+    }
+    if (fast == F_NONE) return "";
+
+    std::string obj = evalExpr(objExpr);
+    if (obj.empty() || failed_) return "";
+    std::vector<std::string> av;
+    for (const CallArg& a : call.args) {
+      av.push_back(evalExpr(*a.value));
+      if (failed_) return "";
+    }
+    std::string lguard = nl(), lfast = nl(), lslow = nl(), ldone = nl();
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lguard << ", ^" << lslow << "\n";
+    fn_ << "^" << lguard << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string tc = nv();
+    fn_ << "  " << tc << " = llvm.mlir.constant(" << objType << " : i32) : i32\n";
+    std::string ok = icmp("eq", tyv, tc, "i32");
+    fn_ << "  llvm.cond_br " << ok << ", ^" << lfast << ", ^" << lslow << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string none = c64((std::int64_t)kAvalTag | 0x2);  // A_NONE
+    std::string r1;
+    switch (fast) {
+      case F_APPEND: r1 = callI64("a_list_append", {obj, av[0]}); break;
+      case F_POP:
+        r1 = callI64("a_list_pop", {obj, na ? av[0] : none,
+                                    c64(na ? 1 : 0)});
+        break;
+      case F_GET:
+        r1 = callI64("a_dict_get", {obj, av[0], na == 2 ? av[1] : none});
+        break;
+      case F_LEN: r1 = callI64("a_len", {obj}); break;
+      case F_CASE:
+        r1 = callI64T("a_str_case0", {{"i64", obj}, {"i64", c64(caseMode)}});
+        break;
+      default: return "";
+    }
+    fn_ << "  llvm.br ^" << ldone << "(" << r1 << " : i64)\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string avp = av.empty() ? nullPtr() : argvPack(av);
+    std::string r2 = callI64T("a_method",
+        {{"i64", obj}, {"!llvm.ptr", cstrPtr(field)},
+         {"i64", c64((std::int64_t)na)}, {"i64", c64(0)}, {"!llvm.ptr", avp}});
+    fn_ << "  llvm.br ^" << ldone << "(" << r2 << " : i64)\n";
+    std::string rres = nv();
+    fn_ << "^" << ldone << "(" << rres << ": i64):\n";
+    return rres;
+  }
+
   // obj.name(args...) -> a_method(obj, "name", npos, nkw, argv)
   // named args become (name,value) aval pairs appended after positionals.
   std::string evalMethodCall(const Expr& objExpr, const std::string& field,
                              const CallExpr& call) {
+    std::string stat = tryStaticMethodCall(objExpr, field, call);
+    if (!stat.empty()) return stat;
     std::string obj = evalExpr(objExpr);
     if (obj.empty()) return "";
     std::string nm = cstrPtr(field);

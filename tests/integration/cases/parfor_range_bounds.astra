@@ -1,0 +1,37 @@
+# Parfor over ranges with a non-zero start, a step > 1 and a negative step:
+# each worker walks one contiguous block of the range, so every visited index
+# is written exactly once and unvisited slots stay 0.
+entry main():
+    n = 100
+    k = 2
+    xs = [0] * n
+    for i in range(10, 90, 4):
+        sleep(0)
+        xs[i] = i * k
+    tot = 0
+    for i in range(10, 90, 4):
+        tot += xs[i]
+    stray = 0
+    for i in range(n):
+        if xs[i] != 0:
+            stray += 1
+    print("up", tot, stray)
+
+    ys = [0] * n
+    for i in range(86, 10, -4):
+        sleep(0)
+        ys[i] = i
+    down = 0
+    for i in range(n):
+        down += ys[i]
+    print("down", down, ys[86], ys[14])
+
+    # empty range: no workers, no writes
+    empty = [0] * 10
+    for i in range(5, 5):
+        sleep(0)
+        empty[i] = 1
+    e = 0
+    for i in range(10):
+        e += empty[i]
+    print("empty", e)

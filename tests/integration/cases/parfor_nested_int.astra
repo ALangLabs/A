@@ -1,0 +1,9 @@
+# A range loop nested inside another range loop must run serially and keep the
+# outer index: parfor used to capture the outer variable as a raw unboxed i64
+# (read back as a garbage aval), which segfaulted this case.
+entry main():
+    arr = [0] * 400
+    for r in range(3):
+        for i in range(400):
+            arr[i] = i + r
+    print(arr[0], arr[200], arr[399])

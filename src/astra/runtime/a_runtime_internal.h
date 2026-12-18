@@ -1235,6 +1235,9 @@ void *a_fib_blocking(void *(*fn)(void *), void *arg); /* pool offload */
 AFib *a_fib_spawn_fn(aval fnval, uint64_t n, aval *args);
 aval a_fib_spawn_handle(aval fnval, uint64_t n, aval *args);
 aval a_fib_join_handle(aval h);
+/* auto-parfor sizing: exact trip count and strided worker fan-out */
+int64_t a_parfor_trip(int64_t lo, int64_t hi, int64_t step);
+int64_t a_parfor_workers(int64_t trip, int64_t min_items);
 AFib *a_fib_spawn_raw(uint64_t entry, aval env, uint64_t n, aval *args);
 void a_fib_wait_fiber(AFib *target);
 aval a_fib_main(uint64_t entry, aval env, uint64_t n, aval *args);

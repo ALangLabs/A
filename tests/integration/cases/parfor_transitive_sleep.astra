@@ -1,0 +1,16 @@
+# A body that blocks only indirectly (sleep inside a user function) is still
+# parfor-eligible, and its per-worker blocks stay disjoint.
+fn step1(x, delta):
+    sleep(0)
+    return x + delta
+
+entry main():
+    n = 1000
+    delta = 1
+    ys = [0] * n
+    for i in range(n):
+        ys[i] = step1(i, delta)
+    s = 0
+    for i in range(n):
+        s += ys[i]
+    print("transitive", s, ys[0], ys[n - 1])

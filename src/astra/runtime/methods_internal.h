@@ -42,6 +42,8 @@ int str_pred(aval v, int pred);
 aval seq_index(aval v, aval item, int64_t start, int64_t stop);
 int seq_contains(aval v, aval item);
 aval list_pop(aval v, int64_t idx, int has_idx);
+aval a_list_pop(aval list, aval idx, int64_t has_idx);
+aval a_str_case0(aval v, int64_t mode);
 aval dict_method_get(aval v, uint64_t n, aval *argv);
 aval make_keys_values_items(aval v, int mode);
 aval method_set_op(aval v, aval other, int mode);

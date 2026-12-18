@@ -40,11 +40,14 @@
 #endif
 #include "a_runtime_internal.h"
 
+#if !defined(_WIN32)
+#include <unistd.h> /* sysconf: parfor worker count */
+#endif
+
 #if A_FIBERS
 #include <ucontext.h>
 #include <poll.h>
 #include <fcntl.h>
-#include <unistd.h>
 #endif
 
 #if A_FIBERS
@@ -937,3 +940,56 @@ aval bi_fib_cancel(uint64_t n, aval *argv) {
 }
 
 #endif /* A_FIBERS */
+
+/* ------------------------------------------------------------------ */
+/* auto-parfor sizing (compiler-emitted strided workers)               */
+/* ------------------------------------------------------------------ */
+
+/* Exact iteration count of the range lo..hi step `step`, 0 when the range
+   is empty or the step is 0 (the serial path panics on step 0, as
+   a_range_new does). Computed in long double so hi - lo cannot overflow;
+   the result only sizes and gates worker fan-out, never user values. */
+int64_t a_parfor_trip(int64_t lo, int64_t hi, int64_t step) {
+    if (step == 0) return 0;
+    long double d = step > 0 ? (long double)hi - (long double)lo
+                             : (long double)lo - (long double)hi;
+    if (d <= 0) return 0;
+    long double st = step > 0 ? (long double)step : -(long double)step;
+    long double cnt = (d + st - 1) / st;
+    if (cnt >= (long double)INT64_MAX) return INT64_MAX;
+    return (int64_t)cnt;
+}
+
+/* Worker count for an auto-parfor: one worker per `min_items` iterations,
+   at most one per core, never more workers than iterations, at least one
+   worker for a non-empty trip. A_PARFOR_THREADS caps the fan-out (serial
+   A/B measurement); without fibers the single worker runs the whole chain
+   inline, which is the serial loop. */
+int64_t a_parfor_workers(int64_t trip, int64_t min_items) {
+    if (trip <= 0) return 0;
+#if A_FIBERS
+    if (!fib_enabled()) return 1;
+#endif
+    static int64_t ncpu = 0;
+    if (ncpu <= 0) {
+#if !defined(_WIN32)
+        long c = sysconf(_SC_NPROCESSORS_ONLN);
+        ncpu = c > 0 ? (int64_t)c : 1;
+#else
+        ncpu = 4;
+#endif
+        const char *e = getenv("A_PARFOR_THREADS");
+        if (e && *e) {
+            long v = strtol(e, NULL, 10);
+            if (v >= 1) ncpu = (int64_t)v;
+        }
+        if (ncpu > 64) ncpu = 64;
+    }
+    if (trip <= 1) return 1;
+    int64_t per = min_items > 0 ? min_items : 1;
+    int64_t nw = trip / per;
+    if (nw < 1) nw = 1;
+    if (nw > ncpu) nw = ncpu;
+    if (nw > trip) nw = trip;
+    return nw;
+}
