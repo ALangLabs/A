@@ -1,0 +1,20 @@
+fn range(n):
+    xs = []
+    i = 0
+    while i < n:
+        xs.append(i * i)
+        i += 1
+    return xs
+
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    total = 0
+    # A user `range` iterates a list, not a counted range: it must run with
+    # ordinary serial semantics.
+    for v in range(5):
+        total += v
+    check(total == 30, "shadowed range iterates the user function")
+    print("ok")

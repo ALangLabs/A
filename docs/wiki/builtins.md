@@ -185,11 +185,32 @@ Environment knobs: `A_ASYNC=0|off|no|false` disables fibers entirely
 
 ## Auto-parfor (automatic loop parallelization)
 
-Inside a function, `for i in range(n):` loops whose bodies provably only
-write disjoint state are automatically executed across fibers — no syntax
-changes. Eligibility (conservative): no break/continue/return/nested
-loops; writes only to body-local variables or `container[i] =` slots
-(indexed by the loop variable); no calls to order-sensitive builtins
-(print, input, fs/os mutation helpers, socket send/recv methods, etc.).
-User function calls are assumed free of hidden shared writes — the same
-contract as manual `async.spawn`. Disable with `A_PARFOR=0`.
+Inside a function, `for i in range(n):` loops whose bodies only write
+disjoint state **and** can yield are automatically chunked across fibers —
+no syntax changes. Fibers are cooperative and run on one scheduler thread,
+so this overlaps waiting (sleeps, pollable I/O, joins) and never adds cores:
+a CPU-bound body runs to completion inside its worker and is therefore left
+serial. `a_par_for` in `runtime/rt_pool.c` is the separate mechanism that
+does use several cores, and it is restricted to audited native kernels —
+generated A code is not thread-safe there.
+
+Eligibility, in order (all conditions must hold):
+
+- top-level loop in a function body — never a loop nested inside another
+  loop;
+- the iterable is the builtin `range(...)` (a user `range` keeps ordinary
+  serial semantics) — and at least 2 iterations when the bounds are literal;
+- writes only to body-local variables or `container[i]` slots indexed by
+  the loop variable, so no write escapes its own iteration;
+- the body's *effects*, computed from resolved symbols, are clean: no write
+  to a global/captured binding or through a parameter, no ordered I/O
+  (print, filesystem, network mutation, logs/metrics), and no call the
+  analysis cannot see through. Calls to A functions are summarized
+  transitively, recursion included; a runtime builtin without effect
+  metadata is treated as unknown;
+- at least one effect in the body may yield (sleep, pollable I/O, join).
+  A body that only computes is serial.
+
+`A_PARFOR=0|off|no|false` disables auto-parfor. `A_SCHED_TRACE=1` writes one
+line per `for` loop to stderr — `[sched] parfor ...` or `[sched] serial ...
+<reason>` — and leaves program output untouched, so it works as a test hook.

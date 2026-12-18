@@ -1,0 +1,13 @@
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    xs = [0] * 4
+    # Printing is an ordered, observable effect: the loop must stay serial so
+    # the trace below keeps source order.
+    for i in range(4):
+        xs[i] = i
+        print("step", i)
+    check(xs[3] == 3, "io loop values")
+    print("ok")

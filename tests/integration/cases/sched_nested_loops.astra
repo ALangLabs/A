@@ -1,0 +1,32 @@
+fn work(i):
+    sleep(0)
+    return i
+
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    n = 64
+    reps = 3
+    arr = [0] * n
+    acc = 0
+    expect = 0
+    for r in range(reps):
+        for i in range(n):
+            arr[i] = i + r
+        for i in range(n):
+            acc += arr[i]
+    for r in range(reps):
+        for i in range(n):
+            expect += i + r
+    check(acc == expect, "nested cpu loops")
+    # Same shape, but the inner body yields: it must still run per iteration
+    # and produce identical results.
+    for r in range(reps):
+        for i in range(n):
+            arr[i] = work(i) + r
+        for i in range(n):
+            acc += arr[i]
+    check(acc == expect * 2, "nested yielding loops")
+    print("ok")

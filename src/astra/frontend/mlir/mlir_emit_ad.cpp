@@ -38,6 +38,7 @@
 #include <cstring>
 #include <map>
 #include <cctype>
+#include <cstdio>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -54,6 +55,7 @@
 #include "mlir/runtime_sigs.hpp"
 #include "name-resolution/module_loader.hpp"
 #include "name-resolution/native_modules.hpp"
+#include "type-checker/effects.hpp"
 #include "type-checker/sema.hpp"
 
 namespace a {
@@ -324,6 +326,13 @@ class MlirDialectEmitter {
   };
   std::vector<PendingParfor> pendingParfors_;
   int parforCounter_ = 0;
+  // Effect summaries from resolved symbols; built on the first parfor
+  // candidate so programs with no loops pay nothing.
+  mutable std::unique_ptr<EffectAnalysis> effects_;
+  // Enclosing loop bodies. Auto-parfor never applies to a loop nested inside
+  // another loop: the chunk worker assumes a top-level range and cannot see
+  // the enclosing iteration state.
+  int loopDepth_ = 0;
   // Adaptive chunk sizing: aim for ~kParforTargetFibers worker fibers,
   // never more than kParforChunkMax items per chunk list. kParforChunk is
   // the fixed fallback when a_range_len can't prove a count (-1).
@@ -3996,6 +4005,7 @@ class MlirDialectEmitter {
   }
 
   void emitWhile(const WhileStmt& ws) {
+    LoopDepthGuard loopGuard(loopDepth_);
     std::string lcond = nl(), lbody = nl(), lafter = nl();
     breakLabels_.push_back(lafter);
     contLabels_.push_back(lcond);
@@ -4018,6 +4028,7 @@ class MlirDialectEmitter {
   }
 
   void emitDoWhile(const DoWhileStmt& dw) {
+    LoopDepthGuard loopGuard(loopDepth_);
     std::string lbody = nl(), lcond = nl(), lafter = nl();
     breakLabels_.push_back(lafter);
     contLabels_.push_back(lcond);
@@ -4201,7 +4212,10 @@ class MlirDialectEmitter {
   }
 
   void emitFor(const ForStmt& fs) {
-    if (parforEligible(fs)) { emitForParfor(fs); return; }
+    ScheduleDecision sched = parforDecision(fs);
+    traceSchedule(fs, sched);
+    if (sched.parallel) { emitForParfor(fs); return; }
+    LoopDepthGuard loopGuard(loopDepth_);
     if (fs.iterable && fs.iterable->kind == ExprKind::Range) {
       emitForRange(fs);
       return;
@@ -4249,6 +4263,7 @@ class MlirDialectEmitter {
   }
 
   void emitLoop(const LoopStmt& ls) {
+    LoopDepthGuard loopGuard(loopDepth_);
     std::string lhead = nl(), lend = nl();
     breakLabels_.push_back(lend);
     contLabels_.push_back(lhead);
@@ -5255,18 +5270,128 @@ class MlirDialectEmitter {
       default: return false;
     }
   }
-  bool parforEligible(const ForStmt& s) {
-    if (!parforEnabled() || !inFnBody_ || s.body.empty()) return false;
+  // ---- scheduling policy --------------------------------------------------
+  // Fibers are cooperative: a CPU-bound body runs to completion inside its
+  // worker fiber, so auto-parfor can only overlap work that may yield
+  // (sleep, pollable I/O, joins). Everything else stays serial — that is both
+  // the safe choice and the faster one (parfor'd CPU loops measured 63-141x
+  // slower than the serial loop on the same source).
+  const EffectAnalysis& effects() const {
+    if (!effects_) effects_ = std::make_unique<EffectAnalysis>(graph_, sema_);
+    return *effects_;
+  }
+
+  // Static trip count of a builtin range(...) call, or -1 when any bound is
+  // not an integer literal.
+  long long parforStaticTrip(const CallExpr& call) const {
+    auto intArg = [](const ExprPtr& e, std::int64_t& out) {
+      if (!e || e->kind != ExprKind::IntLit) return false;
+      out = static_cast<const IntLitExpr&>(*e).value;
+      return true;
+    };
+    std::int64_t lo = 0, hi = 0, step = 1;
+    if (call.args.size() == 1) {
+      if (!intArg(call.args[0].value, hi)) return -1;
+    } else if (call.args.size() == 2) {
+      if (!intArg(call.args[0].value, lo) || !intArg(call.args[1].value, hi))
+        return -1;
+    } else if (call.args.size() == 3) {
+      if (!intArg(call.args[0].value, lo) || !intArg(call.args[1].value, hi) ||
+          !intArg(call.args[2].value, step))
+        return -1;
+    } else {
+      return -1;
+    }
+    if (step == 0) return -1;
+    long long span = hi - lo;
+    if ((step > 0) != (span > 0)) return 0;
+    long long n = span / step;
+    if (span % step != 0) ++n;
+    return n < 0 ? 0 : n;
+  }
+
+  struct ScheduleDecision {
+    bool parallel = false;
+    std::string reason;
+  };
+
+  static bool schedTraceOn() {
+    const char* e = std::getenv("A_SCHED_TRACE");
+    return e && *e && std::strcmp(e, "0") != 0;
+  }
+
+  void traceSchedule(const ForStmt& s, const ScheduleDecision& d) const {
+    if (!schedTraceOn()) return;
+    std::fprintf(stderr, "[sched] %s for-loop at line %d: %s\n",
+                 d.parallel ? "parfor" : "serial", s.span.line,
+                 d.reason.c_str());
+  }
+
+  ScheduleDecision parforDecision(const ForStmt& s) {
+    ScheduleDecision d;
+    if (!parforEnabled()) {
+      d.reason = "auto-parfor disabled (A_PARFOR)";
+      return d;
+    }
+    if (!inFnBody_) {
+      d.reason = "top-level loop";
+      return d;
+    }
+    if (loopDepth_ > 0) {
+      d.reason = "loop nested inside another loop";
+      return d;
+    }
+    if (s.body.empty()) {
+      d.reason = "empty body";
+      return d;
+    }
     const Expr* it = s.iterable.get();
-    if (!it || it->kind != ExprKind::Call) return false;
+    if (!it || it->kind != ExprKind::Call) {
+      d.reason = "not a range() loop";
+      return d;
+    }
     const auto& call = *static_cast<const CallExpr*>(it);
     // builtin range() only: guarantees a T_RANGE object so a_range_len
     // gives an exact trip count, and a user shadow named `range` keeps
     // ordinary serial semantics instead of being parallelized.
-    if (!call.calleeIsBuiltin || call.calleeBuiltin != "range") return false;
-    for (const StmtPtr& b : s.body) if (!pfStmtOk(b.get(), s.var)) return false;
-    return true;
+    if (!call.calleeIsBuiltin || call.calleeBuiltin != "range") {
+      d.reason = "not the builtin range()";
+      return d;
+    }
+    // Ownership: no write may escape the iteration that owns it.
+    for (const StmtPtr& b : s.body)
+      if (!pfStmtOk(b.get(), s.var)) {
+        d.reason = "a write escapes its own iteration";
+        return d;
+      }
+    // Effects, from resolved symbols: shared writes, ordered I/O, and any
+    // call the analysis cannot see through keep the loop serial.
+    Effects e = effects().body(s.body, s.var);
+    if (e & kEffectBarrier) {
+      d.reason = "effects: " + EffectAnalysis::describe(e);
+      return d;
+    }
+    if (!(e & kEffectMayYield)) {
+      d.reason = "CPU-bound body (nothing can yield)";
+      return d;
+    }
+    long long trip = parforStaticTrip(call);
+    if (trip >= 0 && trip < 2) {
+      d.reason = "fewer than 2 iterations";
+      return d;
+    }
+    d.parallel = true;
+    d.reason = trip >= 0 ? "yielding body, " + std::to_string(trip) + " iterations"
+                         : "yielding body, unknown trip count";
+    return d;
   }
+
+  // Keeps loopDepth_ accurate across every early return in the loop emitters.
+  struct LoopDepthGuard {
+    int& depth;
+    explicit LoopDepthGuard(int& d) : depth(d) { ++depth; }
+    ~LoopDepthGuard() { --depth; }
+  };
 
   // spawn loop: for each item, a_fib_spawn_handle(fnval,1,&arg) -> hs list
   void emitForParfor(const ForStmt& s) {

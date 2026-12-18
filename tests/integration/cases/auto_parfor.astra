@@ -2,26 +2,28 @@ fn work(i, ms):
     sleep(ms)
     return i * 10
 
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
 entry main():
     n = 6
     xs = [0] * n
     t0 = now()
-    # Eligible loop: disjoint xs[i] writes -> auto-parfor overlaps sleeps.
+    # Eligible: disjoint xs[i] writes, and the body yields (sleep), so fibers
+    # overlap. Six 80 ms sleeps need >= 480 ms when run serially.
     for i in range(n):
         xs[i] = work(i, 80)
     el = now() - t0
-    # Two+ serial would be >= 160ms per pair; 6x80 serial = 480ms.
-    if el >= 400:
-        print("FAIL serial")
-    else:
-        print("ok")
+    check(el < 400, "yielding parfor overlaps")
     good = true
     for i in range(n):
         if xs[i] != i * 10:
             good = false
-    print("values", good)
-    # Ineligible loop (shared scalar write) stays sequential & correct.
+    check(good, "parfor values")
+    # Ineligible: the body writes a binding that outlives the iteration.
     total = 0
     for i in range(5):
         total += i
-    print("total", total)
+    check(total == 10, "serial accumulator")
+    print("ok")
