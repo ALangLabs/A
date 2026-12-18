@@ -23,4 +23,8 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_SOURCE_DIR}/tools/lsp/apm_smoke_test.py
       $<TARGET_FILE:a-lsp>)
+  # No exported a_* runtime symbol may become dead weight.
+  add_test(NAME runtime-exports
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/tooling/gen/find_unreferenced_runtime_exports.py --check)
 endif()
