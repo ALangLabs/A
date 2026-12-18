@@ -1,0 +1,18 @@
+# A dict reached through `any` keeps the generic path, and a user type can be a
+# dict value.
+class Point:
+    x: f64
+    y: f64
+
+fn put(m: any, k: any, v: any) -> i64:
+    m[k] = v
+    return 1
+
+entry main():
+    m = {}
+    print(put(m, "k", 1), put(m, 7, "seven"))
+    print(m["k"], m[7])
+    p = Point(1.5, 2.5)
+    holders = {"p": p}
+    print(holders["p"].x, holders["p"].y)
+    print(m.get("k"), m.get("nope", -1))
