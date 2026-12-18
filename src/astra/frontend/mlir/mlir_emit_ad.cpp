@@ -2829,7 +2829,53 @@ class MlirDialectEmitter {
   // skipping aval boxing + isInlineInt + decodeInlineInt. Every other
   // kind takes the original aval path — evalExprT+boxToAval is exactly
   // what evalExpr did, so semantics are unchanged.
-  std::string emitIndexLoad(const std::string& obj, const Expr& idxE) {
+  // True when Sema resolved the indexed object to a map. The emitter only
+  // uses this to *choose a candidate entry*: the emitted block still checks
+  // the receiver's runtime kind and falls back to a_getitem/a_setitem, so a
+  // name whose runtime value is not a dict (a `var`, a re-typed binding)
+  // keeps the generic contract and its error text.
+  bool dictTyped(const Expr* e) {
+    if (!e || !e->inferredType) return false;
+    TypePtr t = resolveType(e->inferredType);
+    return t && t->kind == TypeKind::Map;
+  }
+
+  // `d[k]` / `d[k] = v` on a dict-typed receiver: one inlined object-type
+  // guard picks a_dict_at / a_dict_set, skipping a_getitem/a_setitem's kind
+  // switch, index unbox and dict-key re-check. The slow block keeps the
+  // generic call. `val` empty means a read.
+  std::string emitDictAccess(const std::string& obj, const std::string& key,
+                             const std::string& val) {
+    const bool store = !val.empty();
+    std::string lguard = nl(), lfast = nl(), lslow = nl(), ldone = nl();
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lguard << ", ^" << lslow << "\n";
+    fn_ << "^" << lguard << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string tc = nv();
+    fn_ << "  " << tc << " = llvm.mlir.constant(4 : i32) : i32\n";
+    std::string ok = icmp("eq", tyv, tc, "i32");
+    fn_ << "  llvm.cond_br " << ok << ", ^" << lfast << ", ^" << lslow << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string r1 = store ? callI64("a_dict_set", {obj, key, val})
+                           : callI64("a_dict_at", {obj, key});
+    fn_ << "  llvm.br ^" << ldone << "(" << r1 << " : i64)\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string r2 = store ? callI64("a_setitem", {obj, key, val})
+                           : callI64("a_getitem", {obj, key});
+    fn_ << "  llvm.br ^" << ldone << "(" << r2 << " : i64)\n";
+    std::string rres = nv();
+    fn_ << "^" << ldone << "(" << rres << ": i64):\n";
+    return rres;
+  }
+
+  std::string emitIndexLoad(const std::string& obj, const Expr& idxE,
+                            bool dictRecv = false) {
+    if (typed_ && dictRecv) {
+      TypedVal it = evalExprT(idxE);
+      return emitDictAccess(obj, boxToAval(it), "");
+    }
     if (typed_) {
       TypedVal it = evalExprT(idxE);
       if (it.kind == "i64") return emitIndexGetI64(obj, it);
@@ -2838,7 +2884,12 @@ class MlirDialectEmitter {
     return emitIndexGet(obj, evalExpr(idxE));
   }
   void emitIndexStore(const std::string& obj, const Expr& idxE,
-                      const TypedVal& vt) {
+                      const TypedVal& vt, bool dictRecv = false) {
+    if (typed_ && dictRecv) {
+      TypedVal it = evalExprT(idxE);
+      emitDictAccess(obj, boxToAval(it), boxToAval(vt));
+      return;
+    }
     if (typed_) {
       TypedVal it = evalExprT(idxE);
       if (it.kind == "i64") { emitIndexSetI64(obj, it, vt); return; }
@@ -4057,7 +4108,8 @@ class MlirDialectEmitter {
       }
     } else if (t.kind == ExprKind::Index) {
       const IndexExpr& ix = static_cast<const IndexExpr&>(t);
-      emitIndexStore(evalExpr(*ix.object), *ix.index, tv);
+      emitIndexStore(evalExpr(*ix.object), *ix.index, tv,
+                     dictTyped(ix.object.get()));
     } else if (t.kind == ExprKind::Field) {
       const FieldExpr& fx = static_cast<const FieldExpr&>(t);
       // module-global store: mod.name = v (mod is an A-module alias)
@@ -4551,7 +4603,8 @@ class MlirDialectEmitter {
       case ExprKind::Call: return evalCall(static_cast<const CallExpr&>(e));
       case ExprKind::Index: {
         const IndexExpr& ix = static_cast<const IndexExpr&>(e);
-        return emitIndexLoad(evalExpr(*ix.object), *ix.index);
+        return emitIndexLoad(evalExpr(*ix.object), *ix.index,
+                             dictTyped(ix.object.get()));
       }
       case ExprKind::Field: {
         const FieldExpr& fx = static_cast<const FieldExpr&>(e);
