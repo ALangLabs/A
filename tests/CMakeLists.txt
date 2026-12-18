@@ -23,4 +23,8 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_SOURCE_DIR}/tools/lsp/apm_smoke_test.py
       $<TARGET_FILE:a-lsp>)
+  # Checked-in generated sources must still match their generator's output.
+  add_test(NAME codegen-tables
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/tooling/gen/gen_builtin_ids.py --check)
 endif()
