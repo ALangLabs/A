@@ -64,6 +64,21 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     out->flags = ARR_F_PACKED;
                     return mkobj(&out->h);
                 }
+                if (arr_f32(a)) {  /* copy keeps float32 storage */
+                    AArr *out = (AArr *)xmalloc(sizeof(AArr));
+                    out->h.type = a->h.type;
+                    out->h.len = a->h.len;
+                    out->h.cap = a->h.len;
+                    out->items = NULL;
+                    out->iitems = (int64_t *)xmalloc(
+                        (size_t)(a->h.len ? a->h.len : 1) * sizeof(float));
+                    if (a->h.len)
+                        memcpy(out->iitems, a->iitems,
+                               (size_t)a->h.len * sizeof(float));
+                    arr_iitems_raw(out);
+                    out->flags = ARR_F_F32;
+                    return mkobj(&out->h);
+                }
                 return list_from_vec(a->items, a->h.len, !is_list);
             }
             break;
@@ -159,6 +174,15 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     arr_shrink(a);
                     return mkint_full(r);
                 }
+                if (arr_f32(a)) {
+                    float *ff = arr_f32_items(a);
+                    float r = ff[i];
+                    memmove(ff + i, ff + i + 1,
+                            (size_t)(a->h.len - (uint64_t)i - 1) * sizeof(float));
+                    a->h.len--;
+                    arr_shrink(a);
+                    return mkdouble((double)r);
+                }
                 arr_ensure_aval(a);
                 aval r = a->items[i];
                 memmove(a->items + i, a->items + i + 1, (size_t)(a->h.len - (uint64_t)i - 1) * sizeof(aval));
@@ -222,6 +246,14 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     }
                     return A_NONE;
                 }
+                if (arr_f32(a)) {
+                    float *ff = arr_f32_items(a);
+                    for (uint64_t i = 0; i < a->h.len / 2; ++i) {
+                        uint64_t j = a->h.len - 1 - i;
+                        float t = ff[i]; ff[i] = ff[j]; ff[j] = t;
+                    }
+                    return A_NONE;
+                }
                 arr_ensure_aval(a);
                 for (uint64_t i = 0; i < a->h.len / 2; ++i) {
                     uint64_t j = a->h.len - 1 - i;
@@ -260,6 +292,10 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 want_args(name, n, 0, 0);
                 if (arr_packed(a)) {  /* list of ints: sort int64 storage in place */
                     sort_ints(a->iitems, a->h.len);
+                    return A_NONE;
+                }
+                if (arr_f32(a)) {  /* float32 storage sorts in place too */
+                    arr_sort_f32(a);
                     return A_NONE;
                 }
                 sort_arr(a->items, a->h.len);

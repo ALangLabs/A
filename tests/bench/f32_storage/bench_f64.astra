@@ -1,0 +1,17 @@
+# 20M-element f64 list. fp64 baseline: 8 bytes per element.
+# The sum reads every element back and the array is never printed (printing
+# would materialize aval elements and inflate the measured footprint).
+# Run through run.sh, which reports peak RSS and wall time.
+fn build(n: i64) -> [f64]:
+    xs: [f64] = [0.0]
+    for i in range(n):
+        xs.append(float(i % 1000) * 0.001)
+    return xs
+
+t0 = now()
+xs = build(20_000_000)
+t1 = now()
+tot = sum(xs)
+t2 = now()
+print("f64 build_ms=" + str(t1 - t0) + " sum_ms=" + str(t2 - t1))
+print("checksum=" + str(tot))

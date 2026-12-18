@@ -121,6 +121,43 @@ void a_kcore_matmul(double *out, const double *a, const double *b,
 }
 
 typedef struct {
+    const float *ad, *bd;
+    float *out;
+    int64_t k, cols;
+} KcMatmulF32Ctx;
+
+/* The double core's row worker with float loads and float fma: same tile
+ * order, same accumulation sequence per output element. */
+static void kc_matmul_f32_row(void *vctx, int64_t lo, int64_t hi) {
+    KcMatmulF32Ctx *c = (KcMatmulF32Ctx *)vctx;
+    for (int64_t i = lo; i < hi; i++) {
+        float *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
+        const float *arow = c->ad + (uint64_t)i * (uint64_t)c->k;
+        for (int64_t jj = 0; jj < c->cols; jj += KC_TILE) {
+            int64_t jend = jj + KC_TILE < c->cols ? jj + KC_TILE : c->cols;
+            for (int64_t t = 0; t < c->k; t++) {
+                float a = arow[t];
+                const float *brow = c->bd + (uint64_t)t * (uint64_t)c->cols;
+                for (int64_t j = jj; j < jend; j++)
+                    orow[j] = fmaf(a, brow[j], orow[j]);
+            }
+        }
+    }
+}
+
+void a_kcore_matmul_f32(float *out, const float *a, const float *b,
+                        int64_t m, int64_t k, int64_t cols) {
+    memset(out, 0, (size_t)(m * cols) * sizeof(float));
+    if (kc_par_ok((double)m * (double)k * (double)cols)) {
+        KcMatmulF32Ctx mc = {a, b, out, k, cols};
+        a_par_for(m, 1, kc_matmul_f32_row, &mc);
+        return;
+    }
+    KcMatmulF32Ctx mc = {a, b, out, k, cols};
+    kc_matmul_f32_row(&mc, 0, m);
+}
+
+typedef struct {
     const double *ad, *bd;
     double *out;
     int64_t k, cols, m;   /* m = rows per batch; total rows = nbatch*m */
@@ -254,4 +291,37 @@ void a_kcore_softmax(double *out, const double *xp, uint64_t len) {
     double total = 0.0;
     for (uint64_t i = 0; i < len; i++) total += out[i];
     for (uint64_t i = 0; i < len; i++) out[i] /= total;
+}
+
+/* ------------------------------------------------------------------ */
+/* binary32 twins (see kernel_core.h)                                  */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    const float *xp;
+    float *out;
+    double shift;
+} KcExpF32Ctx;
+
+/* exp() over doubles, truncated into the binary32 output: the fill stays
+ * element-independent so it parallelizes exactly like the fp64 core. */
+static void kc_exp_f32_fill(void *vctx, int64_t lo, int64_t hi) {
+    KcExpF32Ctx *c = (KcExpF32Ctx *)vctx;
+    for (int64_t i = lo; i < hi; i++)
+        c->out[i] = (float)exp((double)c->xp[i] - c->shift);
+}
+
+void a_kcore_softmax_f32(float *out, const float *xp, uint64_t len) {
+    double top = (double)xp[0];
+    for (uint64_t i = 1; i < len; i++) if ((double)xp[i] > top) top = (double)xp[i];
+    if (len >= ((uint64_t)1 << 17) && a_par_workers() > 1) {
+        KcExpF32Ctx ec = {xp, out, top};
+        a_par_for((int64_t)len, 16384, kc_exp_f32_fill, &ec);
+    } else {
+        for (uint64_t i = 0; i < len; i++) out[i] = (float)exp((double)xp[i] - top);
+    }
+    double total = 0.0;
+    for (uint64_t i = 0; i < len; i++) total += (double)out[i];
+    double inv = total > 0.0 ? 1.0 / total : 0.0;
+    for (uint64_t i = 0; i < len; i++) out[i] = (float)((double)out[i] * inv);
 }

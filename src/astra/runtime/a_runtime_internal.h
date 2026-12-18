@@ -143,6 +143,22 @@ typedef struct AObj {
                             1=true. `items` is NULL. Reads funnel through
                             arr_elem; anything needing aval elements calls
                             arr_ensure_aval first (it materializes). */
+#define ARR_F_F32    32u /* T_LIST element storage is `iitems` reinterpreted
+                            as float*: 4 bytes per element of IEEE-754
+                            binary32. `items` is NULL.
+                            Read policy: an element read PROMOTES — arr_elem
+                            and a_getitem hand back the double aval whose
+                            value is exactly the stored float, so every
+                            consumer sees the ordinary f64 number kind.
+                            Write policy: a numeric store TRUNCATES to
+                            binary32 (one IEEE round-to-nearest-even cast),
+                            so [f32] xs; xs[0] = 0.1 round-trips through
+                            float and reads back 0.10000000149011612.
+                            A non-numeric store (str/none/pointer) drops the
+                            flag and converts storage to avals, exactly like
+                            every other storage kind degrading.
+                            Storage kinds PACKED/BOOLB/F32 are mutually
+                            exclusive and all live in iitems. */
 
 enum {
     T_STR = 1, T_LIST, T_TUPLE, T_DICT, T_SET, T_RANGE, T_ITER,
@@ -351,6 +367,17 @@ void arr_reserve_i64(AArr *a, uint64_t need);
 void arr_push(AArr *a, aval v);
 int arr_packed(const AArr *a);
 int arr_boolb(const AArr *a);
+int arr_f32(const AArr *a);
+void arr_reserve_f32(AArr *a, uint64_t need);
+/* Convert a list's element storage to float32 in place (core_arr.c). Only
+   T_LIST can hold f32 storage; every other container converts to aval
+   elements first, which is the identity for a non-list. Reversible in the
+   same sense as packing: any later non-numeric store converts back. */
+aval a_list_to_f32(aval v);
+/* Fresh f32-storage copy of a sequence (core_arr.c). */
+aval a_list_copy_f32(aval v);
+/* Ascending in-place sort of f32 storage (core_arr.c). */
+void arr_sort_f32(AArr *a);
 void arr_ensure_aval(AArr *a);
 void arr_try_pack(AArr *a);
 aval arr_try_scalar(aval v);
@@ -379,6 +406,11 @@ static inline void arr_f64_unmark(AArr *a) {
     if (!(a->flags & ARR_F_F64)) return;
     a->flags &= ~ARR_F_F64;
     a_gc_set_noscan(a->items, 0);
+}
+/* Raw float32 element buffer of an ARR_F_F32 list (iitems is the block).
+   Never NULL when the flag is set and len > 0. */
+static inline float *arr_f32_items(const AArr *a) {
+    return (float *)(void *)a->iitems;
 }
 /* Equality of a packed int64 element against an arbitrary aval, matching
    values_equal's numeric rules (int-int compares int64, int-float compares
@@ -621,6 +653,7 @@ static inline double a_num_aval(aval v, const char *msg) {
 static inline double a_arr_num(const AArr *a, uint64_t i,
                                const char *msg) {
     if (arr_packed(a)) return (double)a->iitems[i];
+    if (arr_f32(a)) return (double)arr_f32_items(a)[i];  /* promote */
     if (arr_boolb(a)) panicf("%s", msg);   /* bools are not numeric */
     return a_num_aval(a->items[i], msg);
 }
@@ -668,6 +701,26 @@ static inline const double *a_arr_as_f64(const AArr *a, uint64_t need,
     if (view) return view;
     *tmp = a_arr_to_f64(a, need, what, nummsg);
     return *tmp;
+}
+
+/* Raw float32 element view of an ARR_F_F32 list for the dense kernels,
+   NULL for every other storage kind. */
+static inline const float *a_arr_f32_ptr(AArr *a) {
+    return arr_f32(a) ? arr_f32_items(a) : NULL;
+}
+
+/* New T_LIST (ARR_F_F32-marked) from a float buffer. */
+static inline aval a_f32_list(uint64_t n, const float *src) {
+    AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->h.type = T_LIST;
+    a->h.len = (uint32_t)n;
+    a->h.cap = n;
+    a->items = NULL;
+    a->iitems = (int64_t *)xmalloc((size_t)(n ? n : 1) * sizeof(float));
+    a->flags = ARR_F_F32;
+    arr_iitems_raw(a);   /* raw float bits: no pointers inside */
+    if (n) memcpy(a->iitems, src, (size_t)n * sizeof(float));
+    return mkobj(&a->h);
 }
 
 /* New T_LIST (ARR_F_F64-marked) from a double buffer. */
@@ -966,6 +1019,10 @@ aval bi_trace_inject(uint64_t n, aval *argv);
 aval bi_trace_extract(uint64_t n, aval *argv);
 aval bi_trace_spans(uint64_t n, aval *argv);
 aval bi_trace_reset(uint64_t n, aval *argv);
+/* f32list(seq) -> [f32]: a fresh list whose element storage is binary32. */
+aval bi_f32list(uint64_t n, aval *argv);
+/* array_dtype(seq) -> str: the element storage an array actually has. */
+aval bi_array_dtype(uint64_t n, aval *argv);
 aval bi_net_resolve(uint64_t n, aval *argv);
 aval bi_net_tcp_connect(uint64_t n, aval *argv);
 aval bi_net_send(uint64_t n, aval *argv);

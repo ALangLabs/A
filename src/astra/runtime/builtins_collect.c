@@ -234,10 +234,11 @@ aval bi_set(uint64_t n, aval *argv) {
     if (n == 1) {
         aval tmp = collect_iterable(argv[0]);
         AArr *a = (AArr *)obj_of(tmp);
-        if (arr_packed(a)) {
-            /* Packed int storage has no aval items array; box once into a
-               buffer, then bulk-add with a single membership structure
-               (was a linear values_equal scan per element: O(n^2)). */
+        if (arr_packed(a) || arr_f32(a)) {
+            /* Packed int / f32 storage has no aval items array; box once
+               into a buffer, then bulk-add with a single membership
+               structure (was a linear values_equal scan per element:
+               O(n^2)). */
             AVec v = { NULL, 0, 0 };
             for (uint64_t i = 0; i < a->h.len; ++i)
                 avec_push(&v, arr_elem(a, i));
@@ -264,11 +265,10 @@ aval bi_tuple(uint64_t n, aval *argv) {
             v[i] = mkint_full(a->iitems[i]);
         return a_list_take_vec(v, len, 1);
     }
-    if (arr_boolb(a)) {
+    if (arr_boolb(a) || arr_f32(a)) {
         uint64_t len = a->h.len;
         aval *v = (aval *)xmalloc((size_t)(len ? len : 1) * sizeof(aval));
-        for (uint64_t i = 0; i < len; ++i)
-            v[i] = ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;
+        for (uint64_t i = 0; i < len; ++i) v[i] = arr_elem(a, i);
         aval r = a_tuple_new(len, v);
         free(v);
         return r;
@@ -302,6 +302,11 @@ aval bi_list(uint64_t n, aval *argv) {
             if (a->h.len) memcpy(out->iitems, a->iitems, (size_t)a->h.len * sizeof(int64_t));
             arr_iitems_raw(out);
             out->flags = ARR_F_PACKED;
+        } else if (arr_f32(a)) {
+            out->iitems = (int64_t *)xmalloc((size_t)(a->h.len ? a->h.len : 1) * sizeof(float));
+            if (a->h.len) memcpy(out->iitems, a->iitems, (size_t)a->h.len * sizeof(float));
+            arr_iitems_raw(out);
+            out->flags = ARR_F_F32;
         } else {
             out->items = (aval *)xmalloc((size_t)(a->h.len ? a->h.len : 1) * sizeof(aval));
             if (a->h.len) {
@@ -443,6 +448,14 @@ aval bi_sorted(uint64_t n, aval *argv) {
             arr_iitems_raw(out);
             out->flags = ARR_F_PACKED;
             sort_ints(out->iitems, out->h.len);
+        } else if (arr_f32(a)) {
+            out->iitems = (int64_t *)xmalloc(
+                (size_t)(a->h.len ? a->h.len : 1) * sizeof(float));
+            if (a->h.len)
+                memcpy(out->iitems, a->iitems, (size_t)a->h.len * sizeof(float));
+            arr_iitems_raw(out);
+            out->flags = ARR_F_F32;
+            arr_sort_f32(out);
         } else {
             out->items = (aval *)xmalloc((size_t)(a->h.len ? a->h.len : 1) * sizeof(aval));
             if (a->h.len) {
@@ -457,6 +470,7 @@ aval bi_sorted(uint64_t n, aval *argv) {
     AArr *a = (AArr *)obj_of(t);
     if (!a) return t;
     if (arr_packed(a)) sort_ints(a->iitems, a->h.len);
+    else if (arr_f32(a)) arr_sort_f32(a);
     else sort_arr(a->items, a->h.len);
     return t;
 }

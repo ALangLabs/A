@@ -1,6 +1,9 @@
 #
-# numpy core: NDArray is a flat row-major (C-order) [f64] buffer plus a shape.
-# All higher-level ops are built on these primitives. dtype is f64 only.
+# numpy core: NDArray is a flat row-major (C-order) numeric buffer plus a
+# shape. Element storage is either fp64 (`[f64]`, 8 bytes) or fp32
+# (`[f32]`, 4 bytes): `dtype()` reports which one an array actually has, and
+# `astype("f32")` narrows a copy to binary32. Half the memory for weights and
+# no conversion when the dtype-tagged kernels run over it.
 #
 # Public API mirrors NumPy naming where A allows: array, zeros, ones, ...
 # Math functions (sqrt, sin, pow, ...) are native builtins — no import needed.
@@ -11,6 +14,23 @@ class NDArray:
 
     fn ndim(self) -> i64:
         return len(self.shape)
+
+    # dtype: "f32" or "f64" — the element storage `data` actually has. It is
+    # derived from the buffer (never guessed from a type annotation), so it
+    # cannot disagree with what the kernels will read.
+    fn dtype(self) -> str:
+        return array_dtype(self.data)
+
+    # astype("f32"|"f64") -> NDArray: a copy with the requested element
+    # storage. Narrowing rounds each element once to binary32, exactly like a
+    # store into an [f32] list; widening is exact.
+    fn astype(self, dt: str) -> NDArray:
+        if dt == "f32":
+            return NDArray(f32list(self.data), self.shape)
+        _ad = []
+        for _av in self.data:
+            _ad.append(float(_av))
+        return NDArray(_ad, self.shape)
 
     fn size(self) -> i64:
         n = 1

@@ -941,7 +941,13 @@ class MlirDialectEmitter {
     switch (t->kind) {
       case TypeKind::Bool: return "i1";
       case TypeKind::Int: return "i64";
-      case TypeKind::Float: return "f64";
+      // "f32" names the ELEMENT STORAGE of an `[f32]` array (binary32
+      // words in AArr.iitems), not a scalar value kind: an element read
+      // promotes to an f64 double aval exactly like every other float.
+      // Both the read and the store fast paths still gate on the runtime
+      // flag, so a `[f32]`-typed name whose value is an f64 list keeps
+      // working through the aval fallback.
+      case TypeKind::Float: return t->bits == 32 ? "f32" : "f64";
       case TypeKind::Var:
         if (t->constraint == Constraint::Integer) return "i64";
         if (t->constraint == Constraint::Floating) return "f64";
@@ -954,6 +960,23 @@ class MlirDialectEmitter {
     TypePtr r = resolveType(t);
     if (!r || r->kind != TypeKind::Array || !r->elem) return "";
     return elemScalarKindOf(r->elem);
+  }
+
+  // True when an array type's element storage is binary32 (`[f32]`). Such
+  // arrays are built through a_list_to_f32 so the storage matches the
+  // declared type instead of starting life as an aval f64 list.
+  static bool arrayElemIsF32(const TypePtr& t) {
+    return arrayElemKindOf(t) == "f32";
+  }
+
+  // Does a store of a `vk`-valued expression preserve an array's `ek`
+  // element storage? Every numeric store into an [f32] array keeps
+  // binary32 storage (the store rounds), so f64/i64 lookups and results
+  // are as good as an f32 one; a bool store converts it to aval elements.
+  static bool storeKindCompatible(const std::string& ek,
+                                  const std::string& vk) {
+    if (vk == ek) return true;
+    return ek == "f32" && (vk == "f64" || vk == "i64");
   }
 
   // Sema's array type is the join of every use of the name (a list built from
@@ -1138,6 +1161,28 @@ class MlirDialectEmitter {
     }
   }
 
+  // Is this type ANNOTATION the array type `[f32]`? Read from the syntax
+  // (an ArrayTypeExpr over an unqualified Named "f32"), never from the
+  // unified/instantiated type: the annotation is what the declaration asked
+  // for, and it is what decides the storage of a freshly built array.
+  static bool isF32ArrayAnnotation(const TypeExpr* te) {
+    const auto* at = dynamic_cast<const ArrayTypeExpr*>(te);
+    if (!at || !at->element) return false;
+    const auto* nt = dynamic_cast<const NamedTypeExpr*>(at->element.get());
+    return nt && nt->qualifiers.empty() && nt->name == "f32";
+  }
+
+  // Wrap a freshly constructed array value in a_list_to_f32 when a
+  // declaration typed it `[f32]`. Only fresh ctors qualify: an in-place
+  // conversion of a SHARED array would round values its other owner still
+  // sees at full precision.
+  std::string f32ConvertFresh(const Expr* init, const std::string& v,
+                              bool annotated = false) {
+    if (!init || !isFreshArrayCtor(init)) return v;
+    if (!annotated && !arrayElemIsF32(init->inferredType)) return v;
+    return callI64("a_list_to_f32", {v});
+  }
+
   // Does `e` evaluate to a freshly-allocated array that no other name can
   // alias? Array literals, comprehensions, and array `*`/`+` ops all build
   // a new AArr in the runtime; calls, idents, indexing, and fields can
@@ -1171,6 +1216,18 @@ class MlirDialectEmitter {
             l.init ? arrayElemKindOf(l.init->inferredType) : "";
         sc.initStorageEk[l.name] =
             l.init ? arrayCtorElemKind(l.init.get()) : "";
+        // An `[f32]` binding whose initialiser is a fresh array ctor gets
+        // binary32 storage from the emitter's a_list_to_f32 post-pass, so
+        // the storage kind is known even though the literal syntax is not.
+        // The declaration's annotation decides the element kind here (a
+        // literal of f64-typed expressions unifies to f64 even under an
+        // `[f32]` annotation, and the storage the emitter builds is f32).
+        if (l.init && isFreshArrayCtor(l.init.get()) &&
+            (arrayElemIsF32(l.init->inferredType) ||
+             isF32ArrayAnnotation(l.type.get()))) {
+          sc.initEk[l.name] = "f32";
+          sc.initStorageEk[l.name] = "f32";
+        }
         if (l.init && isFreshArrayCtor(l.init.get())) sc.fresh.insert(l.name);
         if (l.init) elemScanExpr(*l.init, false, sc);
         return;
@@ -1184,6 +1241,11 @@ class MlirDialectEmitter {
           sc.initEk[nm] = a.value ? arrayElemKindOf(a.value->inferredType)
                                   : "";
           sc.initStorageEk[nm] = a.value ? arrayCtorElemKind(a.value.get()) : "";
+          if (a.value && isFreshArrayCtor(a.value.get()) &&
+              arrayElemIsF32(t.inferredType)) {
+            sc.initEk[nm] = "f32";
+            sc.initStorageEk[nm] = "f32";
+          }
           if (a.value && isFreshArrayCtor(a.value.get())) sc.fresh.insert(nm);
           if (a.value) elemScanExpr(*a.value, false, sc);
           return;
@@ -1321,7 +1383,7 @@ class MlirDialectEmitter {
       auto sk = sc.storeKinds.find(name);
       if (sk != sc.storeKinds.end())
         for (const std::string& vk : sk->second)
-          if (vk != ek) { ok = false; break; }
+          if (!storeKindCompatible(ek, vk)) { ok = false; break; }
       if (ok) {
         cleanElemNames_[name] = ek;
         // Header invariance additionally needs the storage the runtime
@@ -1361,7 +1423,7 @@ class MlirDialectEmitter {
         auto sk = ls.storeKinds.find(name);
         if (sk != ls.storeKinds.end())
           for (const std::string& vk : sk->second)
-            if (vk != ek) { ok = false; break; }
+            if (!storeKindCompatible(ek, vk)) { ok = false; break; }
         if (ok) {
           cleanLocalElem_[fn][name] = ek;
           const auto sik = ls.initStorageEk.find(name);
@@ -2008,7 +2070,9 @@ class MlirDialectEmitter {
     std::string ipk = nv(), ibb = nv(), iup = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << ig
         << " : i64), ^" << lnpk << "\n";
-    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE
+    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE;
+    // f32 = flags & 32 -> binary32 elems, promoted to a double aval.
+    std::string lf32 = nl();
     fn_ << "^" << lnpk << ":\n";
     {
       std::string fl3 = objField(op, 32);
@@ -2020,8 +2084,32 @@ class MlirDialectEmitter {
       std::string fbbb = nv();
       fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
           << " : i32\n";
+      std::string ln32 = nl();
       fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << ig
+          << " : i64), ^" << ln32 << "\n";
+      fn_ << "^" << ln32 << ":\n";
+      std::string c32 = nv(), f32b = nv(), f32bb = nv();
+      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
+      fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << f32bb << ", ^" << lf32 << "(" << ig
           << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+    }
+    // f32: iitems @24 as float32 -> fpext -> aval. A double aval IS the
+    // IEEE-754 bit pattern of the double, so the bitcast is the box.
+    std::string if32 = nv();
+    fn_ << "^" << lf32 << "(" << if32 << ": i64):\n";
+    {
+      std::string ipv = ld(objField(op, 24), "!llvm.ptr");
+      std::string ep = nv();
+      fn_ << "  " << ep << " = llvm.getelementptr " << ipv << "[" << if32
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n";
+      std::string w = ld(ep, "f32");
+      std::string dv = nv(), av = nv();
+      fn_ << "  " << dv << " = llvm.fpext " << w << " : f32 to f64\n";
+      fn_ << "  " << av << " = llvm.bitcast " << dv << " : f64 to i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << av << " : i64)\n";
     }
     // packed: iitems @24 -> i64 elem -> inline-range check -> a_mkint
     fn_ << "^" << lpk << "(" << ipk << ": i64):\n";
@@ -2165,7 +2253,9 @@ class MlirDialectEmitter {
     std::string isp = nv(), isb = nv(), isu = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << is
         << " : i64), ^" << lnpk << "\n";
-    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE
+    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE;
+    // f32 = flags & 32 -> a_setitem (it truncates a numeric value into
+    // binary32 and widens the storage for anything else).
     fn_ << "^" << lnpk << ":\n";
     {
       std::string fl3 = objField(op, 32);
@@ -2177,8 +2267,17 @@ class MlirDialectEmitter {
       std::string fbbb = nv();
       fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
           << " : i32\n";
+      std::string ln32 = nl();
       fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << is
-          << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+          << " : i64), ^" << ln32 << "\n";
+      fn_ << "^" << ln32 << ":\n";
+      std::string c32 = nv(), f32b = nv(), f32bb = nv();
+      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
+      fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << f32bb << ", ^" << lslow << ", ^" << lunp
+          << "(" << is << " : i64)\n";
     }
     // packed: iitems @24 store decoded val (val must be inline int)
     fn_ << "^" << lpk << "(" << isp << ": i64):\n";
@@ -2236,7 +2335,9 @@ class MlirDialectEmitter {
       std::string fl2 = objField(op, 32);
       std::string fv2 = ld(fl2, "i32");
       std::string f4b = nv(), fzb = nv();
-      fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
+      // ARR_F_F64 or ARR_F_F32: items[] is not an aval slot for this value
+      // (a_setitem decides whether to truncate or to widen the storage).
+      fn_ << "  " << f4b << " = llvm.mlir.constant(36 : i32) : i32\n";
       fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
       std::string ff = nv(), ffb = nv();
       fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
@@ -2327,7 +2428,9 @@ class MlirDialectEmitter {
     std::string ipk = nv(), ibb = nv(), iup = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << ig
         << " : i64), ^" << lnpk << "\n";
-    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE
+    // not packed: boolb = flags & 16 -> byte elems -> A_TRUE/A_FALSE;
+    // f32 = flags & 32 -> binary32 elems, promoted to a double aval.
+    std::string lf32 = nl();
     fn_ << "^" << lnpk << ":\n";
     {
       std::string fl3 = objField(op, 32);
@@ -2339,8 +2442,32 @@ class MlirDialectEmitter {
       std::string fbbb = nv();
       fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
           << " : i32\n";
+      std::string ln32 = nl();
       fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << ig
+          << " : i64), ^" << ln32 << "\n";
+      fn_ << "^" << ln32 << ":\n";
+      std::string c32 = nv(), f32b = nv(), f32bb = nv();
+      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
+      fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << f32bb << ", ^" << lf32 << "(" << ig
           << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+    }
+    // f32: iitems @24 as float32 -> fpext -> aval. A double aval IS the
+    // IEEE-754 bit pattern of the double, so the bitcast is the box.
+    std::string if32 = nv();
+    fn_ << "^" << lf32 << "(" << if32 << ": i64):\n";
+    {
+      std::string ipv = ld(objField(op, 24), "!llvm.ptr");
+      std::string ep = nv();
+      fn_ << "  " << ep << " = llvm.getelementptr " << ipv << "[" << if32
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n";
+      std::string w = ld(ep, "f32");
+      std::string dv = nv(), av = nv();
+      fn_ << "  " << dv << " = llvm.fpext " << w << " : f32 to f64\n";
+      fn_ << "  " << av << " = llvm.bitcast " << dv << " : f64 to i64\n";
+      fn_ << "  llvm.br ^" << ldone << "(" << av << " : i64)\n";
     }
     // packed: iitems @24 -> i64 elem -> inline-range check -> a_mkint
     fn_ << "^" << lpk << "(" << ipk << ": i64):\n";
@@ -2432,7 +2559,11 @@ class MlirDialectEmitter {
     auto ldh = [&](const std::string& p, const char* ty) -> std::string {
       return invHdr ? ldInv(p, ty) : ld(p, ty);
     };
-    const char* lty = kindLLVMType(ek);
+    // An f32 element is stored as binary32 and PROMOTED on read: the fast
+    // path loads the float and fpext's it, so the value handed to the rest
+    // of the expression (and the returned kind) is the ordinary f64 double.
+    const std::string resK = ek == "f32" ? "f64" : ek;
+    const char* lty = kindLLVMType(resK);
     std::string lslow = nl(), ldone = nl();
     std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
     // B0: obj must be a heap pointer
@@ -2465,7 +2596,7 @@ class MlirDialectEmitter {
     // loop-invariant candidates — and with invHdr they carry
     // !invariant.load so LLVM lifts them out of the loop entirely.
     //   i1/i64 -> iitems @24;  f64 -> items @16 (raw-double aval words)
-    int fmask = ek == "i1" ? 16 : ek == "i64" ? 1 : 4;
+    int fmask = ek == "i1" ? 16 : ek == "i64" ? 1 : ek == "f32" ? 32 : 4;
     std::string flv;
     if (!invHdr) {
       std::string fl = objField(op, 32);
@@ -2531,6 +2662,14 @@ class MlirDialectEmitter {
       } else if (ek == "i64") {
         std::string ep = elemPtr(dp, ifa);
         raw = ld(ep, "i64");
+      } else if (ek == "f32") {
+        // iitems @24 holds binary32 words; the read promotes to f64.
+        std::string ep = nv();
+        fn_ << "  " << ep << " = llvm.getelementptr " << dp << "[" << ifa
+            << "] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n";
+        std::string w = ld(ep, "f32");
+        raw = nv();
+        fn_ << "  " << raw << " = llvm.fpext " << w << " : f32 to f64\n";
       } else {  // f64: items @16 holds raw-double aval words
         std::string ep = elemPtr(dp, ifa);
         std::string w = ld(ep, "i64");
@@ -2544,12 +2683,12 @@ class MlirDialectEmitter {
     {
       std::string iav = boxToAval(it);
       std::string av = callI64("a_getitem", {obj, iav});
-      TypedVal uv = unboxFromAval(av, ek);
+      TypedVal uv = unboxFromAval(av, resK);
       fn_ << "  llvm.br ^" << ldone << "(" << uv.name << " : " << lty
           << ")\n";
     }
     fn_ << "^" << ldone << "(" << rdone << ": " << lty << "):\n";
-    return {rdone, ek};
+    return {rdone, resK};
   }
 
   // `x[i]` whose element is a *boxed* value (a row of a list-of-lists, a
@@ -2595,10 +2734,11 @@ class MlirDialectEmitter {
     fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm << " : i64), ^"
         << lslow << "\n";
     fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
-    // aval element storage only: a packed (1), f64-marked (4) or boolb (16)
-    // array keeps its values in iitems/bits, so items[] is not readable here.
+    // aval element storage only: a packed (1), f64-marked (4), boolb (16)
+    // or f32 (32) array keeps its values in iitems/bits, so items[] is not
+    // readable here.
     std::string fm = nv(), fz = nv(), fhit = nv(), fhb = nv();
-    fn_ << "  " << fm << " = llvm.mlir.constant(21 : i32) : i32\n";
+    fn_ << "  " << fm << " = llvm.mlir.constant(53 : i32) : i32\n";
     fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
     fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
     fn_ << "  " << fhb << " = llvm.icmp \"eq\" " << fhit << ", " << fz << " : i32\n";
@@ -2621,8 +2761,13 @@ class MlirDialectEmitter {
 
   // `vt` is the value TypedVal: constant i64/bool values specialize the
   // packed/boolb stores (no isInlineInt/bool-compare sequence needed).
+  // `storeF32`: Sema typed the receiver `[f32]`, so a numeric value is
+  // truncated into binary32 storage instead of being boxed. The runtime
+  // flag still decides: only an ARR_F_F32 receiver takes the store, and
+  // every other storage kind (a list that degraded to avals, an int list,
+  // a tuple) keeps going through a_setitem.
   void emitIndexSetI64(const std::string& obj, const TypedVal& it,
-                       const TypedVal& vt) {
+                       const TypedVal& vt, bool storeF32 = false) {
     // val is boxed lazily inside each block that needs the aval form —
     // the i64->packed and i1->boolb specializations never touch it, and a
     // top-level box would emit a call LLVM cannot prove dead (a_i64n may
@@ -2682,7 +2827,10 @@ class MlirDialectEmitter {
     std::string isp = nv(), isb = nv(), isu = nv();
     fn_ << "  llvm.cond_br " << fpkb << ", ^" << lpk << "(" << is
         << " : i64), ^" << lnpk << "\n";
-    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE
+    // not packed: boolb = flags & 16 -> byte store for A_TRUE/A_FALSE;
+    // f32 = flags & 32 -> truncating binary32 store for a numeric value,
+    // a_setitem otherwise (and for every non-[f32] receiver).
+    std::string lf32 = nl();
     fn_ << "^" << lnpk << ":\n";
     {
       std::string fl3 = objField(op, 32);
@@ -2694,8 +2842,43 @@ class MlirDialectEmitter {
       std::string fbbb = nv();
       fn_ << "  " << fbbb << " = llvm.icmp \"ne\" " << fbb << ", " << fz3
           << " : i32\n";
+      std::string ln32 = nl();
       fn_ << "  llvm.cond_br " << fbbb << ", ^" << lbb << "(" << is
-          << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+          << " : i64), ^" << ln32 << "\n";
+      fn_ << "^" << ln32 << ":\n";
+      std::string c32 = nv(), f32b = nv(), f32bb = nv();
+      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
+      fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
+          << " : i32\n";
+      if (storeF32) {
+        fn_ << "  llvm.cond_br " << f32bb << ", ^" << lf32 << "(" << is
+            << " : i64), ^" << lunp << "(" << is << " : i64)\n";
+      } else {
+        // Not an [f32] receiver: binary32 storage here means Sema's type
+        // for the name disagrees with the value, so keep the generic call.
+        fn_ << "  llvm.cond_br " << f32bb << ", ^" << lslow << ", ^" << lunp
+            << "(" << is << " : i64)\n";
+      }
+    }
+    // f32: one rounding cast into the binary32 element buffer.
+    std::string isf = nv();
+    fn_ << "^" << lf32 << "(" << isf << ": i64):\n";
+    if (vt.kind == "f64" || vt.kind == "i64") {
+      std::string rv = tvalSSA(vt);
+      std::string fv = nv();
+      if (vt.kind == "f64")
+        fn_ << "  " << fv << " = llvm.fptrunc " << rv << " : f64 to f32\n";
+      else
+        fn_ << "  " << fv << " = llvm.sitofp " << rv << " : i64 to f32\n";
+      std::string ipv = ld(objField(op, 24), "!llvm.ptr");
+      std::string ep = nv();
+      fn_ << "  " << ep << " = llvm.getelementptr " << ipv << "[" << isf
+          << "] : (!llvm.ptr, i64) -> !llvm.ptr, f32\n";
+      st(ep, "f32", fv);
+      fn_ << "  llvm.br ^" << ldone << "\n";
+    } else {
+      fn_ << "  llvm.br ^" << lslow << "\n";
     }
     // packed: iitems @24. An i64-typed value IS the raw int64 — store it
     // directly (int_val_full of its boxed form is identical), skipping
@@ -2794,7 +2977,8 @@ class MlirDialectEmitter {
         std::string fl2 = objField(op, 32);
         std::string fv2 = ld(fl2, "i32");
         std::string f4b = nv(), fzb = nv();
-        fn_ << "  " << f4b << " = llvm.mlir.constant(4 : i32) : i32\n";
+        // ARR_F_F64 or ARR_F_F32 storage: a_setitem owns both.
+        fn_ << "  " << f4b << " = llvm.mlir.constant(36 : i32) : i32\n";
         fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
         std::string ff = nv(), ffb = nv();
         fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
@@ -2883,8 +3067,12 @@ class MlirDialectEmitter {
     }
     return emitIndexGet(obj, evalExpr(idxE));
   }
+  // `objE` is the indexed receiver expression: its Sema type decides
+  // whether a numeric store may truncate into binary32 (`[f32]`), which
+  // is a storage question the runtime flag re-checks per store.
   void emitIndexStore(const std::string& obj, const Expr& idxE,
-                      const TypedVal& vt, bool dictRecv = false) {
+                      const TypedVal& vt, bool dictRecv = false,
+                      const Expr* objE = nullptr) {
     if (typed_ && dictRecv) {
       TypedVal it = evalExprT(idxE);
       emitDictAccess(obj, boxToAval(it), boxToAval(vt));
@@ -2892,7 +3080,10 @@ class MlirDialectEmitter {
     }
     if (typed_) {
       TypedVal it = evalExprT(idxE);
-      if (it.kind == "i64") { emitIndexSetI64(obj, it, vt); return; }
+      if (it.kind == "i64") {
+        emitIndexSetI64(obj, it, vt, objE && arrayElemIsF32(objE->inferredType));
+        return;
+      }
       emitIndexSet(obj, boxToAval(it), boxToAval(vt));
       return;
     }
@@ -3719,6 +3910,11 @@ class MlirDialectEmitter {
       curModuleId_ = gi.moduleId;
       if (gi.stmt->init) {
         std::string v = evalExpr(*gi.stmt->init);
+        // A top-level `let xs: [f32] = [...]` is a module global: it takes
+        // the same binary32 storage a function-local one gets.
+        if (isFreshArrayCtor(gi.stmt->init.get()))
+          v = f32ConvertFresh(gi.stmt->init.get(), v,
+                              isF32ArrayAnnotation(gi.stmt->type.get()));
         std::string g = globalSymFor(gi.stmt->name);
         if (g.empty()) g = globals_[gi.stmt->name];
         std::string r = nv();
@@ -3907,11 +4103,24 @@ class MlirDialectEmitter {
         if (redeclLets_.count(&s)) {
           TypedVal tv = ls.init ? evalExprT(*ls.init)
                                 : TypedVal{c64(kAvalTag | 0x2), "aval"};
+          if (ls.init && isF32ArrayAnnotation(ls.type.get()) &&
+              isFreshArrayCtor(ls.init.get()))
+            tv = TypedVal{f32ConvertFresh(ls.init.get(), boxToAval(tv), true),
+                          "aval"};
           storeBindingT(ls.name, tv);
           break;
         }
-        if (ls.init) bindLocalT(ls.name, evalExprT(*ls.init));
-        else bindLocal(ls.name, c64(kAvalTag | 0x2));
+        if (ls.init) {
+          TypedVal tv = evalExprT(*ls.init);
+          // `let xs: [f32] = [...]` stores binary32 elements from birth,
+          // so the annotation is true of the value and not just of the name.
+          if (isF32ArrayAnnotation(ls.type.get()) && isFreshArrayCtor(ls.init.get()))
+            tv = TypedVal{f32ConvertFresh(ls.init.get(), boxToAval(tv), true),
+                          "aval"};
+          bindLocalT(ls.name, tv);
+        } else {
+          bindLocal(ls.name, c64(kAvalTag | 0x2));
+        }
         break;
       }
       case StmtKind::Assign: {
@@ -4061,7 +4270,7 @@ class MlirDialectEmitter {
       } else if (t.kind == ExprKind::Index) {
         const IndexExpr& ix = static_cast<const IndexExpr&>(t);
         std::string obj = evalExpr(*ix.object);
-        emitIndexStore(obj, *ix.index, TypedVal{v, "aval"});
+        emitIndexStore(obj, *ix.index, TypedVal{v, "aval"}, false, ix.object.get());
       } else if (t.kind == ExprKind::Field) {
         const FieldExpr& fx = static_cast<const FieldExpr&>(t);
         std::string obj = evalExpr(*fx.object);
@@ -4073,6 +4282,10 @@ class MlirDialectEmitter {
     }
     // plain "="
     TypedVal tv = evalExprT(*as.value);
+    // `xs = [...]` where xs is `[f32]`: the fresh literal takes binary32
+    // element storage (a shared array is never converted in place).
+    if (isFreshArrayCtor(as.value.get()) && arrayElemIsF32(t.inferredType))
+      tv = TypedVal{f32ConvertFresh(as.value.get(), boxToAval(tv), true), "aval"};
     if (t.kind == ExprKind::Ident) {
       const std::string& an = static_cast<const IdentExpr&>(t).name;
       // bare `x = ...` inside a user fn or the entry body binds a local
@@ -4109,7 +4322,7 @@ class MlirDialectEmitter {
     } else if (t.kind == ExprKind::Index) {
       const IndexExpr& ix = static_cast<const IndexExpr&>(t);
       emitIndexStore(evalExpr(*ix.object), *ix.index, tv,
-                     dictTyped(ix.object.get()));
+                     dictTyped(ix.object.get()), ix.object.get());
     } else if (t.kind == ExprKind::Field) {
       const FieldExpr& fx = static_cast<const FieldExpr&>(t);
       // module-global store: mod.name = v (mod is an A-module alias)
@@ -4654,8 +4867,11 @@ class MlirDialectEmitter {
         }
         // Proven scalar element kind: densify storage once (boolb bytes /
         // packed i64 / F64 raw words). arr_try_scalar re-verifies at
-        // runtime, so a wrong guess can only cost the scan.
-        if (!arrayElemKindOf(al.inferredType).empty())
+        // runtime, so a wrong guess can only cost the scan. An `[f32]`
+        // literal goes straight to binary32 element storage instead.
+        if (arrayElemIsF32(al.inferredType))
+          callI64("a_list_to_f32", {list});
+        else if (!arrayElemKindOf(al.inferredType).empty())
           callI64("arr_try_scalar", {list});
         return list;
       }
@@ -4831,7 +5047,7 @@ class MlirDialectEmitter {
       if (ita.kind != "i64") return {emitIndexGet(obja, boxToAval(ita)), "aval"};
       return {emitIndexGetAval(obja, ita), "aval"};
     }
-    const bool provenKind = ek == "f64" || ek == "i1";
+    const bool provenKind = ek == "f64" || ek == "i1" || ek == "f32";
     if (ix.object->kind != ExprKind::Ident) {
       if (!provenKind) return {"", ""};
       std::string objc = evalExpr(*ix.object);
@@ -5097,8 +5313,11 @@ class MlirDialectEmitter {
     // Sema proved the element kind (runtime re-verifies homogeneity).
     // evalBinary's copy of this post-pass is bypassed on this path, so it
     // must live here too — without it repeat results never get packed.
-    if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty())
+    if (b.binop == BinOp::Mul && arrayElemIsF32(b.inferredType)) {
+      r = callI64("a_list_to_f32", {r});
+    } else if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty()) {
       r = callI64("arr_try_scalar", {r});
+    }
     return {r, "aval"};
   }
 
@@ -6020,7 +6239,9 @@ class MlirDialectEmitter {
     fn_ << "^" << lend << ":\n";
     terminated_ = false;
     (void)doAppend;
-    if (!cp.isSet && !arrayElemKindOf(cp.inferredType).empty())
+    if (!cp.isSet && arrayElemIsF32(cp.inferredType))
+      acc = callI64("a_list_to_f32", {acc});
+    else if (!cp.isSet && !arrayElemKindOf(cp.inferredType).empty())
       acc = callI64("arr_try_scalar", {acc});
     return acc;
   }
@@ -6369,8 +6590,11 @@ class MlirDialectEmitter {
     std::string r = emitBinOp(b.binop, evalExpr(*b.lhs), evalExpr(*b.rhs), b.opSpan);
     // `[scalar] * n` list repeats: densify the fresh list's storage when
     // Sema proved the element kind (runtime re-verifies homogeneity).
-    if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty())
+    if (b.binop == BinOp::Mul && arrayElemIsF32(b.inferredType)) {
+      r = callI64("a_list_to_f32", {r});
+    } else if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty()) {
       r = callI64("arr_try_scalar", {r});
+    }
     return r;
   }
 
@@ -7514,6 +7738,9 @@ class MlirDialectEmitter {
       curModuleId_ = gi.moduleId;
       if (gi.stmt->init) {
         std::string v = evalExpr(*gi.stmt->init);
+        if (isFreshArrayCtor(gi.stmt->init.get()))
+          v = f32ConvertFresh(gi.stmt->init.get(), v,
+                              isF32ArrayAnnotation(gi.stmt->type.get()));
         std::string g = globalSymFor(gi.stmt->name);
         if (g.empty()) g = globals_[gi.stmt->name];
         std::string r = nv();

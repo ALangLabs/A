@@ -343,6 +343,13 @@ static aval nd_setitem(aval obj, aval spec, aval val) {
     }
     /* Store a canonical f64 element, mirroring list assignment barriers. */
     aval dv = mkdouble(num_to_double(val));
+    if (arr_f32(darr)) {
+        /* f32-backed NDArray: the store rounds to binary32, exactly as
+           list element assignment does, and the dtype is preserved. */
+        arr_f32_items(darr)[off] = (float)num_to_double(val);
+        free(comps);
+        return val;
+    }
     if (arr_packed(darr)) {
         if (is_int_val(dv)) {
             darr->iitems[off] = int_val_full(dv);
@@ -462,6 +469,15 @@ aval a_setitem(aval obj, aval idx, aval val) {
                     return val;
                 }
                 a->flags |= ARR_F_NOMIX;
+                arr_ensure_aval(a);
+            }
+            /* f32 storage: numeric stores round to binary32 and stay f32;
+               anything else converts the array to aval elements first. */
+            if (arr_f32(a)) {
+                if (is_num(val)) {
+                    arr_f32_items(a)[i] = (float)num_to_double(val);
+                    return val;
+                }
                 arr_ensure_aval(a);
             }
             if ((a->flags & ARR_F_F64) && !a_is_double(val)) arr_f64_unmark(a);
@@ -924,6 +940,7 @@ aval a_iter_next(aval it, aval *out) {
     uint64_t len;
     aval *items = NULL;
     int64_t *iitems = NULL;
+    AArr *f32a = NULL;   /* f32 element storage: promote per element below */
     ADict *d = NULL;
     AView *vw_src = NULL;
     APyBuf *pb_src = NULL;
@@ -946,6 +963,7 @@ aval a_iter_next(aval it, aval *out) {
         AArr *a = (AArr *)so;
         len = a->h.len;
         if (arr_packed(a)) iitems = a->iitems;
+        else if (arr_f32(a)) f32a = a;
         else items = a->items;
     }
     if (iter->idx >= len) { iter->src = A_NONE; return (aval)0; }
@@ -966,6 +984,7 @@ aval a_iter_next(aval it, aval *out) {
         if (boff + (uint64_t)l > s->h.len) l = 1;
         *out = a_char_new(s->data + boff, (uint64_t)l);
     }
+    else if (f32a) *out = arr_elem(f32a, i);
     else if (iitems) *out = mkint_full(iitems[i]);
     else *out = items[i];
     return (aval)1;

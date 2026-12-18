@@ -49,4 +49,16 @@ void a_kcore_attention(double *out, const double *q, const double *k,
 /* Numerically stable softmax over `len` (> 0) values, written to `out`. */
 void a_kcore_softmax(double *out, const double *x, uint64_t len);
 
+/* Binary32 twins of the two GEMM-shaped cores above, for fp32 storage. They
+ * run the identical tiled ikj order and per-output-element accumulation
+ * sequence, with float loads and float fma; only the element type differs,
+ * so an fp32 caller gets the same bits as the serial fp32 loop. */
+void a_kcore_matmul_f32(float *out, const float *a, const float *b,
+                        int64_t m, int64_t k, int64_t cols);
+
+/* Max and total stay in double so a single-precision accumulator cannot
+ * degrade the probabilities; only the loads, the fill and the result are
+ * binary32. */
+void a_kcore_softmax_f32(float *out, const float *x, uint64_t len);
+
 #endif /* ASTRA_KERNEL_CORE_H */

@@ -245,6 +245,10 @@ enum {
     A_BI_KERNELS_DT_NAME, A_BI_KERNELS_DT_ITEMSIZE,
     A_BI_KERNELS_LINEAR, A_BI_KERNELS_MATMUL_NT, A_BI_KERNELS_MATMUL_TN,
     A_BI_KERNELS_COLSUM,
+    /* float32 element storage constructor: f32list(seq) -> [f32] */
+    A_BI_F32LIST,
+    /* element-storage descriptor: array_dtype(xs) -> "f32" | "f64" | ... */
+    A_BI_ARRAY_DTYPE,
     A_BI_COUNT
 };
 

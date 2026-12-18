@@ -101,8 +101,13 @@ fn _matmul2(a: NDArray, b: NDArray) -> NDArray:
     if m == 0 or k == 0 or n == 0:
         return zeros([m, n])
     _check(b.shape[0] == k, "matmul: inner dimensions mismatch")
-    out = linalg_matmul(a.data, b.data, m, k, n)
-    return NDArray(out, [m, n])
+    # f32 operands multiply in binary32 and return binary32 storage, so a
+    # model held at single precision never widens to f64 in the middle of a
+    # forward pass. Mixed precision keeps the f64 kernel.
+    _mout = linalg_matmul(a.data, b.data, m, k, n)
+    if a.dtype() == "f32" and b.dtype() == "f32":
+        _mout = linalg_matmul(a.data, b.data, m, k, n, 32)
+    return NDArray(_mout, [m, n])
 
 fn _matvec2(a: NDArray, x: NDArray) -> NDArray:
     # (m,k) @ (k,) -> (m,). w stored [out][in] == a's row-major rows.
