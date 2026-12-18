@@ -1365,7 +1365,7 @@ class MlirDialectEmitter {
       for (const StmtPtr& s : mod.program->statements)
         if (s->kind == StmtKind::FnDecl) {
           const FnDecl* fn = static_cast<const FnDecl*>(s.get());
-          if (!fn->isExtern) moduleFns_[{mod.id, fn->name}] = fn;
+          moduleFns_[{mod.id, fn->name}] = fn;
         }
     }
     for (const Module* mp : orderedModules()) {
@@ -1377,7 +1377,7 @@ class MlirDialectEmitter {
           if (fn->isEntry) {
             if (entry_) { fail("multiple entry points"); return; }
             entry_ = fn;
-          } else if (!fn->isExtern && fn->comptimeParams.empty()) {
+          } else if (fn->comptimeParams.empty()) {
             std::string cn = "__a_f_m" + std::to_string(mod.id) + "_" +
                              fn->name + "_" + std::to_string(fnDecls_.size());
             fnCnames_[fn->name] = cn;
@@ -2984,7 +2984,7 @@ class MlirDialectEmitter {
   }
 
   bool typedCoreEligible(const FnDecl* fn) {
-    if (!typed_ || !fn || fn->isExtern || fn->isEntry) return false;
+    if (!typed_ || !fn || fn->isEntry) return false;
     if (!fn->typeParams.empty() || !fn->comptimeParams.empty() ||
         !fn->whereClause.empty())
       return false;

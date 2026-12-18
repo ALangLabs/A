@@ -335,16 +335,6 @@ TypePtr Sema::makeSignatureTypes(FnDecl& decl, TypePtr selfType, FnSig& sig) {
 }
 
 void Sema::checkFunctionBody(FnDecl& decl, const FnSig& sig) {
-  // GPU offload was removed: kernels could be declared and compiled to a
-  // device blob, but nothing could launch them (no host launch path, and the
-  // std.gpu bindings depended on the unimplemented `extern fn`).
-  if (decl.offload != FnDecl::OffloadKind::None) {
-    sink_.error(decl.span,
-                "'" + decl.name + "' cannot be a kernel/device function: GPU "
-                "offload is not supported.",
-                "Device code compiled but had no host launch path; declare a "
-                "plain function instead.");
-  }
   auto savedScopes = std::move(scopes_);
   auto savedGenericParams = std::move(genericParams_);
   scopes_.clear();

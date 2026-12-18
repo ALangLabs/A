@@ -1,8 +1,9 @@
 #pragma once
 // v2 pipeline for A. The C++ frontend (lex/parse/sema/ownership) provides
 // `check`, `fmt`, `doc`; execution and native builds lower the checked AST
-// to LLVM IR (frontend/llvm/) and compile it with the system LLVM
-// toolchain (opt/llc/clang) against the prebuilt libaruntime.a.
+// to `a`-dialect MLIR (frontend/mlir/), compile it with the LLVM backend
+// (in-process MLIR passes, or opt/llc/clang when A_MLIR_NATIVE=0), and link
+// the object against the prebuilt libaruntime.a.
 #include <iosfwd>
 #include <memory>
 #include <string>

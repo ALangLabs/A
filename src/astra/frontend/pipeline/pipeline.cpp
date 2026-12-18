@@ -94,110 +94,46 @@ std::string hostArch() {
   return "unknown";
 #endif
 }
-std::string hostOs() {
-#if defined(_WIN32)
-  return "windows";
-#elif defined(__APPLE__)
-  return "macos";
-#else
-  return "linux";
-#endif
-}
-
-struct TargetDesc {
-  std::string arch;    // canonical arch name
-  std::string os;      // always the host OS (no cross-OS builds)
-  bool native = false; // arch == host arch
-};
-
 std::string lowerStr(std::string s) {
   for (char& c : s) c = (char)::tolower((unsigned char)c);
   return s;
 }
 
-// Parses "<arch>[-<os>[-<env>]]" or bare aliases like "i386", "arm64",
-// "aarch64-linux-gnu", "x86_64-pc-windows-msvc". OS tokens that disagree
-// with the host OS are rejected.
+// A_CODEGEN=c selected the C emitter, which was removed. Every file command
+// rejects it up front so they all fail alike.
+bool rejectRemovedCodegen(std::ostream& err) {
+  const char* forced = std::getenv("A_CODEGEN");
+  if (!forced || lowerStr(forced) != "c") return true;
+  err << "error: A_CODEGEN=c is no longer supported: the C emitter was "
+         "removed — the LLVM backend is the only native backend\n";
+  return false;
+}
+
+// The backend produces native binaries only, so a --target spec can only name
+// the machine this compiler runs on.
+struct TargetDesc {
+  std::string arch;  // always the host arch on success
+};
+
+// Accepts an empty spec, "native"/"host", and the host arch under any of its
+// usual spellings. Everything else is a cross-compile request, which the
+// backend cannot honour.
 bool resolveTarget(const std::string& spec, TargetDesc& t, std::ostream& err) {
-  t = TargetDesc{};
-  t.os = hostOs();
-  // A_CODEGEN=c selected the C emitter, which was removed. Reject it here so
-  // every path fails alike.
-  if (const char* forced = std::getenv("A_CODEGEN"); forced && lowerStr(forced) == "c") {
-    err << "error: A_CODEGEN=c is no longer supported: the C emitter was "
-           "removed — the LLVM backend is the only native backend\n";
-    return false;
-  }
-  std::string s = spec;
-  // env override for tests / unusual setups
-  const char* hostEnv = std::getenv("A_TARGET");
-  if (s.empty() && hostEnv && *hostEnv) s = hostEnv;
-  s = lowerStr(s);
-  if (s.empty() || s == "native" || s == "host") s = hostArch();
+  t.arch = hostArch();
+  if (!rejectRemovedCodegen(err)) return false;
+  std::string s = lowerStr(spec);
   for (char& c : s) if (c == '_') c = '-';
-  // "x86-64" contains a '-' that would tokenize as "x86","64" and
-  // misresolve to i386; peel the arch token off first so trailing
-  // os/env tokens still classify normally.
-  std::string arch;
-  if (s == "x86-64" || s.rfind("x86-64-", 0) == 0) {
-    arch = "x86_64";
-    s = s.size() == 6 ? "" : s.substr(7);
-  }
-  // Tokenize on '-' and classify.
-  std::string osTok;
-  std::istringstream ts(s);
-  std::string tok;
-  while (std::getline(ts, tok, '-')) {
-    if (tok.empty()) continue;
-    if (arch.empty()) {
-      if (tok == "x86-64" || tok == "x86_64" || tok == "amd64" || tok == "x64") arch = "x86_64";
-      else if (tok == "i386" || tok == "i486" || tok == "i586" || tok == "i686" || tok == "x86" || tok == "ia32") arch = "i386";
-      else if (tok == "aarch64" || tok == "arm64") arch = "arm64";
-      else if (tok == "arm" || tok == "armv4" || tok == "armv5" || tok == "armv6" || tok == "armv7" || tok == "armv7l" || tok == "armv7a" || tok == "arm-linux-gnueabi" || tok == "arm-linux-gnueabihf") arch = "arm";
-      else if (tok == "riscv64" || tok == "riscv64gc") arch = "riscv64";
-      else if (tok == "riscv32") arch = "riscv32";
-      else if (tok == "i8086" || tok == "8086" || tok == "i86" || tok == "8088") arch = "i8086";
-    }
-    if (tok == "linux" || tok == "linux-gnu" || tok == "gnu" || tok == "elf") { if (osTok.empty()) osTok = "linux"; }
-    else if (tok == "windows" || tok == "win32" || tok == "mingw" || tok == "mingw32" || tok == "mingw64" || tok == "msvc" || tok == "cygwin" || tok == "pe") { if (osTok.empty()) osTok = "windows"; }
-    else if (tok == "macos" || tok == "darwin" || tok == "apple" || tok == "osx") { if (osTok.empty()) osTok = "macos"; }
-    else if (tok == "freebsd" || tok == "openbsd" || tok == "netbsd" || tok == "bsd") { if (osTok.empty()) osTok = tok; }
-    // vendor/env tokens (pc, gnu, gnueabi, gnueabihf, musl, none, apple-darwin handled above) ignored
-  }
-  if (arch.empty()) {
-    err << "error: unknown target '" << spec << "' (expected x86_64, i386, aarch64/arm64, arm, riscv64, or i8086)\n";
-    return false;
-  }
-  // OS tokens that disagree with the host OS are rejected — the LLVM
-  // backend cannot cross operating systems. Exception: 'windows' parses
-  // as an explicit cross target (td.native stays false) so `a build`
-  // can report the host-only error cleanly.
-  std::string reqOs;
-  if (!osTok.empty() && osTok != t.os) {
-    if (osTok == "windows") {
-      reqOs = "windows";
-    } else {
-      err << "error: target OS '" << osTok << "' does not match host OS '" << t.os
-          << "' — the LLVM backend cannot cross operating systems\n";
-      return false;
-    }
-  }
-  t.arch = arch;
-  t.os = reqOs.empty() ? t.os : reqOs;
-  t.native = (t.os == hostOs()) &&
-             ((arch == hostArch()) ||
-              // x86-64 Linux/macOS kernels run i386 binaries natively
-              // (IA32 emulation / Rosetta-free 32-bit support).
-              (arch == "i386" && hostArch() == "x86_64"));
-  if (arch == "riscv32") {
-    err << "error: target 'riscv32' is not supported: there is no riscv32 "
-           "backend; the runtime value model is 64-bit\n";
-    return false;
-  }
-  // The LLVM backend is host-only: only the host arch on the host OS can
-  // produce a runnable binary. resolveTarget still parses foreign arches
-  // so `a build --target ...` can report a clean error downstream.
-  return true;
+  if (s.empty() || s == "native" || s == "host") return true;
+  std::string host = lowerStr(hostArch());
+  for (char& c : host) if (c == '_') c = '-';
+  // Common spellings of the same machine.
+  if (s == host) return true;
+  if (host == "x86-64" && (s == "amd64" || s == "x64")) return true;
+  if (host == "arm64" && s == "aarch64") return true;
+  err << "error: unsupported target '" << spec << "' (expected 'native', "
+         "'host' or '" << hostArch() << "'): the LLVM backend builds native "
+         "binaries only and cannot cross-compile\n";
+  return false;
 }
 
 // Spawn `prog` with the given arguments (CreateProcess on Windows,
@@ -550,7 +486,7 @@ inline Plan plan(CompiledModule& m, const TargetDesc& td, bool testMode,
                  int optimizationLevel, const std::string* entrySource,
                  const std::string* testFilter = nullptr) {
   Plan p;
-  if (!td.native || disabled()) return p;
+  if (disabled()) return p;
   std::string runtimeC, runtimeDir;
   if (!findRuntime(td.arch, runtimeC, runtimeDir)) return p;
   std::uint64_t h = 1469598103934665603ULL;
@@ -783,7 +719,7 @@ inline std::string precheckKey(const std::string& path,
                                const PipelineConfig& config,
                                const TargetDesc& td,
                                int optimizationLevel) {
-  if (!td.native || disabled()) return "";
+  if (disabled()) return "";
   std::string runtimeC, runtimeDir;
   if (!findRuntime(td.arch, runtimeC, runtimeDir)) return "";
   std::uint64_t h = 1469598103934665603ULL;
@@ -1447,7 +1383,7 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
   }
   // Run cache: a hit skips emit+link entirely (~2ms exec vs ~25ms build).
   run_cache::Plan cache;
-  if ((!keepBin || keepBin->empty()) && td->native) {
+  if (!keepBin || keepBin->empty()) {
     cache = run_cache::plan(m, *td, testMode, optimizationLevel, entrySource,
                             testFilter);
     std::error_code ec;
@@ -1457,22 +1393,11 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
       // Unusable stale entry: fall through and recompile.
     }
   }
-  const char* forced = std::getenv("A_CODEGEN");
-  if (forced && lowerStr(forced) == "c") {
-    err << "error: A_CODEGEN=c is no longer supported: the C emitter was "
-           "removed — the LLVM backend is the only native backend\n";
-    return kCErr;
-  }
-  // LLVM is the only native backend and is host-only: a declined emission
-  // or a toolchain failure is a hard error — there is no asm fallback.
-  if (!td->native || td->arch != hostArch()) {
-    err << "error: llvm backend is host-only; cross compile unsupported"
-        << " (target '" << td->arch << "' != host '" << hostArch() << "')\n";
-    return kCErr;
-  }
+  if (!rejectRemovedCodegen(err)) return kCErr;
+  // LLVM is the only native backend: a declined emission or a toolchain
+  // failure is a hard error — there is no asm fallback.
   if (std::getenv("A_LLVM_DEBUG"))
-    err << "td.native=" << td->native << " arch=" << td->arch
-        << " host=" << hostArch() << "\n";
+    err << "target arch=" << td->arch << " host=" << hostArch() << "\n";
   {
     std::string llSource;
     const bool useNative = nativeMlirEnabled();
@@ -1586,7 +1511,6 @@ int executePipeline(const std::string& path,std::string source,const PipelineCon
   // and the binary runs as a child process — host targets only.
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return kCErr;
-  if(!td.native){ err<<"error: cannot execute target '"<<td.arch<<"' on this host ('"<<hostArch()<<"'); use 'a build' to cross-compile\n"; return kCErr; }
   if(config.checkOnly){
     DiagnosticSink sink; auto m=runFrontendPipeline(path,source,config,sink,out,err); if(!m.ok) return kCErr; return kOk;
   }
@@ -1594,45 +1518,41 @@ int executePipeline(const std::string& path,std::string source,const PipelineCon
   // binary (depfile + entry-content key, see run_cache::precheckKey).
   // Compile-time diagnostics (warnings) are observable behaviour, so they
   // are recorded alongside the binary on a miss and replayed on a hit.
-  std::string preBin;
-  if(td.native){
-    preBin = run_cache::precheckKey(path, source, config, td, config.optimizationLevel);
-    if(!preBin.empty()){
-      std::error_code ec;
-      if(std::filesystem::exists(preBin, ec)){
-        std::string diag;
-        if(run_cache::readFileText(preBin + ".diag", diag) && !diag.empty()) err << diag;
+  std::string preBin =
+      run_cache::precheckKey(path, source, config, td, config.optimizationLevel);
+  if(!preBin.empty()){
+    std::error_code ec;
+    if(std::filesystem::exists(preBin, ec)){
+      std::string diag;
+      if(run_cache::readFileText(preBin + ".diag", diag) && !diag.empty()) err << diag;
 #ifndef _WIN32
-        // Fast handoff: replace this process with the cached binary. The
-        // shell observes the target's own exit code (and signals) exactly
-        // as with fork+wait, minus a second process lifecycle; stdin and
-        // stdout/stderr are inherited across execve. On execve failure
-        // (e.g. a noexec cache mount) fall through to the fork path.
-        err.flush();
-        ::execl(preBin.c_str(), preBin.c_str(), static_cast<char*>(nullptr));
+      // Fast handoff: replace this process with the cached binary. The
+      // shell observes the target's own exit code (and signals) exactly
+      // as with fork+wait, minus a second process lifecycle; stdin and
+      // stdout/stderr are inherited across execve. On execve failure
+      // (e.g. a noexec cache mount) fall through to the fork path.
+      err.flush();
+      ::execl(preBin.c_str(), preBin.c_str(), static_cast<char*>(nullptr));
 #endif
-        int hit = runBinary(preBin);
-        if(hit != 127) return hit < 0 ? kCErr : hit;
-        std::filesystem::remove(preBin, ec);
-        std::filesystem::remove(preBin + ".diag", ec);
-      }
-      std::error_code ec2;
-      std::filesystem::create_directories(std::filesystem::path(preBin).parent_path(), ec2);
+      int hit = runBinary(preBin);
+      if(hit != 127) return hit < 0 ? kCErr : hit;
+      std::filesystem::remove(preBin, ec);
+      std::filesystem::remove(preBin + ".diag", ec);
     }
+    std::error_code ec2;
+    std::filesystem::create_directories(std::filesystem::path(preBin).parent_path(), ec2);
   }
   // .ambc fast path: sibling precompiled package -> object -> link -> run,
   // skipping the frontend entirely (default on; A_AMBC=0 disables).
-  if (td.native) {
-    const std::string runPath = tempPath("bin");
-    int arc = ambcFastBuild(path, td.arch, config.optimizationLevel, runPath, err);
-    if (arc == 0) {
-      int hit = runBinary(runPath);
-      std::error_code ec;
-      std::filesystem::remove(runPath, ec);
-      return hit < 0 ? kCErr : hit;
-    }
-    if (arc == 1) return kCErr;
+  const std::string runPath = tempPath("bin");
+  int arc = ambcFastBuild(path, td.arch, config.optimizationLevel, runPath, err);
+  if (arc == 0) {
+    int hit = runBinary(runPath);
+    std::error_code ec;
+    std::filesystem::remove(runPath, ec);
+    return hit < 0 ? kCErr : hit;
   }
+  if (arc == 1) return kCErr;
   std::string diagCapture;
   {
     std::ostringstream diagStream;
@@ -1657,7 +1577,6 @@ int testPipeline(const std::string& path,const PipelineConfig& config,std::istre
   // `a test`: discover and run top-level `fn test_*()` functions.
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return kCErr;
-  if(!td.native){ err<<"error: cannot execute target '"<<td.arch<<"' on this host ('"<<hostArch()<<"'); use 'a build' to cross-compile\n"; return kCErr; }
   // --filter with no matching test_* function: report and exit nonzero
   // instead of compiling a binary that would run zero tests — a typo'd
   // filter must not pass CI silently. Mirrors the emitter's discovery
@@ -1787,7 +1706,7 @@ int buildPipeline(const std::string& path,const std::string& outputPath,const Pi
   // re-resolves it below as before.
   if (ambcEnabled()) {
     TargetDesc atd;
-    if (resolveTarget(config.target, atd, err) && atd.native) {
+    if (resolveTarget(config.target, atd, err)) {
       const std::string tmpOut = tempPath("bin");
       int arc = ambcFastBuild(path, atd.arch, config.optimizationLevel,
                               tmpOut, err);
@@ -1814,17 +1733,7 @@ int buildPipeline(const std::string& path,const std::string& outputPath,const Pi
   // host-only — a non-host target is a hard error.
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return kCErr;
-  const char* forced = std::getenv("A_CODEGEN");
-  if (forced && lowerStr(forced) == "c") {
-    err << "error: A_CODEGEN=c is no longer supported: the C emitter was "
-           "removed — the LLVM backend is the only native backend\n";
-    return kCErr;
-  }
-  if (!td.native || td.arch != hostArch()) {
-    err << "error: llvm backend is host-only; cross compile unsupported"
-        << " (target '" << td.arch << "' != host '" << hostArch() << "')\n";
-    return kCErr;
-  }
+  if (!rejectRemovedCodegen(err)) return kCErr;
   if (nativeMlirEnabled()) {
     // In-process path: mlir text -> LLVM IR -> opt -> .o -> link.
     std::string mlirText;
@@ -1887,7 +1796,6 @@ int replEval(const std::string& source,const PipelineConfig& config,std::istream
   DiagnosticSink sink; auto m=runFrontendPipeline("<repl>",source,config,sink,out,err); if(!m.ok) return 1;
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return 1;
-  if(!td.native){ err<<"error: repl requires the host target\n"; return 1; }
   return compileAndRun(m,in,out,err,false,config.optimizationLevel,nullptr,&td,&source);
 }
 

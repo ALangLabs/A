@@ -53,10 +53,12 @@ faster dev builds).
   file, a filter that matches no tests is an error; in directory scan mode,
   files with no matching tests are skipped and an error is reported only if
   no tests match anywhere.
-- `--target <arch>` — the LLVM backend is host-only: the host arch is
-  the only supported target today (`x86_64`, `aarch64`/`arm64`);
-  non-host targets are rejected with a clear error. A lowers to MLIR's
-  llvm dialect (`frontend/mlir/`), compiled in-process by default and
+- `--target <arch>` — the LLVM backend is host-only, so `--target` only
+  validates that the spec names this machine: an empty value, `native`,
+  `host`, or the host arch (`x86_64`, `arm64`/`aarch64`, and the `x86-64`/
+  `amd64`/`x64` spellings) is accepted, and every other target (`i386`,
+  `arm`, `riscv64`, `i8086`, …) is rejected with a clear error. A lowers to
+  MLIR's llvm dialect (`frontend/mlir/`), compiled in-process by default and
   linked against `libaruntime.a` via `clang` (the subprocess fallback
   uses `mlir-translate` + `opt -O<n>` → `llc -filetype=obj` → `clang`,
   tools found via `A_MLIR_TRANSLATE`/`A_LLVM_OPT`/`A_LLVM_LLC`/
@@ -74,16 +76,9 @@ faster dev builds).
 - **Linux / macOS**: full feature set, including Python interop, TLS/zlib,
   and the parallel runtime/test paths.
 
-### `i8086` bare-metal target
-
-Unsupported. The backend is host-only and there is no longer a
-per-arch assembler backend, so `--target i8086` (aliases `i86`, `8086`,
-`8088`) is rejected like every other non-host target;
-`tests/integration/i8086_image.sh` is inert.
-
 Environment: `A_STDLIB`, `A_RUNTIME_C` (path to a_runtime.c overriding the
 staged-runtime lookup),
-`A_TARGET`, `A_LLVM_CC`/`A_LLVM_OPT`/`A_LLVM_LLC`, `A_DEBUG_SRC`,
+`A_LLVM_CC`/`A_LLVM_OPT`/`A_LLVM_LLC`, `A_DEBUG_SRC`,
 `A_JOBS`,
 `A_GC` (`0` disables the garbage collector), `A_GC_STATS` (`1` prints
 per-collection stats to stderr), `A_GC_DEBUG` (`1` enables collector

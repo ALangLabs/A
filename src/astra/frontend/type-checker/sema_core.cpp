@@ -215,7 +215,6 @@ TypePtr Sema::moduleMemberCall(const ModuleAlias& alias, const std::string& memb
     }
     call.calleeFunction = fn->second;
     call.calleeResolved = true;
-    checkOffloadCall(*fn->second, call);
     return checkFunctionCall(sig->second, call);
   }
   if (exports.structs.count(member)) {

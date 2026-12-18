@@ -167,8 +167,7 @@ The compiler is **not** in the repo (MLIR-based, closed). Public surface:
 
 - **Mojo**: MLIR pipeline, parallel elaboration, fast incremental compile.
 - **A**: single-pass C++ frontend; `Sema::analyzeParallel`; LLVM backend via
-  opt→llc→clang; per-module object cache planned
-  (`docs/plans/per-module-object-cache.md`). No
+  opt→llc→clang; a per-module object cache is not implemented. No
   incremental compilation.
 - **Priority: P2** — finish object cache.
 

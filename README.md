@@ -200,10 +200,11 @@ flowchart LR
 
 The LLVM backend is **host-only**: `a build`/`a run`/`a test`/`a repl`
 produce and execute binaries for the host architecture and OS
-(`x86_64` or `aarch64`/`arm64`). `a build --target <arch>` parses foreign
-targets but rejects them with a clear error — there is no cross-compile
-path and no per-arch assembler backend. RISC-V32, `i386`, `arm`, `riscv64`
-and the bare-metal `i8086` target are all unsupported.
+(`x86_64` or `aarch64`/`arm64`). `--target` therefore only accepts a spec
+that names the host (`native`, `host`, or the host arch); `i386`, `arm`,
+`riscv64`, RISC-V32, `i8086` and every other arch or OS are rejected with a
+clear error — there is no cross-compile path and no per-arch assembler
+backend.
 
 Windows is a supported host OS (x86-64 and arm64): the pipeline's
 `_WIN32` ports (`CreateProcess`, `GetTempPath`, `GetModuleFileName` in
