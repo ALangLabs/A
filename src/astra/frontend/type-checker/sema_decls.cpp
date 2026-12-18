@@ -321,6 +321,7 @@ TypePtr Sema::makeSignatureTypes(FnDecl& decl, TypePtr selfType, FnSig& sig) {
     } else {
       type = freshVar(Constraint::None, param.span,
                       "the type of parameter '" + param.name + "' of '" + decl.name + "'");
+      resolveType(type)->paramPlaceholder = true;
     }
     sig.paramTypes.push_back(type);
   }
