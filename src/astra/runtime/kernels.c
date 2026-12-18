@@ -19,6 +19,7 @@
  *     the same max/subtract/exp/sum order, `f64` accumulation.
  */
 #include "a_runtime_internal.h"
+#include "kernel_core.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -529,16 +530,7 @@ aval kernels_dot(uint64_t n, aval *argv) {
     KVec a = kvec("kernel_ops.dot", argv[0]);
     KVec b = kvec("kernel_ops.dot", argv[1]);
     uint64_t m = a.len < b.len ? a.len : b.len;
-    double acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
-    uint64_t i = 0;
-    for (; i + 4 <= m; i += 4) {
-        acc0 = fma(a.p[i], b.p[i], acc0);
-        acc1 = fma(a.p[i + 1], b.p[i + 1], acc1);
-        acc2 = fma(a.p[i + 2], b.p[i + 2], acc2);
-        acc3 = fma(a.p[i + 3], b.p[i + 3], acc3);
-    }
-    for (; i < m; i++) acc0 = fma(a.p[i], b.p[i], acc0);
-    double total = (acc0 + acc1) + (acc2 + acc3);
+    double total = a_kcore_dot(a.p, b.p, m);
     int is_int = list_all_int(as_arr(argv[0], "kernel_ops.dot")) &&
                  list_all_int(as_arr(argv[1], "kernel_ops.dot"));
     kvec_free(&a);
@@ -562,12 +554,7 @@ aval kernels_matvec(uint64_t n, aval *argv) {
                (unsigned long long)x.len, (unsigned long long)m.rows);
     double *out = (double *)malloc((size_t)m.cols * sizeof(double));
     if (!out) panicf("out of memory");
-    for (uint64_t j = 0; j < m.cols; j++) out[j] = 0.0;
-    for (uint64_t i = 0; i < m.rows; i++) {
-        double xv = x.p[i];
-        const double *row = m.data + (size_t)i * (size_t)m.cols;
-        for (uint64_t j = 0; j < m.cols; j++) out[j] = fma(xv, row[j], out[j]);
-    }
+    a_kcore_matvec(out, x.p, m.data, NULL, (int64_t)m.rows, (int64_t)m.cols);
     aval r = f64_list(m.cols, out);
     free(out);
     kmat_free(&m);
@@ -575,8 +562,8 @@ aval kernels_matvec(uint64_t n, aval *argv) {
     return r;
 }
 
-/* matmul(a, b) -> [[f64]]: tiled ikj product, the same accumulation order
- * as linalg_matmul so results match the `matmul` builtin exactly. */
+/* matmul(a, b) -> [[f64]]: the same shared tiled ikj core linalg_matmul
+ * runs, so results match the `matmul` builtin exactly. */
 aval kernels_matmul(uint64_t n, aval *argv) {
     want_args("kernel_ops.matmul", n, 2, 2);
     KMat a = kmat("kernel_ops.matmul", argv[0]);
@@ -587,16 +574,8 @@ aval kernels_matmul(uint64_t n, aval *argv) {
                (unsigned long long)b.rows, (unsigned long long)b.cols);
     double *out = (double *)malloc((size_t)(a.rows * b.cols) * sizeof(double));
     if (!out) panicf("out of memory");
-    memset(out, 0, (size_t)(a.rows * b.cols) * sizeof(double));
-    for (uint64_t i = 0; i < a.rows; i++) {
-        double *orow = out + (size_t)i * (size_t)b.cols;
-        const double *arow = a.data + (size_t)i * (size_t)a.cols;
-        for (uint64_t t = 0; t < a.cols; t++) {
-            double av = arow[t];
-            const double *brow = b.data + (size_t)t * (size_t)b.cols;
-            for (uint64_t j = 0; j < b.cols; j++) orow[j] = fma(av, brow[j], orow[j]);
-        }
-    }
+    a_kcore_matmul(out, a.data, b.data, (int64_t)a.rows, (int64_t)a.cols,
+                   (int64_t)b.cols);
     aval r = knest(a.rows, b.cols, out);
     free(out);
     kmat_free(&a);
@@ -782,22 +761,12 @@ aval kernels_softmax_rows(uint64_t n, aval *argv) {
     KMat m = kmat("kernel_ops.softmax_rows", argv[0]);
     if (m.rows == 0 || m.cols == 0) panicf("kernel_ops.softmax_rows: empty matrix");
     double *out = (double *)malloc((size_t)(m.rows * m.cols) * sizeof(double));
-    double *row = (double *)malloc((size_t)m.cols * sizeof(double));
-    if (!out || !row) panicf("out of memory");
+    if (!out) panicf("out of memory");
     for (uint64_t r = 0; r < m.rows; r++) {
         const double *src = m.data + (size_t)r * (size_t)m.cols;
-        double *dst = out + (size_t)r * (size_t)m.cols;
-        double top = src[0];
-        for (uint64_t j = 1; j < m.cols; j++) if (src[j] > top) top = src[j];
-        double total = 0.0;
-        for (uint64_t j = 0; j < m.cols; j++) {
-            row[j] = exp(src[j] - top);
-            total += row[j];
-        }
-        for (uint64_t j = 0; j < m.cols; j++) dst[j] = row[j] / total;
+        a_kcore_softmax(out + (size_t)r * (size_t)m.cols, src, m.cols);
     }
     aval r = knest(m.rows, m.cols, out);
-    free(row);
     free(out);
     kmat_free(&m);
     return r;
@@ -909,22 +878,9 @@ aval kernels_attention_scores(uint64_t n, aval *argv) {
         panicf("kernel_ops.attention_scores: key width %llu does not match "
                "query length %llu",
                (unsigned long long)k.cols, (unsigned long long)q.len);
-    const double scale = 1.0 / sqrt((double)q.len);
     double *out = (double *)malloc((size_t)(k.rows ? k.rows : 1) * sizeof(double));
     if (!out) panicf("out of memory");
-    for (uint64_t r = 0; r < k.rows; r++) {
-        const double *krow = k.data + (size_t)r * (size_t)k.cols;
-        double acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
-        uint64_t t = 0;
-        for (; t + 4 <= q.len; t += 4) {
-            acc0 = fma(q.p[t], krow[t], acc0);
-            acc1 = fma(q.p[t + 1], krow[t + 1], acc1);
-            acc2 = fma(q.p[t + 2], krow[t + 2], acc2);
-            acc3 = fma(q.p[t + 3], krow[t + 3], acc3);
-        }
-        for (; t < q.len; t++) acc0 = fma(q.p[t], krow[t], acc0);
-        out[r] = ((acc0 + acc1) + (acc2 + acc3)) * scale;
-    }
+    a_kcore_attention_scores(out, q.p, k.data, (int64_t)k.rows, (int64_t)q.len);
     aval r = f64_list(k.rows, out);
     free(out);
     kvec_free(&q);
@@ -933,8 +889,7 @@ aval kernels_attention_scores(uint64_t n, aval *argv) {
 }
 
 /* attention(q, k, v) -> [f64] of length cols(v): single-query scaled
- * dot-product attention, fused in one pass exactly like the `attention`
- * builtin. */
+ * dot-product attention, the same fused core as the `attention` builtin. */
 aval kernels_attention(uint64_t n, aval *argv) {
     want_args("kernel_ops.attention", n, 3, 3);
     KVec q = kvec("kernel_ops.attention", argv[0]);
@@ -949,38 +904,11 @@ aval kernels_attention(uint64_t n, aval *argv) {
                "length %llu",
                (unsigned long long)k.cols, (unsigned long long)q.len);
     if (k.rows == 0) panicf("kernel_ops.attention: no keys");
-    double *scores = (double *)malloc((size_t)k.rows * sizeof(double));
     double *out = (double *)malloc((size_t)(v.cols ? v.cols : 1) * sizeof(double));
-    if (!scores || !out) panicf("out of memory");
-    const double scale = 1.0 / sqrt((double)q.len);
-    for (uint64_t r = 0; r < k.rows; r++) {
-        const double *krow = k.data + (size_t)r * (size_t)k.cols;
-        double acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
-        uint64_t t = 0;
-        for (; t + 4 <= q.len; t += 4) {
-            acc0 = fma(q.p[t], krow[t], acc0);
-            acc1 = fma(q.p[t + 1], krow[t + 1], acc1);
-            acc2 = fma(q.p[t + 2], krow[t + 2], acc2);
-            acc3 = fma(q.p[t + 3], krow[t + 3], acc3);
-        }
-        for (; t < q.len; t++) acc0 = fma(q.p[t], krow[t], acc0);
-        scores[r] = ((acc0 + acc1) + (acc2 + acc3)) * scale;
-    }
-    double top = scores[0];
-    for (uint64_t r = 1; r < k.rows; r++) if (scores[r] > top) top = scores[r];
-    double total = 0.0;
-    for (uint64_t r = 0; r < k.rows; r++) {
-        scores[r] = exp(scores[r] - top);
-        total += scores[r];
-    }
-    for (uint64_t i = 0; i < v.cols; i++) out[i] = 0.0;
-    for (uint64_t r = 0; r < k.rows; r++) {
-        double w = scores[r] / total;
-        const double *vrow = v.data + (size_t)r * (size_t)v.cols;
-        for (uint64_t i = 0; i < v.cols; i++) out[i] = fma(w, vrow[i], out[i]);
-    }
+    if (!out) panicf("out of memory");
+    a_kcore_attention(out, q.p, k.data, v.data, (int64_t)k.rows, (int64_t)q.len,
+                      (int64_t)v.cols);
     aval r = f64_list(v.cols, out);
-    free(scores);
     free(out);
     kvec_free(&q);
     kmat_free(&k);

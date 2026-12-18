@@ -386,7 +386,11 @@ aval a_getitem(aval obj, aval idx) {
             uint64_t boff = cp_to_byte(s->data, s->h.len, i);
             int l = u8_len((unsigned char)s->data[boff]);
             if (boff + (uint64_t)l > s->h.len) l = 1;
-            return a_str_new(s->data + boff, (uint64_t)l);
+            /* Statically `s[i]` is a char, so the element must be built as
+               T_CHAR like string iteration does: a T_STR here compares
+               unequal to every char literal (values_equal bails on
+               ka != kb), making `s[i] == 'x'` silently false. */
+            return a_char_new(s->data + boff, (uint64_t)l);
         }
         case K_VIEW: {
             AView *vw = (AView *)obj_of(obj);

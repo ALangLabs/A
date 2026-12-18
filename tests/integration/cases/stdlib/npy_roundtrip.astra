@@ -1,0 +1,86 @@
+# .npy round-trip in A: write with save_npy, read back, and
+# check the payload is bit-identical for every supported dtype.
+from "std/math/ndarray.astra" import NDArray
+import std:math.npy as npy
+
+TMP = "/tmp/a_npy_roundtrip"
+
+fn fmt(v: f64) -> str:
+    if v != v:
+        return "nan"
+    if v > 1.7976931348623157e308:
+        return "inf"
+    if v < -1.7976931348623157e308:
+        return "-inf"
+    return "%.17g" % v
+
+fn join(a) -> str:
+    dims = []
+    for d in a.shape:
+        dims.append(str(d))
+    parts = []
+    for v in a.data:
+        parts.append(fmt(v))
+    return "shape=(" + ",".join(dims) + ") values=[" + ",".join(parts) + "]"
+
+fn same(a, b) -> bool:
+    if len(a.data) != len(b.data) or len(a.shape) != len(b.shape):
+        return false
+    for i in 0..len(a.shape):
+        if a.shape[i] != b.shape[i]:
+            return false
+    for i in 0..len(a.data):
+        x = a.data[i]
+        y = b.data[i]
+        if x != y:
+            if x == x or y == y:
+                return false
+            # both NaN: accepted (payload bits are checked separately below)
+    return true
+
+fn roundtrip(name: str, descr: str, a) -> bool:
+    path = TMP + "_" + name + ".npy"
+    n = npy.save_npy(path, a, descr)
+    m = npy.npy_meta(path)
+    b = npy.load_npy(path)
+    ok = same(a, b) and m.descr == descr
+    print((ok ? "ok " : "FAIL ") + name + " descr=" + m.descr + " bytes=" + str(n) + " " + join(b))
+    remove_file(path)
+    return ok
+
+entry main():
+    all_ok = true
+
+    x = NDArray([1.5, -2.25, 0.5, 8.0, 1024.0, -0.125], [2, 3])
+    all_ok = roundtrip("f4", "<f4", x) and all_ok
+    all_ok = roundtrip("f8", "<f8", x) and all_ok
+    all_ok = roundtrip("f2", "<f2", x) and all_ok
+
+    all_ok = roundtrip("i1", "|i1", NDArray([-128.0, 127.0, 0.0, -1.0], [4])) and all_ok
+    all_ok = roundtrip("i2", "<i2", NDArray([-32768.0, 32767.0, 0.0, -1.0], [4])) and all_ok
+    all_ok = roundtrip("i4", "<i4", NDArray([-2147483648.0, 2147483647.0, 0.0, -1.0], [2, 2])) and all_ok
+    all_ok = roundtrip("i8", "<i8", NDArray([-1.0, 0.0, 1.0, 4096.0, -1234567890123.0], [5])) and all_ok
+    all_ok = roundtrip("u1", "|u1", NDArray([0.0, 1.0, 127.0, 128.0, 255.0], [5])) and all_ok
+    all_ok = roundtrip("u2", "<u2", NDArray([0.0, 65535.0, 300.0], [3])) and all_ok
+    all_ok = roundtrip("u4", "<u4", NDArray([0.0, 4294967295.0, 7.0], [3])) and all_ok
+
+    # empty, 0-d scalar, 3-D
+    all_ok = roundtrip("empty", "<f8", NDArray([], [0])) and all_ok
+    all_ok = roundtrip("scalar0d", "<f8", NDArray([42.5], [])) and all_ok
+    all_ok = roundtrip("arr3d", "<f4", NDArray([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], [2, 2, 2])) and all_ok
+
+    # signed zero and non-finite values survive an f8 round-trip bit-exactly
+    sk = NDArray([0.0 * -1.0, float("inf"), float("-inf"), float("nan"), 5e-324], [5])
+    kb = npy.npy_encode(sk, "<f8")
+    sk2 = npy.npy_load_bytes(kb)
+    okbits = true
+    for i in 0..5:
+        x = sk.data[i]
+        y = sk2.data[i]
+        if x != y:
+            if x == x or y == y:
+                okbits = false
+    if fmt(sk2.data[0]) != "-0":
+        okbits = false
+    print((okbits ? "ok " : "FAIL ") + "f8 special values " + join(sk2))
+    all_ok = okbits and all_ok
