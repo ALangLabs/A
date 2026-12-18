@@ -130,6 +130,31 @@ EOF
 "$A_BIN" run --parallel "$PARALLEL" >"$WORK_DIR/parallel.out"
 grep -q "^5$" "$WORK_DIR/parallel.out"
 
+# --target: the backend is host-only, so only a spec naming this machine is
+# accepted; every foreign arch fails with a clear error, and the removed
+# A_TARGET override is ignored.
+LITTLE="$WORK_DIR/target.astra"
+printf 'print(1)\n' >"$LITTLE"
+HOST_ARCH="$(uname -m)"
+for spec in native host "$HOST_ARCH"; do
+  "$A_BIN" run --target "$spec" "$LITTLE" >"$WORK_DIR/target.out"
+  grep -q "^1$" "$WORK_DIR/target.out"
+done
+A_TARGET=i8086 "$A_BIN" run "$LITTLE" >"$WORK_DIR/target.out"
+grep -q "^1$" "$WORK_DIR/target.out"
+for spec in i386 riscv64 arm i8086 x86_64-none-linux; do
+  if "$A_BIN" run --target "$spec" "$LITTLE" >"$WORK_DIR/target.out" 2>"$WORK_DIR/target.err"; then
+    echo "error: --target $spec was accepted" >&2
+    exit 1
+  fi
+  grep -q "unsupported target '$spec'" "$WORK_DIR/target.err"
+done
+if A_CODEGEN=c "$A_BIN" run "$LITTLE" >/dev/null 2>"$WORK_DIR/codegen.err"; then
+  echo "error: A_CODEGEN=c was accepted" >&2
+  exit 1
+fi
+grep -q "A_CODEGEN=c is no longer supported" "$WORK_DIR/codegen.err"
+
 BROKEN2="$WORK_DIR/broken2.astra"
 printf 'x = undefined_name\n' >"$BROKEN2"
 if "$A_BIN" check --parallel "$BROKEN2" >/dev/null 2>"$WORK_DIR/serial.err"; then

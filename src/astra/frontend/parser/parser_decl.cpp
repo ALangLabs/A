@@ -57,26 +57,36 @@ StmtPtr Parser::parseExternDecl() {
   // Rewind one token so parseFnDecl sees the 'fn' keyword itself.
   --pos_;
   StmtPtr decl = parseFnDecl(false, true);
-  if (auto* fn = dynamic_cast<FnDecl*>(decl.get())) {
-    fn->span = Span::join(start, fn->span);
-  }
-  return decl;
+  const auto* fn = dynamic_cast<FnDecl*>(decl.get());
+  // C FFI is not implemented: a declaration parsed, but every call died with
+  // "call to unbound name" because no backend lowers an extern call. Parse the
+  // signature so this is the only diagnostic, then reject it.
+  fail(start,
+       "'" + (fn ? fn->name : std::string()) +
+           "' cannot be declared `extern fn`: the A toolchain has no C FFI "
+           "yet.",
+       "Remove the declaration and call the runtime/stdlib instead; extern "
+       "calls are not lowered by any backend.");
 }
 
 StmtPtr Parser::parseOffloadDecl() {
   Span start = cur().span;
-  const bool isKernel = cur().lexeme == "kernel";
+  const std::string kind = cur().lexeme;  // 'kernel' or 'device'
   advance();  // consume 'kernel'/'device'
-  expect(Tok::KwFn, "'fn' after 'kernel'/'device'");
+  expect(Tok::KwFn, "'fn' after '" + kind + "'");
   // Rewind one token so parseFnDecl sees the 'fn' keyword itself.
   --pos_;
   StmtPtr decl = parseFnDecl(false, false);
-  if (auto* fn = dynamic_cast<FnDecl*>(decl.get())) {
-    fn->offload = isKernel ? FnDecl::OffloadKind::Kernel
-                           : FnDecl::OffloadKind::Device;
-    fn->span = Span::join(start, fn->span);
-  }
-  return decl;
+  const auto* fn = dynamic_cast<FnDecl*>(decl.get());
+  // GPU offload was removed: kernels used to compile to a device blob that
+  // nothing could launch. Parse the declaration so this is the only
+  // diagnostic, then reject it.
+  fail(start,
+       "'" + (fn ? fn->name : std::string()) +
+           "' cannot be a kernel/device function: GPU offload is not "
+           "supported.",
+       "Device code compiled but had no host launch path; declare a plain "
+       "function instead.");
 }
 
 StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
@@ -168,17 +178,14 @@ StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
   ++fnDepth_;
   if (externFn) {
     // `extern fn name(params) -> ret` — signature only, no body. An
-    // optional `= "c_symbol"` renames the C symbol being declared.
-    decl->isExtern = true;
-    decl->externName = decl->name;
+    // optional `= "c_symbol"` names the C symbol being declared.
     if (match(Tok::Eq)) {
       if (!check(Tok::String)) {
         fail(cur().span, "Expected a string literal C symbol name after '='.",
              "Write extern fn name(...) -> T = \"real_c_name\".");
       }
       const Token& sym = advance();
-      decl->externName = decodeEscapes(sym.strValue, sym.span);
-      if (decl->externName.empty()) {
+      if (decodeEscapes(sym.strValue, sym.span).empty()) {
         fail(sym.span, "The C symbol name cannot be empty.");
       }
     }

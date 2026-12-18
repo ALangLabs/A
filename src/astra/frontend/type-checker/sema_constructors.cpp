@@ -80,35 +80,6 @@ TypePtr Sema::checkFunctionValueCall(const std::string& name, TypePtr fnType, Ca
   return resolved->ret;
 }
 
-void Sema::checkOffloadCall(const FnDecl& callee, CallExpr& call) {
-  const FnDecl* caller = currentFunction_;
-  const auto callerKind =
-      caller ? caller->offload : FnDecl::OffloadKind::None;
-  // kernel<->device calls are fine (both compile to device code); only a
-  // host<->offload boundary is an error.
-  if ((callee.offload != FnDecl::OffloadKind::None) ==
-      (callerKind != FnDecl::OffloadKind::None))
-    return;
-  const char* kind =
-      callee.offload == FnDecl::OffloadKind::Kernel ? "kernel" : "device";
-  if (callee.offload == FnDecl::OffloadKind::None) {
-    sink_.error(call.span,
-                "Offload functions cannot call host function '" +
-                    callee.name + "'.",
-                "kernel/device functions compile to GPU code; only other "
-                "kernel/device functions and scalar builtins are available "
-                "on the device.");
-  } else {
-    sink_.error(call.span,
-                "'" + callee.name + "' is a " + kind +
-                    " function and cannot be called directly.",
-                "GPU offload is not supported by this toolchain: kernels "
-                "compile to a device blob but nothing can launch them. "
-                "Declare a plain function instead.");
-  }
-  for (auto& arg : call.args) inferExpr(*arg.value);
-}
-
 TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
   FnSig instantiated;
   const FnSig* effectivePtr = &sig;

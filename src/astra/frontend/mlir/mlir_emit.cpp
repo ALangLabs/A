@@ -572,7 +572,7 @@ class MlirEmitter {
       for (const StmtPtr& s : mod.program->statements)
         if (s->kind == StmtKind::FnDecl) {
           const FnDecl* fn = static_cast<const FnDecl*>(s.get());
-          if (!fn->isExtern) moduleFns_[{mod.id, fn->name}] = fn;
+          moduleFns_[{mod.id, fn->name}] = fn;
         }
     }
     for (const Module* mp : orderedModules()) {
@@ -584,7 +584,7 @@ class MlirEmitter {
           if (fn->isEntry) {
             if (entry_) { fail("multiple entry points"); return; }
             entry_ = fn;
-          } else if (!fn->isExtern && fn->comptimeParams.empty()) {
+          } else if (fn->comptimeParams.empty()) {
             std::string cn = "__a_f_m" + std::to_string(mod.id) + "_" +
                              fn->name + "_" + std::to_string(fnDecls_.size());
             fnCnames_[fn->name] = cn;

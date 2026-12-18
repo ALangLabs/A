@@ -17,7 +17,6 @@
 #include "frontend/toolchain_tools.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -201,21 +200,6 @@ void runOptPipeline(llvm::Module& mod, int level) {
   mpm.run(mod, mam);
 }
 
-namespace {
-struct StageClock {
-  bool on = std::getenv("A_STAGE_TIME") != nullptr;
-  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-  const char* name;
-  explicit StageClock(const char* n) : name(n) {}
-  ~StageClock() {
-    if (!on) return;
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                  std::chrono::steady_clock::now() - t0).count();
-    std::fprintf(stderr, "[stage] %-16s %6lld ms\n", name, (long long)ms);
-  }
-};
-}  // namespace
-
 int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
                        int optLevelArg, const std::string& objPath,
                        std::ostream& err) {
@@ -247,8 +231,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
     if (!modNameStorage.empty()) modName = modNameStorage;
   }
   std::unique_ptr<llvm::Module> llvmMod;
-  { StageClock sc("mlir->llvmir");
-    llvmMod = mlir::translateModuleToLLVMIR(module.getOperation(), llvmCtx, modName); }
+  llvmMod = mlir::translateModuleToLLVMIR(module.getOperation(), llvmCtx, modName);
   if (!llvmMod) {
     err << "error: mlir backend: MLIR -> LLVM IR translation failed\n";
     return 1;
@@ -266,18 +249,6 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
         fn.addFnAttr(llvm::Attribute::AlwaysInline);
     }
   }
-
-  // DIAGNOSTIC (temporary): A_MLIR_DUMP_OPT_IR=<path> writes post-opt LLVM IR.
-  if (const char* dop = std::getenv("A_MLIR_DUMP_OPT_IR"); dop && *dop) {
-    std::error_code oec;
-    llvm::raw_fd_ostream od(dop, oec);
-    if (!oec) {
-      llvmMod->print(od, nullptr);
-      od.flush();
-    }
-  }
-
-  if (const char* e0 = std::getenv("A_MLIR_DUMP_OPT0_IR")) { std::string e; llvm::raw_string_ostream os3(e); llvmMod->print(os3, nullptr); FILE* f = std::fopen(e0, "wb"); if (f) { std::fwrite(e.data(), 1, e.size(), f); std::fclose(f); } }
 
   // Set the triple/datalayout explicitly: emitted modules do not carry
   // llvm.target_triple / llvm.data_layout attributes.
@@ -300,7 +271,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
         if (!feats.empty()) f.addFnAttr("target-features", feats);
       }
     }
-    { StageClock sc("opt-pipeline"); runOptPipeline(*llvmMod, level); }
+    runOptPipeline(*llvmMod, level);
   }
 
   // (c) TargetMachine -> .o (llc -filetype=obj -mcpu=native -fp-contract=fast).
@@ -363,7 +334,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
     err << "error: mlir backend: target does not support object emission\n";
     return 1;
   }
-  { StageClock sc("llc-object"); pm.run(*llvmMod); }
+  pm.run(*llvmMod);
   dest.flush();
   if (dest.has_error()) {
     err << "error: mlir backend: failed writing '" << objPath << "'\n";

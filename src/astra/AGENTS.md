@@ -31,10 +31,6 @@ rebuilt by cmake's own step, so a runtime edit needs no separate target.
 
 ## Profiling knobs
 
-- `A_STAGE_TIME=1` prints a per-stage breakdown (`mlir->llvmir`, `opt-pipeline`,
-  `llc-object`) to stderr for `a build`/`a run`. Use it before optimizing the
-  compiler: a stdlib-heavy program spends roughly a third of its time in each
-  of those stages, and the frontend emits ~1.5 s of it.
 - `A_NO_FAST_INLINE=1` stops the `a_*_fast` fast paths from being force-inlined.
   Worth ~12% of compile time on large modules and most of the runtime win on hot
   arithmetic loops, so keep it as an A/B knob, not a default.

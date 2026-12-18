@@ -200,6 +200,12 @@ if(MLIR_FOUND AND LLVM_FOUND)
     # -Werror flags don't fire inside upstream headers.
     target_include_directories(a_mlir_core SYSTEM PUBLIC
         ${MLIR_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+    # Debian's llvm-18-dev headers reach <ciso646> from an include path that
+    # SYSTEM does not cover, and libstdc++ 15 emits a #warning for it. Keep
+    # that one warning class out of -Werror for this target only.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      target_compile_options(a_mlir_core PRIVATE -Wno-error=cpp)
+    endif()
     target_include_directories(a_mlir_core PUBLIC
         ${CMAKE_SOURCE_DIR}/src/astra
         ${CMAKE_CURRENT_SOURCE_DIR}

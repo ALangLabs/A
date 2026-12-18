@@ -26,8 +26,7 @@ function Fail($msg)       { Write-Host "error: $msg" -ForegroundColor Red; exit 
 $arch = $env:PROCESSOR_ARCHITECTURE
 switch ($arch) {
   'AMD64' { $platform = 'windows-x86_64' }
-  'ARM64' { $platform = 'windows-arm64' }
-  default { Fail "unsupported architecture '$arch'" }
+  default { Fail "unsupported architecture '$arch' (releases are published for windows-x86_64 only)" }
 }
 if ($Version -eq 'latest') {
   $assetBase = "https://github.com/$Repo/releases/latest/download"
