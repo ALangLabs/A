@@ -5808,10 +5808,99 @@ class MlirDialectEmitter {
          {"!llvm.ptr", av}});
   }
 
+  // Static method fast path: Sema's receiver type names the concrete runtime
+  // entry for a handful of container/string methods, so the call skips
+  // a_method's kind switch and method_seq/method_str's name dispatch. The
+  // receiver's *runtime* kind is still guarded in the emitted IR — a view, a
+  // tuple, or a value whose runtime kind Sema's type does not pin down takes
+  // the ordinary dynamic call, error text included — and a method name a user
+  // type could own (the receiver is then not a container at run time) is
+  // covered by the same guard. Arguments are evaluated once, before the
+  // guard, and used by both branches. Returns "" to leave the call alone.
+  std::string tryStaticMethodCall(const Expr& objExpr, const std::string& field,
+                                  const CallExpr& call) {
+    if (!typed_ || !objExpr.inferredType) return "";
+    TypePtr rt = resolveType(objExpr.inferredType);
+    if (!rt) return "";
+    for (const CallArg& a : call.args)
+      if (!a.name.empty()) return "";  // keyword args: dynamic path only
+    const std::size_t na = call.args.size();
+    enum Fast { F_NONE, F_APPEND, F_POP, F_GET, F_LEN, F_CASE } fast = F_NONE;
+    int objType = 0;            // AObj::type the fast entry requires
+    std::int64_t caseMode = 0;
+    if (rt->kind == TypeKind::Array) {
+      objType = 2;  // T_LIST
+      if (field == "append" && na == 1) fast = F_APPEND;
+      else if (field == "pop" && na <= 1) fast = F_POP;
+      else if (field == "len" && na == 0) fast = F_LEN;
+    } else if (rt->kind == TypeKind::Map) {
+      objType = 4;  // T_DICT
+      if (field == "get" && (na == 1 || na == 2)) fast = F_GET;
+      else if (field == "len" && na == 0) fast = F_LEN;
+    } else if (rt->kind == TypeKind::String) {
+      objType = 1;  // T_STR
+      if (field == "len" && na == 0) fast = F_LEN;
+      else if (na == 0) {
+        static const char* const kCase[4] = {"lower", "upper", "capitalize", "title"};
+        for (int i = 0; i < 4; ++i)
+          if (field == kCase[i]) { fast = F_CASE; caseMode = i; break; }
+      }
+    }
+    if (fast == F_NONE) return "";
+
+    std::string obj = evalExpr(objExpr);
+    if (obj.empty() || failed_) return "";
+    std::vector<std::string> av;
+    for (const CallArg& a : call.args) {
+      av.push_back(evalExpr(*a.value));
+      if (failed_) return "";
+    }
+    std::string lguard = nl(), lfast = nl(), lslow = nl(), ldone = nl();
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lguard << ", ^" << lslow << "\n";
+    fn_ << "^" << lguard << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string tc = nv();
+    fn_ << "  " << tc << " = llvm.mlir.constant(" << objType << " : i32) : i32\n";
+    std::string ok = icmp("eq", tyv, tc, "i32");
+    fn_ << "  llvm.cond_br " << ok << ", ^" << lfast << ", ^" << lslow << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string none = c64((std::int64_t)kAvalTag | 0x2);  // A_NONE
+    std::string r1;
+    switch (fast) {
+      case F_APPEND: r1 = callI64("a_list_append", {obj, av[0]}); break;
+      case F_POP:
+        r1 = callI64("a_list_pop", {obj, na ? av[0] : none,
+                                    c64(na ? 1 : 0)});
+        break;
+      case F_GET:
+        r1 = callI64("a_dict_get", {obj, av[0], na == 2 ? av[1] : none});
+        break;
+      case F_LEN: r1 = callI64("a_len", {obj}); break;
+      case F_CASE:
+        r1 = callI64T("a_str_case0", {{"i64", obj}, {"i64", c64(caseMode)}});
+        break;
+      default: return "";
+    }
+    fn_ << "  llvm.br ^" << ldone << "(" << r1 << " : i64)\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string avp = av.empty() ? nullPtr() : argvPack(av);
+    std::string r2 = callI64T("a_method",
+        {{"i64", obj}, {"!llvm.ptr", cstrPtr(field)},
+         {"i64", c64((std::int64_t)na)}, {"i64", c64(0)}, {"!llvm.ptr", avp}});
+    fn_ << "  llvm.br ^" << ldone << "(" << r2 << " : i64)\n";
+    std::string rres = nv();
+    fn_ << "^" << ldone << "(" << rres << ": i64):\n";
+    return rres;
+  }
+
   // obj.name(args...) -> a_method(obj, "name", npos, nkw, argv)
   // named args become (name,value) aval pairs appended after positionals.
   std::string evalMethodCall(const Expr& objExpr, const std::string& field,
                              const CallExpr& call) {
+    std::string stat = tryStaticMethodCall(objExpr, field, call);
+    if (!stat.empty()) return stat;
     std::string obj = evalExpr(objExpr);
     if (obj.empty()) return "";
     std::string nm = cstrPtr(field);
