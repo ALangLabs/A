@@ -1,0 +1,20 @@
+# Random reads over a 384 KB string: 4000 s[i] probes spread across the whole
+# buffer. Each access must be O(1) in the byte offset, not a rescan.
+import std:time
+
+entry main():
+    N = 12000
+    s = ""
+    for i in range(N):
+        s = s + "0123456789abcdef0123456789abcdef"
+    zero = s[0]
+    n = len(s)
+    t0 = time.now()
+    hits = 0
+    for i in range(4000):
+        idx = (i * 7919) % n
+        if s[idx] == zero:
+            hits = hits + 1
+    t1 = time.now()
+    print("RESULT str_index_random {t1 - t0}")
+    print("CHECK str_index_random {hits} {n}")
