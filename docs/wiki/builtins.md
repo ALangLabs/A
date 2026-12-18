@@ -185,11 +185,21 @@ Environment knobs: `A_ASYNC=0|off|no|false` disables fibers entirely
 
 ## Auto-parfor (automatic loop parallelization)
 
-Inside a function, `for i in range(n):` loops whose bodies provably only
-write disjoint state are automatically executed across fibers — no syntax
-changes. Eligibility (conservative): no break/continue/return/nested
-loops; writes only to body-local variables or `container[i] =` slots
-(indexed by the loop variable); no calls to order-sensitive builtins
-(print, input, fs/os mutation helpers, socket send/recv methods, etc.).
-User function calls are assumed free of hidden shared writes — the same
-contract as manual `async.spawn`. Disable with `A_PARFOR=0`.
+Inside a function, `for i in range(...)` loops whose bodies provably only
+write disjoint state and that can *block* are automatically executed across
+fibers — no syntax changes. Fibers are cooperative coroutines sharing one
+OS thread, so overlapping waiting is the only thing a parfor can win: a body
+qualifies when it calls `sleep`/`yield`, directly or through a user
+function. Compute-bound loops keep the serial counted loop (measured 6-9%
+slower in fibers, and never faster). Eligibility is otherwise conservative:
+no break/continue/return/nested loops; writes only to body-local variables
+or `container[i] =` slots (indexed by the loop variable); no calls to
+order-sensitive builtins (print, input, fs/os mutation helpers, socket
+send/recv methods, etc.). User function calls are assumed free of hidden
+shared writes — the same contract as manual `async.spawn`.
+
+Each worker gets one contiguous block of the range as plain `start`, `stop`
+and `step` integers, so the loop index is never materialized as a boxed
+value in the parent and a parfor costs about what the serial loop costs.
+`A_PARFOR=0` disables auto-parfor (the loop is emitted exactly as the serial
+counted loop); `A_PARFOR_THREADS=<n>` caps the worker count.

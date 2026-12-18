@@ -1,0 +1,20 @@
+# Two independent parfor-eligible loops in one function: each keeps its own
+# env, workers and captured scalars (captures are unboxed locals, which the
+# worker used to read back as garbage avals).
+entry main():
+    n = 2000
+    k1 = 2
+    k2 = 3
+    a = [0] * n
+    b = [0] * n
+    for i in range(n):
+        sleep(0)
+        a[i] = i * k1
+    for i in range(n):
+        sleep(0)
+        b[i] = i * k2
+    ok = true
+    for i in range(n):
+        if a[i] != i * 2 or b[i] != i * 3:
+            ok = false
+    print("seq", ok, a[n - 1], b[n - 1])
