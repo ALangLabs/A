@@ -1,4 +1,5 @@
 add_library(a_type_checker STATIC
+    effects.cpp
     sema_core.cpp
     sema_decls.cpp
     sema_module.cpp

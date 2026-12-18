@@ -1,0 +1,23 @@
+counter = 0
+
+fn bump(x):
+    counter += 1
+    return x * 2
+
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    n = 300
+    xs = [0] * n
+    # `bump` writes the global `counter`; a loop body that reaches shared
+    # state through a call must stay serial and run exactly once per item.
+    for i in range(n):
+        xs[i] = bump(i)
+    check(counter == n, "hidden write ran once per iteration")
+    sum = 0
+    for i in range(n):
+        sum += xs[i]
+    check(sum == n * (n - 1), "values")
+    print("ok")

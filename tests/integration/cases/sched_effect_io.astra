@@ -1,0 +1,20 @@
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    xs = [0] * 4
+    order = []
+    # Printing is an ordered, observable effect: the loop must stay serial so
+    # every iteration completes in source order.
+    for i in range(4):
+        xs[i] = i
+        order.append(i)
+        print("step", i)
+    check(xs[3] == 3, "io loop values")
+    check(len(order) == 4, "io loop iteration count")
+    seq = 0
+    for v in order:
+        check(v == seq, "io loop order")
+        seq += 1
+    print("ok")

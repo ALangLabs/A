@@ -1,0 +1,32 @@
+fn check(cond, label):
+    if not cond:
+        panic("check failed: " + label)
+
+entry main():
+    empty1 = 0
+    for i in range(0):
+        empty1 += 1
+    check(empty1 == 0, "range(0)")
+    empty2 = 0
+    for i in range(5, 5):
+        empty2 += 1
+    check(empty2 == 0, "range(5, 5)")
+    down = 0
+    for i in range(3, 0, -1):
+        down += i
+    check(down == 6, "negative step")
+    stepped = 0
+    count = 0
+    for i in range(0, 10, 3):
+        stepped += i
+        count += 1
+    check(count == 4 and stepped == 18, "positive step")
+    back = 0
+    for i in range(2, -2, -2):
+        back += i
+    check(back == 2, "negative start and step")
+    big = 0
+    for i in range(1000):
+        big += 1
+    check(big == 1000, "large range")
+    print("ok")
