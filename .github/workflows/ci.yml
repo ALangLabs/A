@@ -43,7 +43,12 @@ jobs:
           if [ -n "$LLVM_CMAKE_DIR" ] && [ -f "$(dirname "$LLVM_CMAKE_DIR")/mlir/MLIRConfig.cmake" ]; then
             MLIR_CMAKE_DIR="$(dirname "$LLVM_CMAKE_DIR")/mlir"
           fi
-          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
+          # One assignment per line: a single line holding both would export
+          # LLVM_CMAKE_DIR as "…/cmake/llvm MLIR_CMAKE_DIR=…", and the broken
+          # path makes find_package(LLVM) fall back to the first LLVM on the
+          # image (llvm-17) while MLIR still resolves to 18 -> mixed-version link.
+          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR" >> "$GITHUB_ENV"
+          echo "MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
       # LTO is off here on purpose: linking Debian's static LLVM/MLIR
       # archives as bitcode objects needs --start-group, so CI keeps the
       # configuration the repo documents as the default.
@@ -68,7 +73,7 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Link context (temporary)
-        if: failure()
+        if: always()
         run: |
           for d in build build-asan; do
             f="$d/src/astra/frontend/cli/CMakeFiles/a.dir/link.txt"
@@ -108,7 +113,12 @@ jobs:
           if [ -n "$LLVM_CMAKE_DIR" ] && [ -f "$(dirname "$LLVM_CMAKE_DIR")/mlir/MLIRConfig.cmake" ]; then
             MLIR_CMAKE_DIR="$(dirname "$LLVM_CMAKE_DIR")/mlir"
           fi
-          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
+          # One assignment per line: a single line holding both would export
+          # LLVM_CMAKE_DIR as "…/cmake/llvm MLIR_CMAKE_DIR=…", and the broken
+          # path makes find_package(LLVM) fall back to the first LLVM on the
+          # image (llvm-17) while MLIR still resolves to 18 -> mixed-version link.
+          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR" >> "$GITHUB_ENV"
+          echo "MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
       - name: Configure
         run: |
           cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
@@ -121,7 +131,7 @@ jobs:
       - name: Test
         run: tests/integration/run_tests.sh build-asan/a
       - name: Link context (temporary)
-        if: failure()
+        if: always()
         run: |
           for d in build build-asan; do
             f="$d/src/astra/frontend/cli/CMakeFiles/a.dir/link.txt"
