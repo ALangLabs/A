@@ -326,7 +326,7 @@ AStr *astr_flat(aval v) {
    scan cached in the cap word (same scheme a_len always used). Returns
    UINT32_MAX for an unflattened rope — callers that need the count go
    through a_str_cpcount/rope_cp instead. */
-static uint32_t astr_cp_flat(AObj *o) {
+uint32_t astr_cp_flat(AObj *o) {
     AStr *s = (AStr *)o;
     uint32_t c = astr_cp_cached(s);
     if (c) return c - 1u;

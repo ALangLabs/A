@@ -335,6 +335,11 @@ aval a_char_new(const char *p, uint64_t len);
    avals, producing a rope for large results. a_str_cpcount is the cached
    code-point count used by len(). */
 AStr *astr_flat(aval v);
+/* Cached code-point count of a flat string-kind object (UINT32_MAX when the
+   object is a rope that has not been counted). The count is also the ASCII
+   proof: a code point occupies one byte only when every code point does, so
+   `count == h.len` holds exactly when a code-point index is a byte offset. */
+uint32_t astr_cp_flat(AObj *o);
 aval a_str_cat(aval l, aval r);
 uint32_t a_str_cpcount(aval v);
 const char *str_data(aval v, uint64_t *len);
