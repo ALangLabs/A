@@ -114,6 +114,14 @@ if(NOT (MLIR_FOUND AND LLVM_FOUND))
         "Probed: LLVM_DIR=${LLVM_DIR} MLIR_DIR=${MLIR_DIR}")
 endif()
 
+# The imported LLVM targets and the MLIR archives are one install. A mixed pair
+# still configures and then fails in the link with a page of "undefined
+# reference to llvm::Instruction::setNonNeg" style errors that never mention
+# the mismatch, so catch it here with both resolved paths.
+include(${CMAKE_SOURCE_DIR}/cmake/ARequireMlirMatch.cmake)
+a_require_matching_llvm_mlir("${LLVM_DIR}" "${MLIR_DIR}"
+                             "${LLVM_PACKAGE_VERSION}" "${MLIR_VERSION}")
+
 if(MLIR_FOUND)
     # MLIRConfig.cmake sets MLIR_TABLEGEN_EXE to the bare "mlir-tblgen" name;
     # resolve it against the LLVM tools dir / PATH so the custom commands work
