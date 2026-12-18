@@ -79,9 +79,14 @@ foreach(rt_c IN LISTS ASTRA_RUNTIME_C_OUTPUTS)
         set(rt_compile ${CMAKE_C_COMPILER} ${ASTRA_RT_CC_FLAGS} ${rt_extra_flags}
                        -c "${rt_c}" -o "${rt_obj}")
     endif()
+    # Compiling a staged .c reads the staged headers (`-I${ASTRA_STAGE}`), so
+    # the object must also wait for every header copy. Depending only on its
+    # own staged .c let `-j` start a compile before the header landed and fail
+    # with `methods_internal.h: No such file or directory` (seen once in the
+    # ASan job, where scheduling differs from the Release build).
     add_custom_command(OUTPUT "${rt_obj}"
         COMMAND ${rt_compile}
-        DEPENDS "${rt_c}"
+        DEPENDS "${rt_c}" ${ASTRA_RUNTIME_STAGED_OUTPUTS}
         COMMENT "system runtime ${rt_c_name}"
         VERBATIM)
     list(APPEND ASTRA_RT_OBJS "${rt_obj}")
