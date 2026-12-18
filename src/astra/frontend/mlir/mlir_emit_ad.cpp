@@ -5129,17 +5129,17 @@ class MlirDialectEmitter {
   // fn(args) => body: snapshot-capture visible locals into a closure env,
   // return a fnon value. Mirrors LlvmEmitter::evalLambda/emitLambdaFn.
   std::string evalLambda(const LambdaExpr& x) {
-    std::map<std::string, std::string> caps;  // name -> alloca slot
+    std::set<std::string> caps;  // captured names, sorted
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
         // global shadows are not locals: the lambda must keep reading the
         // live global (globals were never captured before shadows existed).
         if (!caps.count(kv.first) && kv.second.shadowSym.empty())
-          caps[kv.first] = kv.second.slot;
+          caps.insert(kv.first);
     PendingLambda pl;
     pl.expr = &x;
     pl.cname = privPrefix() + "lam_" + std::to_string(lamCounter_++);
-    for (auto& kv : caps) pl.captures.push_back(kv.first);
+    pl.captures.assign(caps.begin(), caps.end());
     pl.moduleId = curModuleId_;
     pendingLambdas_.push_back(pl);
     std::string env = callI64("a_closure_env_new", {c64((std::int64_t)pl.captures.size())});
@@ -5459,15 +5459,15 @@ class MlirDialectEmitter {
     if (!pfRangeBounds(s, lo, hi, st, unit)) { emitForSerial(s); return; }
 
     // capture visible locals as avals (same rule as evalLambda)
-    std::map<std::string, std::string> caps;
+    std::set<std::string> caps;
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it)
       for (auto& kv : *it)
         if (!caps.count(kv.first) && kv.second.shadowSym.empty())
-          caps[kv.first] = kv.second.slot;
+          caps.insert(kv.first);
     PendingParfor pf;
     pf.stmt = &s;
     pf.cname = privPrefix() + "pf_" + std::to_string(parforCounter_++);
-    for (auto& kv : caps) pf.capNames.push_back(kv.first);
+    pf.capNames.assign(caps.begin(), caps.end());
     pf.moduleId = curModuleId_;
     pf.unitStep = unit;
     pendingParfors_.push_back(pf);
