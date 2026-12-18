@@ -265,9 +265,26 @@ TypePtr Sema::numericBinaryResult(TypePtr lhs, TypePtr rhs) {
       bool ln = isNumericType(l) || l->kind == TypeKind::Var;
       bool rn = isNumericType(r) || r->kind == TypeKind::Var;
       if (ln && rn) {
-        if (l->kind == TypeKind::Var) constrainVar(lhs, Constraint::Numeric);
-        if (r->kind == TypeKind::Var) constrainVar(rhs, Constraint::Numeric);
+        // Only an unconstrained variable is widened to Numeric: a float
+        // literal already carries Constraint::Floating, and downgrading it
+        // would type `(i + j) * 0.25` as int (the int operand used to win)
+        // even though the runtime computes a double.
+        if (l->kind == TypeKind::Var && l->constraint == Constraint::None)
+          constrainVar(lhs, Constraint::Numeric);
+        if (r->kind == TypeKind::Var && r->constraint == Constraint::None)
+          constrainVar(rhs, Constraint::Numeric);
         if (l->kind == TypeKind::Float || r->kind == TypeKind::Float) return typeFloat(64);
+        const bool lFloatLit =
+            l->kind == TypeKind::Var && l->constraint == Constraint::Floating;
+        const bool rFloatLit =
+            r->kind == TypeKind::Var && r->constraint == Constraint::Floating;
+        if (lFloatLit || rFloatLit) {
+          // int op float-literal: both sides become float (the same
+          // promotion promotedNumeric applies inside a container literal).
+          if (lFloatLit) unify(lhs, typeFloat(64));
+          if (rFloatLit) unify(rhs, typeFloat(64));
+          return typeFloat(64);
+        }
         return lhs;
       }
       if (l->kind == TypeKind::Var || r->kind == TypeKind::Var) return lhs;

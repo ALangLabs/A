@@ -1,0 +1,19 @@
+# Two-level indexing x[i][j] over rows of different element kinds.
+ints = [[1, 2], [3, 4]]
+floats = [[1.5, 2.5], [3.5, 4.5]]
+mixed = [ints[0], floats[0]]
+print(ints[0][1], ints[1][0], floats[0][1], floats[1][0])
+print(mixed[0][1], mixed[1][1])
+
+m = [[0.0, 0.0], [0.0, 0.0]]
+for i in range(2):
+    for j in range(2):
+        m[i][j] = float(i * 2 + j) + 0.5
+print(m[0][0], m[0][1], m[1][1])
+
+tot = 0.0
+for i in range(2):
+    ri = m[i]
+    for j in range(2):
+        tot += ri[j] * 2.0
+print(tot)

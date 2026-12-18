@@ -2552,6 +2552,73 @@ class MlirDialectEmitter {
     return {rdone, ek};
   }
 
+  // `x[i]` whose element is a *boxed* value (a row of a list-of-lists, a
+  // string, a struct, ...): load items[i] straight out of the AArr when its
+  // storage is plain avals, otherwise call a_getitem. The guards are the ones
+  // emitIndexGetElem uses — heap pointer, list/tuple, bounds (negative indices
+  // normalized exactly like a_setitem), and element storage kind — so an array
+  // densified to raw ints, bools or doubles, or a view/string/dict receiver,
+  // keeps the generic call. The result is always the element aval itself.
+  std::string emitIndexGetAval(const std::string& obj, const TypedVal& it) {
+    std::string lslow = nl(), ldone = nl();
+    std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
+    std::string ip = isPtrAval(obj);
+    std::string g2 = nl(), g3 = nl();
+    fn_ << "  llvm.cond_br " << ip << ", ^" << g2 << ", ^" << lslow << "\n";
+    fn_ << "^" << g2 << ":\n";
+    std::string op = avalPayload(obj);
+    std::string ty = ld(objField(op, 0), "i32");
+    std::string c2 = nv(), c3 = nv(), e2 = nv(), e3 = nv(), islt = nv();
+    fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
+    fn_ << "  " << c3 << " = llvm.mlir.constant(3 : i32) : i32\n";
+    fn_ << "  " << e2 << " = llvm.icmp \"eq\" " << ty << ", " << c2 << " : i32\n";
+    fn_ << "  " << e3 << " = llvm.icmp \"eq\" " << ty << ", " << c3 << " : i32\n";
+    fn_ << "  " << islt << " = llvm.or " << e2 << ", " << e3 << " : i1\n";
+    fn_ << "  llvm.cond_br " << islt << ", ^" << g3 << ", ^" << lslow << "\n";
+    fn_ << "^" << g3 << ":\n";
+    std::string len32 = ld(objField(op, 4), "i32");
+    std::string len = nv();
+    fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    std::string flv = ld(objField(op, 32), "i32");
+    std::string z = nv();
+    fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
+    std::string ineg = nv(), isum = nv(), inorm = nv();
+    fn_ << "  " << ineg << " = llvm.icmp \"slt\" " << iv0 << ", " << z << " : i64\n";
+    fn_ << "  " << isum << " = llvm.add " << iv0 << ", " << len << " : i64\n";
+    fn_ << "  " << inorm << " = llvm.select " << ineg << ", " << isum << ", " << iv0
+        << " : i1, i64\n";
+    std::string b1 = nv(), b2 = nv(), inb = nv();
+    fn_ << "  " << b1 << " = llvm.icmp \"sge\" " << inorm << ", " << z << " : i64\n";
+    fn_ << "  " << b2 << " = llvm.icmp \"slt\" " << inorm << ", " << len << " : i64\n";
+    fn_ << "  " << inb << " = llvm.and " << b1 << ", " << b2 << " : i1\n";
+    std::string lget4 = nl(), ig = nv();
+    fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm << " : i64), ^"
+        << lslow << "\n";
+    fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
+    // aval element storage only: a packed (1), f64-marked (4) or boolb (16)
+    // array keeps its values in iitems/bits, so items[] is not readable here.
+    std::string fm = nv(), fz = nv(), fhit = nv(), fhb = nv();
+    fn_ << "  " << fm << " = llvm.mlir.constant(21 : i32) : i32\n";
+    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
+    fn_ << "  " << fhb << " = llvm.icmp \"eq\" " << fhit << ", " << fz << " : i32\n";
+    std::string lfast = nl();
+    fn_ << "  llvm.cond_br " << fhb << ", ^" << lfast << ", ^" << lslow << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string dp = ld(objField(op, 16), "!llvm.ptr");
+    std::string v = ld(elemPtr(dp, ig), "i64");
+    fn_ << "  llvm.br ^" << ldone << "(" << v << " : i64)\n";
+    fn_ << "^" << lslow << ":\n";
+    {
+      std::string iav = boxToAval(it);
+      std::string av = callI64("a_getitem", {obj, iav});
+      fn_ << "  llvm.br ^" << ldone << "(" << av << " : i64)\n";
+    }
+    std::string rdone = nv();
+    fn_ << "^" << ldone << "(" << rdone << ": i64):\n";
+    return rdone;
+  }
+
   // `vt` is the value TypedVal: constant i64/bool values specialize the
   // packed/boolb stores (no isInlineInt/bool-compare sequence needed).
   void emitIndexSetI64(const std::string& obj, const TypedVal& it,
@@ -4685,15 +4752,43 @@ class MlirDialectEmitter {
   // qualify — evaluation order (object then index) is preserved either
   // way, and nothing is emitted before the checks pass.
   TypedVal tryTypedIndexLoad(const IndexExpr& ix) {
-    // Only bare-global `name[i]` reads qualify: the object must be an Ident
-    // resolving to a module global (no local binding shadows it) whose
-    // name the whole-program scan proved element-clean for this kind.
-    // Anything else keeps the aval path — inferred element types alone
-    // are not runtime-enforced.
-    if (ix.object->kind != ExprKind::Ident) return {"", ""};
-    const std::string& nm = static_cast<const IdentExpr&>(*ix.object).name;
+    // Two tiers: a name the whole-program/per-body scan proved element-clean
+    // takes the flag-guarded raw load (and, when the array is fresh, the
+    // header-invariant one). Any *other* object expression — a row alias like
+    // `ai` bound from `a[i]`, or a two-level `b[k][j]` row — may still be
+    // read through the same guarded path when its element kind is f64 or i1,
+    // because that guard re-checks the runtime kind, length and storage flags
+    // per access and its slow side unboxes with a total conversion
+    // (num_to_double never panics on numbers). Integer elements keep the aval
+    // path unless proven: their slow side unboxes with a_unboxint_fast, which
+    // must not see the double a mis-typed Sema claim would leave behind.
     std::string ek = indexElemKind(ix.object.get());
-    if (ek.empty()) return {"", ""};
+    if (ek.empty()) {
+      // Elements are not scalars (rows of a list-of-lists, strings, structs):
+      // the element aval can still be loaded inline when the storage is a
+      // plain aval array, which is what a two-level `b[k][j]` and every row
+      // alias pays for on each access.
+      TypePtr ot = ix.object->inferredType ? resolveType(ix.object->inferredType)
+                                           : nullptr;
+      if (!ot || ot->kind != TypeKind::Array) return {"", ""};
+      std::string obja = evalExpr(*ix.object);
+      if (obja.empty() || failed_) return {"", "aval"};
+      TypedVal ita = evalExprT(*ix.index);
+      if (failed_) return {"", "aval"};
+      if (ita.kind != "i64") return {emitIndexGet(obja, boxToAval(ita)), "aval"};
+      return {emitIndexGetAval(obja, ita), "aval"};
+    }
+    const bool provenKind = ek == "f64" || ek == "i1";
+    if (ix.object->kind != ExprKind::Ident) {
+      if (!provenKind) return {"", ""};
+      std::string objc = evalExpr(*ix.object);
+      if (objc.empty() || failed_) return {"", "aval"};
+      TypedVal itc = evalExprT(*ix.index);
+      if (failed_) return {"", "aval"};
+      if (itc.kind != "i64") return {emitIndexGet(objc, boxToAval(itc)), "aval"};
+      return emitIndexGetElem(objc, itc, ek);
+    }
+    const std::string& nm = static_cast<const IdentExpr&>(*ix.object).name;
     if (std::getenv("A_DEBUG_ELEM"))
       fprintf(stderr, "[elem] %s ek=%s lookup=%d curFn=%p\n", nm.c_str(),
               ek.c_str(), lookup(nm) ? 1 : 0, (void*)curFnDecl_);
@@ -4703,27 +4798,36 @@ class MlirDialectEmitter {
       // cover this name with the same element kind. Synthetic emission
       // contexts (lambdas/parfors/thunks) run under throwaway FnDecls
       // that never match, so they always take the aval path.
-      if (!curFnDecl_) return {"", ""};
-      auto fit = cleanLocalElem_.find(curFnDecl_);
-      if (fit == cleanLocalElem_.end()) {
-        if (std::getenv("A_DEBUG_ELEM"))
-          fprintf(stderr, "[elem] %s: no cleanLocalElem_ for curFn\n", nm.c_str());
-        return {"", ""};
-      }
-      auto li = fit->second.find(nm);
-      if (li == fit->second.end() || li->second != ek) {
-        if (std::getenv("A_DEBUG_ELEM"))
-          fprintf(stderr, "[elem] %s: not in local proof (ek=%s want=%s)\n",
-                  nm.c_str(), li == fit->second.end() ? "none" : li->second.c_str(), ek.c_str());
-        return {"", ""};
-      }
+      const std::pair<const std::unordered_map<std::string, std::string>*, bool>
+          proof = [&]() -> std::pair<const std::unordered_map<std::string, std::string>*, bool> {
+        if (!curFnDecl_) return {nullptr, false};
+        auto fit = cleanLocalElem_.find(curFnDecl_);
+        if (fit == cleanLocalElem_.end()) {
+          if (std::getenv("A_DEBUG_ELEM"))
+            fprintf(stderr, "[elem] %s: no cleanLocalElem_ for curFn\n", nm.c_str());
+          return {nullptr, false};
+        }
+        auto li = fit->second.find(nm);
+        if (li == fit->second.end() || li->second != ek) {
+          if (std::getenv("A_DEBUG_ELEM"))
+            fprintf(stderr, "[elem] %s: not in local proof (ek=%s want=%s)\n",
+                    nm.c_str(), li == fit->second.end() ? "none" : li->second.c_str(),
+                    ek.c_str());
+          return {nullptr, false};
+        }
+        return {&fit->second, true};
+      }();
+      if (!proof.second && !provenKind) return {"", ""};
       auto fi = invHdrLocal_.find(curFnDecl_);
-      inv = fi != invHdrLocal_.end() && fi->second.count(nm);
+      inv = proof.second && fi != invHdrLocal_.end() && fi->second.count(nm);
     } else {
       if (globalSymFor(nm).empty()) return {"", ""};
       auto ci = cleanElemNames_.find(nm);
-      if (ci == cleanElemNames_.end() || ci->second != ek) return {"", ""};
-      inv = invHdrNames_.count(nm) != 0;
+      if (ci == cleanElemNames_.end() || ci->second != ek) {
+        if (!provenKind) return {"", ""};
+      } else {
+        inv = invHdrNames_.count(nm) != 0;
+      }
     }
     std::string obj = evalExpr(*ix.object);
     if (failed_) return {"", "aval"};
