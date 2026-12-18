@@ -4,6 +4,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/integration/run_tests.sh")
 endif()
 add_test(NAME mlir-tests
   COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/mlir/run_tests.sh $<TARGET_FILE:a>)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  # The hand-written MLIR fast-path mirror must stay in step with fastpath.c
+  # and with the NaN-box layout in a_runtime.h.
+  add_test(NAME fastpath-mirror
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/tooling/gen/gen_fastpath_mlir.py --check)
+endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/run_selftests.sh")
   add_test(NAME stdlib-selftests
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/run_selftests.sh $<TARGET_FILE:a>)
