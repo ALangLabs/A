@@ -2,14 +2,6 @@
 #include "pipeline/comptime.hpp"
 #include "exe_path.hpp"
 #include "toolchain_tools.hpp"
-/* Set by CMake (src/astra/mlir/CMakeLists.txt) when a_mlir_core was
-   configured against LLVM/MLIR dev files. The backend probe and its
-   fallback stubs are chosen here at compile time instead of with weak
-   symbols: MSVC has none, and Mach-O needs weak_import for undefined
-   weak references. */
-#ifndef A_WITH_MLIR_CORE
-#define A_WITH_MLIR_CORE 0
-#endif
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
@@ -29,6 +21,7 @@
 #include <windows.h>
 #include <io.h>
 #else
+#include <dlfcn.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -42,7 +35,6 @@
 #include "name-resolution/module_loader.hpp"
 #include "ownership/ownership.hpp"
 #include "type-checker/sema.hpp"
-#include "mlir/mlir_emit.hpp"
 #include "mlir/mlir_emit_ad.hpp"
 namespace a {
 namespace {
@@ -70,12 +62,12 @@ bool readAll(const std::string& p,std::string& t,std::ostream& e){
 }
 
 // ---------------------------------------------------------------- LLVM exec
-// `a run`/`a build`/`a test` are thin wrappers over the LLVM toolchain:
-// the frontend lowers the checked AST to MLIR's llvm dialect (emitMLIR),
-// `mlir-translate` produces LLVM IR, then `opt` (when optimizing), `llc`
-// and `clang` turn it into a machine-code executable linked against the
-// prebuilt libaruntime.a. MLIR is the only native backend and is host-only
-// — there is no assembly emitter fallback and no cross-compile path.
+// `a run`/`a build`/`a test` are thin wrappers over the in-process MLIR
+// backend: the frontend lowers the checked AST to `a`-dialect MLIR
+// (emitMLIRDialect), the passes in src/astra/mlir lower it to LLVM IR and a
+// TargetMachine turns that into a machine-code object, which `clang` links
+// against the prebuilt libaruntime.a. There is one codegen path: no
+// subprocess toolchain and no cross-compile path (host targets only).
 // Compile-time host description.
 std::string hostArch() {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -136,18 +128,12 @@ bool resolveTarget(const std::string& spec, TargetDesc& t, std::ostream& err) {
   return false;
 }
 
-// Spawn `prog` with the given arguments (CreateProcess on Windows,
-// fork/execvp elsewhere — shared impl in toolchain_tools.hpp); the child
-// inherits our stdin/stdout/stderr. Returns the exit code, 127 on failure.
-int runChild(const std::string& prog, const std::vector<std::string>& args){
-  return a::toolchain::runToolProcess(prog, args);
-}
-
 #ifdef _WIN32
-// CreateProcess a built binary directly; inherits stdin/stdout/stderr.
-// Returns the exit code, 127 on failure.
+// CreateProcess a built binary directly; inherits stdin/stdout/stderr
+// (shared impl in toolchain_tools.hpp). Returns the exit code, 127 on
+// failure.
 int runBinary(const std::string& path){
-  return runChild(path, {});
+  return a::toolchain::runToolProcess(path, {});
 }
 #else
 // fork/exec a built binary directly; the child inherits our
@@ -244,31 +230,19 @@ inline std::string absCachePath(const std::string& path) {
   return ec ? path : abs;
 }
 
-// Candidate binary names for the LLVM tools, tried in order by
-// findLLVMTool after the env override (shared by the run cache key and
-// the opt/llc/clang build stages).
-const std::initializer_list<const char*> kLLVMOptNames = {
-    "opt", "opt-18", "opt-17", "opt-16", "opt-15"};
-const std::initializer_list<const char*> kLLVMLlcNames = {
-    "llc", "llc-18", "llc-17", "llc-16", "llc-15"};
-const std::initializer_list<const char*> kLLVMCCNames = {
-    "clang", "clang-18", "clang-17", "clang-16", "clang-15",
-    "clang++", "clang++-18", "clang++-17",
-    "cc", "gcc", "c++", "g++"};
-
-// Defined below with the LLVM backend; the run cache folds the resolved
-// tool paths into its key so toolchain upgrades invalidate binaries.
-std::string findLLVMTool(const char* envName,
-                         std::initializer_list<const char*> names);
-
 }  // namespace
 
+// An LLVM C-API symbol; only its address is taken (see loadedLlvmLibrary) so
+// dladdr/GetModuleHandleEx can name the LLVM library the process loaded.
+extern "C" {
+struct LLVMOpaqueContext;
+LLVMOpaqueContext* LLVMContextCreate(void);
+}
+
 // In-process MLIR backend entry points (src/astra/mlir/{native,codegen}.cpp).
-// Weak fallback definitions live at the bottom of this file so the frontend
-// links and reports a clean error when MLIR dev files were absent at
-// configure time; the strong definitions win whenever a_mlir_core is linked.
-// These declarations must live outside the anonymous namespace: the real
-// definitions are external symbols.
+// Declared here (outside the anonymous namespace — they are external
+// symbols) and provided by a_mlir_core, which the `a` executable links
+// whole-archived.
 int nativeCompileMlirTextToObject(const std::string& mlirText,
                                   const std::string& arch, int optLevel,
                                   const std::string& objPath,
@@ -277,8 +251,7 @@ int linkWithRuntime(const std::string& objPath, const std::string& outputPath,
                     const std::string& runtimeLib, std::ostream& err);
 // .ambc bytecode package -> object (src/astra/mlir/ambc.cpp): the Mojo
 // `.mojoc` fast path — skips the entire frontend when a compatible
-// precompiled package sits next to the source. Weak fallback at the
-// bottom of this file covers no-MLIR builds.
+// precompiled package sits next to the source.
 int ambcCompileToObject(const std::string& ambcPath, const std::string& arch,
                         int optLevel, const std::string& objPath,
                         std::ostream& err);
@@ -289,7 +262,6 @@ int ambcCompileToObject(const std::string& ambcPath, const std::string& arch,
 // "" when the package has no entry.mlir or when testMode is set.
 // `testMode` builds the a_test_main harness instead of the entry body;
 // `testFilter` is the compile-time substring filter ("" = all tests).
-// Weak fallback at the bottom of this file covers no-MLIR builds.
 int ambcModulesCompileToObject(const std::string& pkgDir,
                                const std::string& arch, int optLevel,
                                const std::string& objPath,
@@ -352,18 +324,6 @@ inline std::uint64_t mixFileBytes(std::uint64_t h, const std::string& p) {
     if (n > 0) h = mixBytes(h, std::string(buf, (size_t)n));
   }
   return h;
-}
-
-// Fold the resolved LLVM tool binaries (opt/llc/clang) into the cache key:
-// a toolchain upgrade must invalidate cached binaries even when sources,
-// runtime and the `a` binary itself are unchanged.
-inline void mixLLVMToolStats(std::uint64_t& h) {
-  const std::string opt = findLLVMTool("A_LLVM_OPT", kLLVMOptNames);
-  const std::string llc = findLLVMTool("A_LLVM_LLC", kLLVMLlcNames);
-  const std::string cc = findLLVMTool("A_LLVM_CC", kLLVMCCNames);
-  if (!opt.empty()) h = mixFileStat(h, opt);
-  if (!llc.empty()) h = mixFileStat(h, llc);
-  if (!cc.empty()) h = mixFileStat(h, cc);
 }
 
 // Runtime C/headers are compiled into every binary, so a change to any of
@@ -458,6 +418,66 @@ inline std::string selfExePath() {
 #endif
 }
 
+// Candidate link drivers, probe order matching findClangDrivers() in
+// src/astra/mlir/codegen.cpp: A_LLVM_CC first, then these names in the
+// bundled toolchain dirs, then PATH.
+const std::initializer_list<const char*> kLinkDriverNames = {
+    "clang", "clang-18", "clang-17", "clang-16", "clang-15",
+    "clang++", "clang++-18", "clang++-17",
+    "cc", "gcc", "c++", "g++"};
+
+inline std::string findLinkDriver() {
+  if (const char* e = std::getenv("A_LLVM_CC"); e && *e) return std::string(e);
+  const std::string self = selfExePath();
+  if (!self.empty()) {
+    const auto pos = self.find_last_of("/\\");
+    if (pos != std::string::npos) {
+      const std::string dir = self.substr(0, pos);
+      for (const std::string& base : {dir + "/llvm-tools", dir + "/bin", dir}) {
+        const std::string cand =
+            a::toolchain::findToolInDir(base, kLinkDriverNames);
+        if (!cand.empty()) return cand;
+      }
+    }
+  }
+  return a::toolchain::findToolOnPath(kLinkDriverNames);
+}
+
+// Path of the LLVM shared library this process actually loaded ("" when the
+// backend is statically linked, which makes the `a` binary's own stat the
+// complete fingerprint). Codegen runs inside that library, so an in-place
+// LLVM upgrade changes the produced object without touching `a`'s mtime.
+inline std::string loadedLlvmLibrary() {
+#ifdef _WIN32
+  HMODULE mod = nullptr;
+  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCSTR>(&LLVMContextCreate), &mod))
+    return std::string();
+  char buf[MAX_PATH];
+  DWORD n = GetModuleFileNameA(mod, buf, MAX_PATH);
+  return (n == 0 || n >= MAX_PATH) ? std::string() : std::string(buf, n);
+#else
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<void*>(&LLVMContextCreate), &info) == 0 ||
+      !info.dli_fname)
+    return std::string();
+  return std::string(info.dli_fname);
+#endif
+}
+
+// Fold the toolchain into the cache key. Everything that turns A into
+// machine code is either `a` itself (selfExePath stat above) or the LLVM
+// shared library it loads, and the link driver is the last external tool —
+// so an `a` rebuild, an LLVM upgrade in place, or a new clang/cc all
+// invalidate cached binaries even when sources are unchanged.
+inline void mixToolchainStats(std::uint64_t& h) {
+  const std::string llvmLib = loadedLlvmLibrary();
+  if (!llvmLib.empty()) h = mixFileStat(h, llvmLib);
+  const std::string cc = findLinkDriver();
+  if (!cc.empty()) h = mixFileStat(h, cc);
+}
+
 struct Plan {
   bool active = false;
   std::string file;  // final cache file path
@@ -499,18 +519,9 @@ inline Plan plan(CompiledModule& m, const TargetDesc& td, bool testMode,
   if (testMode) h = mixBytes(h, testFilter ? *testFilter : "");
   const char* codegen = std::getenv("A_CODEGEN");
   h = mixBytes(h, codegen ? codegen : "");
-  // Backend selection changes the produced binary path (in-process MLIR
-  // vs subprocess toolchain), so it must key the cache.
-  {
-    const char* be = std::getenv("A_BACKEND");
-    h = mixBytes(h, be ? be : "");
-    const char* nm = std::getenv("A_MLIR_NATIVE");
-    h = mixBytes(h, nm ? nm : "");
-    const char* ambc = std::getenv("A_AMBC");
-    h = mixBytes(h, ambc ? ambc : "");
-    const char* typed = std::getenv("A_MLIR_TYPED");
-    h = mixBytes(h, typed ? typed : "");
-  }
+  // The .ambc fast path produces the binary from a precompiled package
+  // instead of the frontend, so it must key the cache.
+  if (const char* ambc = std::getenv("A_AMBC")) h = mixBytes(h, ambc);
   // These knobs change the produced object code without changing any file
   // stat: opt level override, target CPU/features, parfor lowering.
   for (const char* name : {"A_MLIR_OPT", "A_LLVM_CPU", "A_LLVM_ATTRS",
@@ -525,7 +536,7 @@ inline Plan plan(CompiledModule& m, const TargetDesc& td, bool testMode,
   h = mixBytes(h, runtimeDir);
   mixRuntimeSources(h, runtimeC);
   h = mixFileBytes(h, runtimeDir + "/libaruntime.a");
-  mixLLVMToolStats(h);
+  mixToolchainStats(h);
   // Module sources: entry first-class (inline "<repl>"/"-c" sources come
   // from entrySource), every other module must read from disk.
   const ModuleGraph& g = *m.graph;
@@ -733,16 +744,7 @@ inline std::string precheckKey(const std::string& path,
   h = mixInt(h, static_cast<std::uint64_t>(optimizationLevel));
   const char* codegen = std::getenv("A_CODEGEN");
   h = mixBytes(h, codegen ? codegen : "");
-  {
-    const char* be = std::getenv("A_BACKEND");
-    h = mixBytes(h, be ? be : "");
-    const char* nm = std::getenv("A_MLIR_NATIVE");
-    h = mixBytes(h, nm ? nm : "");
-    const char* ambc = std::getenv("A_AMBC");
-    h = mixBytes(h, ambc ? ambc : "");
-    const char* typed = std::getenv("A_MLIR_TYPED");
-    h = mixBytes(h, typed ? typed : "");
-  }
+  if (const char* ambc = std::getenv("A_AMBC")) h = mixBytes(h, ambc);
   for (const char* name : {"A_MLIR_OPT", "A_LLVM_CPU", "A_LLVM_ATTRS",
                            "A_PARFOR"}) {
     const char* v = std::getenv(name);
@@ -805,7 +807,7 @@ inline std::string precheckKey(const std::string& path,
   std::uint64_t h2 = ps.h;
   mixRuntimeSources(h2, runtimeC);
   h2 = mixFileBytes(h2, runtimeDir + "/libaruntime.a");
-  mixLLVMToolStats(h2);
+  mixToolchainStats(h2);
   char hex[17];
   std::snprintf(hex, sizeof hex, "%016llx",
                 static_cast<unsigned long long>(h2));
@@ -818,11 +820,12 @@ inline std::string precheckKey(const std::string& path,
 }  // namespace run_cache
 
 // Fingerprint of everything that determines the code an .ambc package
-// produces: the compiler binary (stat), the backend/typed/opt env knobs, and
-// the LLVM tool stats. Written into ambc.meta / <pkg>.srcs as `key <hex>` at
-// `a precompile` time; ambcSrcsStale treats a package whose key differs (or
-// is absent while src records exist) as stale so a rebuilt compiler or a
-// changed A_BACKEND/A_MLIR_* flag can't silently link old objects.
+// produces: the compiler binary (stat), the codegen env knobs that change
+// object code, and the resolved link driver. Written into ambc.meta /
+// <pkg>.srcs as `key <hex>` at `a precompile` time; ambcSrcsStale treats a
+// package whose key differs (or is absent while src records exist) as stale
+// so a rebuilt compiler or a changed codegen knob can't silently link old
+// objects.
 std::string codegenFingerprintImpl() {
   static const std::string fp = [] {
     std::uint64_t h = 1469598103934665603ULL;
@@ -832,13 +835,12 @@ std::string codegenFingerprintImpl() {
       const std::string self = run_cache::selfExePath();
       if (!self.empty()) h = run_cache::mixFileStat(h, self);
     }
-    for (const char* name :
-         {"A_BACKEND", "A_MLIR_NATIVE", "A_AMBC", "A_MLIR_TYPED",
-          "A_MLIR_OPT", "A_LLVM_CPU", "A_LLVM_ATTRS", "A_PARFOR"}) {
+    for (const char* name : {"A_AMBC", "A_MLIR_OPT", "A_LLVM_CPU",
+                             "A_LLVM_ATTRS", "A_PARFOR"}) {
       const char* v = std::getenv(name);
       h = run_cache::mixBytes(h, v ? v : "");
     }
-    run_cache::mixLLVMToolStats(h);
+    run_cache::mixToolchainStats(h);
     char hex[17];
     std::snprintf(hex, sizeof hex, "%016llx",
                   static_cast<unsigned long long>(h));
@@ -855,7 +857,7 @@ std::string codegenFingerprintImpl() {
 // Candidates: $A_RUNTIME_C, the astralib dirs relative to the `a` executable
 // and the cwd, then the src/astra/runtime source tree as a last resort
 // (libaruntime.a is then expected at src/astra/runtime/libaruntime.a or
-// one of the ../.. variants llvmBuild probes).
+// one of the ../.. variants findRuntimeLib probes).
 bool findRuntime(const std::string& arch, std::string& runtimeC,
                  std::string& runtimeDir) {
   std::vector<std::string> libnames;
@@ -900,72 +902,10 @@ bool findRuntime(const std::string& arch, std::string& runtimeC,
   return false;
 }
 
-// Stages emitted source to a temp file with the given extension.
-std::string stageSrc(const std::string& source, const char* ext, std::ostream& err) {
-  std::string p = tempPath("gen", ext);
-  std::ofstream f(p, std::ios::binary | std::ios::trunc);
-  if (!f) { err << "error: cannot write temp source '" << p << "'\n"; return ""; }
-  f << source;
-  f.flush();
-  if (const char* dbg = std::getenv("A_DEBUG_SRC"); dbg && *dbg) {
-    std::ofstream df(dbg, std::ios::binary | std::ios::trunc);
-    if (df) df << source;
-  }
-  return p;
-}
-// ---- LLVM backend -----------------------------------------------------------
-// The LLVM path lowers the checked AST straight to LLVM IR (.ll), then runs
-// the system LLVM toolchain: `opt` (skipped at -O0), `llc` to produce an
-// object file, and `clang` to link the object with the staged
-// libaruntime.a. Host targets only — there is no cross-compile path.
-
-// Locates an LLVM tool: A_LLVM_<NAME> env override first, then PATH
-// (unversioned and -18/-17/-16 suffixed variants). Returns "" when absent.
-std::string findLLVMTool(const char* envName,
-                         std::initializer_list<const char*> names) {
-  static std::unordered_map<std::string, std::string> cache;
-  std::string key = envName;
-  auto it = cache.find(key);
-  if (it != cache.end()) return it->second;
-  std::string found;
-  if (const char* e = std::getenv(envName); e && *e) {
-    found = e;
-  } else {
-    // Bundled toolchain first: tools shipped next to the `a` executable
-    // (release packages stage opt/llc/clang under llvm-tools/ or bin/)
-    // win over whatever happens to be on PATH.
-    const std::string self = run_cache::selfExePath();
-    if (!self.empty()) {
-      std::string dir = self;
-      auto pos = dir.find_last_of("/\\");
-      if (pos != std::string::npos) {
-        dir = dir.substr(0, pos);
-        for (const std::string& base :
-             {dir + "/llvm-tools", dir + "/bin", dir}) {
-          found = a::toolchain::findToolInDir(base, names);
-          if (!found.empty()) break;
-        }
-      }
-    }
-    if (found.empty()) found = a::toolchain::findToolOnPath(names);
-  }
-  cache.emplace(key, found);
-  return found;
-}
-// Maps PipelineConfig.optimizationLevel to an -O flag.
-std::string llvmOptFlag(int level) {
-  if (level <= 0) return "-O0";
-  if (level == 1) return "-O1";
-  if (level == 2) return "-O2";
-  return "-O3";
-}
-// opt -O<n> -S in.ll -o opt.ll  ->  llc -O<n> -filetype=obj opt.ll -o out.o
-//   ->  clang out.o libaruntime.a -o out -lm -lpthread [-ldl].
-
-// Locates the staged libaruntime.a for a resolved runtime dir. Mirrors the
-// probe order llvmBuild used inline: runtimeDir itself, its parents, then
-// the same dirs relative to the `a` executable (covers <bindir>/../astralib
-// install layouts and build/astralib in-tree).
+// Locates the staged libaruntime.a for a resolved runtime dir. Probes
+// runtimeDir itself, its parents, then the same dirs relative to the `a`
+// executable (covers <bindir>/../astralib install layouts and
+// build/astralib in-tree).
 std::string findRuntimeLib(const std::string& arch,
                            const std::string& runtimeDirArg) {
   std::string runtimeC, rtDirCheck;
@@ -998,129 +938,12 @@ std::string findRuntimeLib(const std::string& arch,
   return "";
 }
 
-// Direct-MLIR path: translate emitted .mlir (llvm dialect) to .ll for the
-// shared opt/llc/clang backend.
-std::string mlirToLl(const std::string& mlirPath, std::ostream& err) {
-  std::string tr = findLLVMTool("A_MLIR_TRANSLATE",
-      {"mlir-translate", "mlir-translate-18", "mlir-translate-17"});
-  if (tr.empty()) {
-    err << "error: mlir backend: no mlir-translate found (set A_MLIR_TRANSLATE)\n";
-    return "";
-  }
-  std::string ll = tempPath("ll");
-  if (runChild(tr, {"--mlir-to-llvmir", mlirPath, "-o", ll}) != 0) {
-    err << "error: mlir backend: mlir-translate --mlir-to-llvmir failed on '" << mlirPath << "'\n";
-    std::error_code ec; std::filesystem::remove(ll, ec);
-    return "";
-  }
-  return ll;
-}
-
-int llvmBuild(const std::string& arch, const std::string& llPath,
-              const std::string& outPath, int optimizationLevel,
-              std::ostream& err) {
-#ifdef _WIN32
-  (void)arch; (void)llPath; (void)outPath; (void)optimizationLevel;
-  err << "error: llvm backend is not supported on Windows yet\n";
-  return 1;
-#else
-  if (arch != hostArch()) {
-    err << "error: llvm backend is host-only; cross compile unsupported"
-        << " (target '" << arch << "' != host '" << hostArch() << "')\n";
-    return 1;
-  }
-  const int level = optimizationLevel < 0 ? 0
-                   : optimizationLevel > 3 ? 3 : optimizationLevel;
-  const std::string optFlag = llvmOptFlag(level);
-  std::string cc = findLLVMTool("A_LLVM_CC", kLLVMCCNames);
-  if (cc.empty()) {
-    err << "error: llvm backend: no clang driver found (set A_LLVM_CC)\n";
-    return 1;
-  }
-  std::string llc = findLLVMTool("A_LLVM_LLC", kLLVMLlcNames);
-  if (llc.empty()) {
-    err << "error: llvm backend: no llc found (set A_LLVM_LLC)\n";
-    return 1;
-  }
-  std::string cur = llPath;
-  std::string optPath, objPath;
-  std::error_code ec;
-  auto cleanup = [&]() {
-    if (!optPath.empty()) std::filesystem::remove(optPath, ec);
-    if (!objPath.empty()) std::filesystem::remove(objPath, ec);
-  };
-  // Stage 1: opt (skipped at -O0).
-  if (level > 0) {
-    std::string opt = findLLVMTool("A_LLVM_OPT", kLLVMOptNames);
-    if (opt.empty()) {
-      err << "error: llvm backend: no opt found (set A_LLVM_OPT)\n";
-      return 1;
-    }
-    optPath = tempPath("llvm", "x.ll");
-    // -mcpu=native makes opt's TTI/vectorizer see host features (AVX2/FMA);
-    // without it vectorization decisions use the baseline x86-64 model.
-    // Host-only is already enforced by llvmBuild's arch check.
-    if (runChild(opt, {optFlag, "-mcpu=native", "-S", cur, "-o", optPath}) != 0) {
-      err << "error: llvm backend: opt failed on '" << llPath << "'\n";
-      cleanup();
-      return 1;
-    }
-    cur = optPath;
-  }
-  // Stage 2: llc -> object file. -mcpu=native targets the host CPU (the
-  // backend is already host-only) so AVX2/FMA/BMI2 are available; without
-  // it llc emits baseline x86-64. -fp-contract=fast lets llc fuse
-  // mul+add into FMA — the same contraction clang applies to C by
-  // default; it does not affect NaN propagation.
-  objPath = tempPath("llvm", "x.o");
-  if (runChild(llc, {optFlag, "-mcpu=native", "-fp-contract=fast",
-                     "-filetype=obj", cur, "-o", objPath}) != 0) {
-    err << "error: llvm backend: llc failed\n";
-    cleanup();
-    return 1;
-  }
-  // Stage 3: link the object with the A runtime archive.
-  std::string runtimeC, runtimeDir;
-  if (!findRuntime(arch, runtimeC, runtimeDir)) {
-    err << "error: llvm backend: cannot locate A runtime (a_runtime.c)\n";
-    cleanup();
-    return 1;
-  }
-  const std::string rtLib = findRuntimeLib(arch, runtimeDir);
-  if (rtLib.empty()) {
-    err << "error: llvm backend: cannot locate libaruntime.a\n";
-    cleanup();
-    return 1;
-  }
-  // llc emits a non-PIC object; -no-pie keeps the link consistent with it.
-  std::vector<std::string> args =
-      a::toolchain::runtimeLinkArgs(objPath, rtLib, outPath);
-  // mold is dramatically faster than ld/lld for the final link; use it
-  // when present and retry with the default linker if it fails.
-  const bool tryMold = a::toolchain::moldAvailable();
-  if (tryMold) {
-    int rc = runChild(cc, a::toolchain::moldLinkArgs(args));
-    if (rc == 0) { cleanup(); return 0; }
-    // mold missing/broken: fall through to the default linker.
-  }
-  int rc = runChild(cc, args);
-  cleanup();
-  if (rc != 0) err << "error: llvm backend: clang link failed\n";
-  return rc == 0 ? 0 : 1;
-#endif
-}
-
 // ---- In-process MLIR backend (src/astra/mlir) ------------------------------
-// The in-process bridge is the DEFAULT on non-Windows hosts: parse the
-// emitted llvm-dialect text -> canonicalize/CSE -> translate to LLVM IR ->
-// LLVM opt pipeline -> TargetMachine -> .o, then the same clang link step.
-// Escape hatches back to the mlir-translate/opt/llc/clang subprocess chain:
-//   A_MLIR_NATIVE=0            (or =off/no/false)
-//   A_BACKEND=subprocess       (aliases: mlir-subprocess, llvm-subprocess, tools)
-// A_BACKEND=mlir-native (or =native) keeps the in-process path explicitly;
-// A_BACKEND=llvm is a driver-level legacy knob and does not affect this gate.
-// Builds without MLIR dev files (a_mlir_core stub) always take the subprocess
-// path regardless of env.
+// The single codegen path: parse the emitted `a`-dialect text ->
+// canonicalize/CSE -> lower to LLVM IR -> LLVM opt pipeline ->
+// TargetMachine -> .o, then `clang` links it against libaruntime.a. Windows
+// keeps the boxed ABI but still compiles in-process with the same MLIR
+// libraries, so nothing here is host-gated beyond the link driver.
 
 bool envFlagDisabled(const char* name) {
   const char* v = std::getenv(name);
@@ -1129,59 +952,15 @@ bool envFlagDisabled(const char* name) {
   return s == "0" || s == "off" || s == "no" || s == "false";
 }
 
-// True when a_mlir_core contributed its strong MLIR-backed definitions.
-bool mlirCoreLinked() { return A_WITH_MLIR_CORE != 0; }
-
-// A_MLIR_TYPED (default ON; =0/off/no/false disables): emit unboxed
-// i64/f64/i1 scalars for Sema-proven Int/Float/Bool bindings via the
-// `a`-dialect emitter (emitMLIRDialect) instead of the boxed llvm-dialect
-// emitter (emitMLIR). Only exact-semantics ops stay typed (bitwise i64,
-// comparisons, f64 arith); + - * << >> and unary - on ints keep the boxed
-// aval path because the runtime promotes int64 overflow to f64 and panics
-// on out-of-range shifts. Requires the in-process backend (the
-// mlir-translate subprocess path cannot consume `a`-dialect ops), so typed
-// mode also forces nativeMlirEnabled.
-bool typedMlirEnabled() {
-#ifdef _WIN32
-  return false;
-#else
-  if (!mlirCoreLinked()) return false;
-  return !envFlagDisabled("A_MLIR_TYPED");
-#endif
-}
-
-bool nativeMlirEnabled() {
-#ifdef _WIN32
-  return false;
-#else
-  if (!mlirCoreLinked()) return false;
-  if (envFlagDisabled("A_MLIR_NATIVE")) return false;
-  // A_MLIR_TYPED emits `a`-dialect ops that only the in-process lowering
-  // pipeline understands; the mlir-translate subprocess path cannot
-  // consume them, so typed mode forces the native backend.
-  if (typedMlirEnabled()) return true;
-  if (const char* v = std::getenv("A_BACKEND"); v && *v) {
-    const std::string s = lowerStr(v);
-    if (s == "subprocess" || s == "mlir-subprocess" ||
-        s == "llvm-subprocess" || s == "tools")
-      return false;
-    if (s == "mlir-native" || s == "native") return true;
-  }
-  return true;
-#endif
-}
-
-// Emits the checked graph to MLIR text. A_MLIR_TYPED=1 routes through the
-// `a`-dialect emitter (emitMLIRDialect); otherwise emitMLIR produces the
-// llvm-dialect text consumed by both backends. Returns false on failure.
+// Emits the checked graph to `a`-dialect MLIR text via the in-process
+// emitter. A_MLIR_DUMP=<path> writes the text out for inspection. Returns
+// false on failure.
 bool emitMlirText(CompiledModule& m, bool testMode,
                   const std::string* testFilter, std::string& mlirText,
                   std::ostream& err) {
   std::string llError;
-  const bool ok = typedMlirEnabled()
-      ? emitMLIRDialect(*m.graph, *m.sema, mlirText, llError, testMode,
-                        testFilter)
-      : emitMLIR(*m.graph, *m.sema, mlirText, llError, testMode, testFilter);
+  const bool ok = emitMLIRDialect(*m.graph, *m.sema, mlirText, llError,
+                                  testMode, testFilter);
   if (!ok) {
     err << "error: mlir backend: MLIR emission failed: " << llError << "\n";
     return false;
@@ -1230,13 +1009,11 @@ int nativeMlirBuild(const std::string& mlirText, const std::string& arch,
 // by a different compiler/MLIR, but NOT stale dependencies: the package does
 // not record dep mtimes, so re-run `a precompile` after changing ANY
 // imported module or the fast path will silently link the old code.
-// Requires the MLIR-backed a_mlir_core (stub builds fall through).
 
 bool ambcEnabled() {
 #ifdef _WIN32
   return false;
 #else
-  if (!mlirCoreLinked()) return false;
   return !envFlagDisabled("A_AMBC");
 #endif
 }
@@ -1394,101 +1171,43 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
     }
   }
   if (!rejectRemovedCodegen(err)) return kCErr;
-  // LLVM is the only native backend: a declined emission or a toolchain
-  // failure is a hard error — there is no asm fallback.
-  if (std::getenv("A_LLVM_DEBUG"))
-    err << "target arch=" << td->arch << " host=" << hostArch() << "\n";
-  {
-    std::string llSource;
-    const bool useNative = nativeMlirEnabled();
-    {
-      std::string llPath;
-      std::string runPath;
-      if (!emitMlirText(m, testMode, testFilter, llSource, err)) return kCErr;
-      if (useNative) {
-        // In-process path: mlir text -> canonicalize -> LLVM IR -> opt ->
-        // .o -> clang link. No intermediate .mlir/.ll files.
-        runPath = (keepBin && !keepBin->empty()) ? *keepBin : "";
-        if (runPath.empty() && cache.active) {
-          // On a cache miss compile to a temp name in the cache dir so the
-          // rename below is atomic and same-filesystem.
-          std::error_code ec;
-          std::string cdir =
-              std::filesystem::path(cache.file).parent_path().string();
-          std::filesystem::create_directories(cdir, ec);
-          runPath = cdir + "/tmp-" + std::to_string(::getpid()) + "-" +
-                    std::to_string(::rand());
-        }
-        if (runPath.empty()) runPath = tempPath("bin");
-        int nrc = nativeMlirBuild(llSource, td->arch, optimizationLevel,
-                                  runPath, err);
-        llSource.clear();
-        if (nrc != 0) {
-          std::error_code ec;
-          std::filesystem::remove(runPath, ec);
-          return kCErr;
-        }
-      } else {
-        std::string mlirPath = stageSrc(llSource, ".mlir", err);
-        if (mlirPath.empty()) return kCErr;
-        std::string llPath2 = mlirToLl(mlirPath, err);
-        std::error_code ec2; std::filesystem::remove(mlirPath, ec2);
-        if (llPath2.empty()) return kCErr;
-        llSource.clear();
-        llPath = llPath2;
-      }
-      if (std::getenv("A_LLVM_DEBUG"))
-        err << "llvm-emit: ok\n";
-      if (!useNative) {
-        if (llPath.empty()) return kCErr;
-      }
-      std::string tmpBin = tempPath("bin");
-      if (runPath.empty()) runPath = tmpBin;
-      // On a cache miss compile to a temp name in the cache dir so the rename
-      // below is atomic and same-filesystem.
-      if (cache.active && !useNative) {
-        std::error_code ec;
-        std::string cdir = std::filesystem::path(cache.file).parent_path().string();
-        std::filesystem::create_directories(cdir, ec);
-        runPath = cdir + "/tmp-" +
-                  std::to_string(::getpid()) + "-" + std::to_string(::rand());
-      }
-      int rc;
-      if (useNative) {
-        rc = 0;  // nativeMlirBuild already produced runPath
-      } else {
-        rc = llvmBuild(td->arch, llPath, runPath, optimizationLevel, err);
-      }
-      if (rc != 0 && std::getenv("A_LLVM_DEBUG"))
-        err << "llvm-cc failed; kept " << llPath << "\n";
-      else if (!useNative) {
-        // A_LLVM_KEEP_LL=1 keeps the staged .ll for inspection (opt/llc
-        // inputs) instead of deleting it after llvmBuild.
-        if (!std::getenv("A_LLVM_KEEP_LL")) {
-          std::error_code ec;
-          std::filesystem::remove(llPath, ec);
-        }
-      }
-      if (cache.active && rc == 0) {
-        std::error_code ec2;
-        std::filesystem::rename(runPath, cache.file, ec2);
-        if (!ec2) runPath = cache.file;
-      }
-      std::error_code ec;
-      if (rc != 0) {
-        std::filesystem::remove(runPath, ec);
-        return kCErr;
-      }
-      rc = runBinary(runPath);
-      // Delete only temp artifacts; a filled cache entry must stay.
-      if (cache.active && runPath == cache.file) {
-        // keep
-      } else if (!keepBin) {
-        std::filesystem::remove(runPath, ec);
-      }
-      return rc < 0 ? kCErr : rc;
-    }
+  // One codegen path: a declined emission or a backend failure is a hard
+  // error — there is no fallback chain.
+  std::string mlirText;
+  if (!emitMlirText(m, testMode, testFilter, mlirText, err)) return kCErr;
+  // In-process compile: `a`-dialect MLIR -> LLVM IR -> opt -> .o -> clang
+  // link. No intermediate .mlir/.ll files reach the filesystem.
+  std::string runPath = (keepBin && !keepBin->empty()) ? *keepBin : "";
+  if (runPath.empty() && cache.active) {
+    // On a cache miss compile to a temp name in the cache dir so the
+    // rename below is atomic and same-filesystem.
+    std::error_code ec;
+    std::string cdir = std::filesystem::path(cache.file).parent_path().string();
+    std::filesystem::create_directories(cdir, ec);
+    runPath = cdir + "/tmp-" + std::to_string(::getpid()) + "-" +
+              std::to_string(::rand());
   }
+  if (runPath.empty()) runPath = tempPath("bin");
+  int rc = nativeMlirBuild(mlirText, td->arch, optimizationLevel, runPath, err);
+  mlirText.clear();
+  std::error_code ec;
+  if (rc != 0) {
+    std::filesystem::remove(runPath, ec);
+    return kCErr;
+  }
+  if (cache.active) {
+    std::error_code ec2;
+    std::filesystem::rename(runPath, cache.file, ec2);
+    if (!ec2) runPath = cache.file;
+  }
+  rc = runBinary(runPath);
+  // Delete only temp artifacts; a filled cache entry must stay.
+  if (cache.active && runPath == cache.file) {
+    // keep
+  } else if (!keepBin) {
+    std::filesystem::remove(runPath, ec);
+  }
+  return rc < 0 ? kCErr : rc;
 }
 }
 
@@ -1729,67 +1448,49 @@ int buildPipeline(const std::string& path,const std::string& outputPath,const Pi
     }
   }
   DiagnosticSink sink; auto m=runFrontendPipeline(path,std::move(src),config,sink,err,err); if(!m.ok) return kCErr;
-  // `a build`: the LLVM backend is the only native backend and is
-  // host-only — a non-host target is a hard error.
+  // `a build`: one codegen path, host targets only — a non-host target is a
+  // hard error.
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return kCErr;
   if (!rejectRemovedCodegen(err)) return kCErr;
-  if (nativeMlirEnabled()) {
-    // In-process path: mlir text -> LLVM IR -> opt -> .o -> link.
-    std::string mlirText;
-    if (!emitMlirText(m, false, nullptr, mlirText, err)) return kCErr;
-    std::string objPath = tempPath("llvm", "x.o");
-    int nrc = nativeCompileMlirTextToObject(
-        mlirText, td.arch, config.optimizationLevel, objPath, err);
-    mlirText.clear();
-    if (nrc == 0) {
-      std::string runtimeC, runtimeDir;
-      if (!findRuntime(td.arch, runtimeC, runtimeDir)) {
-        err << "error: mlir backend: cannot locate A runtime (a_runtime.c)\n";
+  // In-process path: mlir text -> LLVM IR -> opt -> .o -> link.
+  std::string mlirText;
+  if (!emitMlirText(m, false, nullptr, mlirText, err)) return kCErr;
+  std::string objPath = tempPath("llvm", "x.o");
+  int nrc = nativeCompileMlirTextToObject(
+      mlirText, td.arch, config.optimizationLevel, objPath, err);
+  mlirText.clear();
+  if (nrc == 0) {
+    std::string runtimeC, runtimeDir;
+    if (!findRuntime(td.arch, runtimeC, runtimeDir)) {
+      err << "error: mlir backend: cannot locate A runtime (a_runtime.c)\n";
+      nrc = 1;
+    } else {
+      const std::string rtLib = findRuntimeLib(td.arch, runtimeDir);
+      if (rtLib.empty()) {
+        err << "error: mlir backend: cannot locate libaruntime.a\n";
         nrc = 1;
       } else {
-        const std::string rtLib = findRuntimeLib(td.arch, runtimeDir);
-        if (rtLib.empty()) {
-          err << "error: mlir backend: cannot locate libaruntime.a\n";
-          nrc = 1;
-        } else {
-          // Link to a sibling temp then rename so a failed link never
-          // leaves a partial binary at the requested output path.
-          const std::string tmpOut = tempPath("bin");
-          nrc = linkWithRuntime(objPath, tmpOut, rtLib, err);
-          if (nrc == 0) {
-            std::error_code ec;
-            std::filesystem::rename(tmpOut, outputPath, ec);
-            if (ec) {
-              err << "error: mlir backend: cannot move '" << tmpOut << "' to '"
-                  << outputPath << "': " << ec.message() << "\n";
-              std::filesystem::remove(tmpOut, ec);
-              nrc = 1;
-            }
+        // Link to a sibling temp then rename so a failed link never
+        // leaves a partial binary at the requested output path.
+        const std::string tmpOut = tempPath("bin");
+        nrc = linkWithRuntime(objPath, tmpOut, rtLib, err);
+        if (nrc == 0) {
+          std::error_code ec;
+          std::filesystem::rename(tmpOut, outputPath, ec);
+          if (ec) {
+            err << "error: mlir backend: cannot move '" << tmpOut << "' to '"
+                << outputPath << "': " << ec.message() << "\n";
+            std::filesystem::remove(tmpOut, ec);
+            nrc = 1;
           }
         }
       }
     }
-    std::error_code ec;
-    std::filesystem::remove(objPath, ec);
-    if (nrc != 0) return kCErr;
-    return 0;
   }
-  std::string llSource;
-  if (!emitMlirText(m, false, nullptr, llSource, err)) return kCErr;
-  std::string mlirPath = stageSrc(llSource, ".mlir", err);
-  if (mlirPath.empty()) return kCErr;
-  const std::string llPath = mlirToLl(mlirPath, err);
-  std::error_code ec2; std::filesystem::remove(mlirPath, ec2);
-  if (llPath.empty()) return kCErr;
-  int rc = llvmBuild(td.arch, llPath, outputPath,
-                     config.optimizationLevel, err);
   std::error_code ec;
-  if (!std::getenv("A_LLVM_KEEP_LL")) std::filesystem::remove(llPath, ec);
-  if (rc != 0) {
-    std::filesystem::remove(outputPath, ec);
-    return kCErr;
-  }
+  std::filesystem::remove(objPath, ec);
+  if (nrc != 0) return kCErr;
   return 0;
 }
 int replEval(const std::string& source,const PipelineConfig& config,std::istream& in,std::ostream& out,std::ostream& err){
@@ -1875,10 +1576,6 @@ bool parseTestSummary(const std::string& s, int& passed, int& failed){
   } catch(...) { return false; }
 }
 } // namespace
-
-// Public wrapper for the anonymous-namespace typedMlirEnabled() so the
-// .ambc precompile path (a_mlir_core) can pick the matching emitter.
-bool mlirTypedEmissionEnabled() { return typedMlirEnabled(); }
 
 // Public wrapper for the anonymous-namespace codegenFingerprint() so
 // a_mlir_core (package.cpp) can stamp .ambc packages with the same key
@@ -1987,55 +1684,4 @@ int testPath(const std::string& path, const PipelineConfig& config, std::istream
   return (totalFailed==0 && fileErrors==0) ? kOk : kCErr;
 }
 
-// ---- In-process MLIR backend fallbacks -------------------------------------
-// When MLIR dev files were absent at configure time, a_mlir_core is not
-// linked (or contributes only the CLI stubs), so these weak definitions
-// provide the symbols the native/ambc call sites reference. The strong
-// definitions in src/astra/mlir/{native,codegen,ambc,ambc_modules}.cpp
-// always win when present; mlirCoreLinked() keeps these stubs unreachable
-// in normal flows (they remain as a link-time safety net).
-#if !A_WITH_MLIR_CORE  /* fallbacks for builds without MLIR dev files */
-int nativeCompileMlirTextToObject(
-    const std::string& mlirText, const std::string& arch, int optLevel,
-    const std::string& objPath, std::ostream& err) {
-  (void)mlirText; (void)arch; (void)optLevel; (void)objPath;
-  err << "error: mlir backend: in-process MLIR backend unavailable "
-         "(built without MLIR dev files); set A_MLIR_NATIVE=0 to use the "
-         "subprocess toolchain\n";
-  return 1;
-}
-
-int ambcCompileToObject(
-    const std::string& ambcPath, const std::string& arch, int optLevel,
-    const std::string& objPath, std::ostream& err) {
-  (void)ambcPath; (void)arch; (void)optLevel; (void)objPath;
-  err << "error: ambc backend: in-process MLIR backend unavailable "
-         "(built without MLIR dev files); set A_AMBC=0 to disable the "
-         "precompiled-package fast path\n";
-  return 1;
-}
-
-int ambcModulesCompileToObject(
-    const std::string& pkgDir, const std::string& arch, int optLevel,
-    const std::string& objPath, const std::string& entryBodyMlir,
-    bool testMode, std::ostream& err, const std::string& testFilter) {
-  (void)pkgDir; (void)arch; (void)optLevel; (void)objPath;
-  (void)entryBodyMlir; (void)testMode; (void)testFilter;
-  err << "error: ambc backend: in-process MLIR backend unavailable "
-         "(built without MLIR dev files); set A_AMBC=0 to disable the "
-         "precompiled-package fast path\n";
-  return 1;
-}
-
-int linkWithRuntime(const std::string& objPath,
-                                          const std::string& outputPath,
-                                          const std::string& runtimeLib,
-                                          std::ostream& err) {
-  (void)objPath; (void)outputPath; (void)runtimeLib;
-  err << "error: mlir backend: in-process MLIR backend unavailable "
-         "(built without MLIR dev files); set A_MLIR_NATIVE=0 to use the "
-         "subprocess toolchain\n";
-  return 1;
-}
-#endif /* !A_WITH_MLIR_CORE */
 }

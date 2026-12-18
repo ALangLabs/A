@@ -1,9 +1,9 @@
 #pragma once
 // v2 pipeline for A. The C++ frontend (lex/parse/sema/ownership) provides
 // `check`, `fmt`, `doc`; execution and native builds lower the checked AST
-// to `a`-dialect MLIR (frontend/mlir/), compile it with the LLVM backend
-// (in-process MLIR passes, or opt/llc/clang when A_MLIR_NATIVE=0), and link
-// the object against the prebuilt libaruntime.a.
+// to `a`-dialect MLIR (frontend/mlir/), compile it with the in-process MLIR
+// backend (src/astra/mlir), and link the object against the prebuilt
+// libaruntime.a.
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -38,15 +38,10 @@ int testPipeline(const std::string& path, const PipelineConfig& config, std::ist
 // `a test` on a file, directory, or (empty path) the current directory:
 // discovers test files recursively and runs them, aggregating results.
 int testPath(const std::string& path, const PipelineConfig& config, std::istream& in, std::ostream& out, std::ostream& err);
-// True when A_MLIR_TYPED selects the `a`-dialect emitter for MLIR text
-// emission (default on non-Windows). The .ambc precompile path
-// (src/astra/mlir/package.cpp) uses this to pick emitMLIRDialect /
-// emitModuleMLIRDialect / the entry-body dialect variants over the boxed
-// llvm-dialect emitters so precompiled packages match `a run`/`a build`.
-bool mlirTypedEmissionEnabled();
-// Fingerprint of compiler binary + codegen env knobs; `a precompile`
-// records it in ambc.meta/.srcs and ambcFastBuild rejects packages whose
-// recorded key no longer matches (compiler rebuilt, A_BACKEND changed, ...).
+// Fingerprint of compiler binary + codegen env knobs + link driver;
+// `a precompile` records it in ambc.meta/.srcs and ambcFastBuild rejects
+// packages whose recorded key no longer matches (compiler rebuilt, a codegen
+// knob changed, ...).
 std::string codegenFingerprint();
 int buildPipeline(const std::string& path, const std::string& outputPath, const PipelineConfig& config, std::ostream& err);
 

@@ -1,6 +1,10 @@
 # Typed values in the `a` MLIR dialect (phase 2 design)
 
-Status: design spec, implementation-ready. Phase 1 (boxed `!a.aval` semantics,
+Status: design spec, implemented (M1+M2 shipped; typed emission is the only
+mode). Line refs below of the form `mlir_emit.cpp:<n>` point at the boxed
+llvm-dialect emitter that was deleted in the single-codegen-path cleanup —
+the same aval encodings and runtime calls live in `mlir_emit_ad.cpp` and
+`src/astra/mlir/passes/ALowerToLLVM.cpp`. Phase 1 (boxed `!a.aval` semantics,
 see `docs/mlir-architecture.md`) is in place: the `a` dialect exists under
 `src/astra/mlir/` (`include/A/{ADialect,ATypes,AOps}.td`, `dialect/*.cpp`,
 `passes/ALowerToLLVM.cpp`, `pipeline.cpp`). This document specifies how Sema's
@@ -201,7 +205,7 @@ Once scalars are unboxed (`i64`/`f64`/`i1`/`vector` instead of tagged aval):
 | `vector` dialect lowering | `vector<T,N>` -> `vector<NxT>` | High for `simd`/`vector` code (stdlib kernels use it); native `<N x ty>` was already promised by types.hpp:45. |
 | `ub` (undefined-behavior) checks opt-out | unboxed `a.from_aval` is unchecked | N/A - correctness relies on Sema, same as today. |
 
-Emitter inventory driving the estimate (`mlir_emit.cpp`): `emitBinOp`
+Emitter inventory driving the estimate (`mlir_emit_ad.cpp`): `emitBinOp`
 (~50 lines, all ops -> `a_*_slow`), `evalExpr` literal paths already compute
 `avalIntEncode` inline for small ints, `a_getitem`/`a_setitem`/
 `a_getattr`/`a_setattr` for all indexing/fields, `a_bi_call` for builtins,
@@ -210,16 +214,15 @@ op count in real code; struct field access is second.
 
 ## 6. Migration path (each step independently shippable)
 
-Typed emission is the default on non-Windows (`A_MLIR_TYPED=0` selects
-the boxed llvm-dialect emitter `emitMLIR`; the subprocess path via
-`A_MLIR_NATIVE=0`/`A_BACKEND=subprocess` cannot consume `a`-dialect ops,
-so typed mode forces the in-process backend). `emitMLIR` text path and
-llvm fallback stay intact.
+Typed emission is unconditional: the boxed llvm-dialect emitter
+(`emitMLIR`), its `A_MLIR_TYPED` selector, and the subprocess fallback have
+been removed, so `emitMLIRDialect` is the only emitter and the in-process
+backend the only codegen path.
 
 - **M1 - Scalar unboxing at expr level.** Add `mlirTypeOf(TypePtr)` mapper
   (Int/Float/Bool/Char/Vector -> native; rest -> `!a.aval`). In the `a`-dialect
-  emitter (new, in-process - the `src/astra/mlir` dialect, not the text
-  `mlir_emit.cpp`), emit `iN`/`fN`/`i1` values for `Expr::inferredType`
+  emitter (`src/astra/mlir` dialect + `mlir_emit_ad.cpp`), emit `iN`/`fN`/`i1`
+  values for `Expr::inferredType`
   scalars; binary/unary ops on two unboxed scalars emit `arith.*` ops
   directly; any operand/result crossing an aval boundary gets `a.to_aval` /
   `a.from_aval`. `a.func` `function.type` uses mapped types; `ALowerToLLVM`

@@ -1,9 +1,8 @@
 #pragma once
-// In-process MLIR -> LLVM IR -> object backend (Mojo ObjectCompiler analog).
-// Replaces the mlir-translate/opt/llc subprocess chain: translates the llvm
-// dialect module to an LLVM IR module, runs the LLVM opt pipeline in-process,
-// and emits the object via a TargetMachine MC stream. See
-// docs/mlir-architecture.md.
+// In-process MLIR -> LLVM IR -> object backend (Mojo ObjectCompiler analog):
+// translates the MLIR module to an LLVM IR module, runs the LLVM opt pipeline
+// in-process, and emits the object via a TargetMachine MC stream. This is the
+// only codegen path. See docs/mlir-architecture.md.
 //
 // Requires MLIR 18 / LLVM 18 dev files. Callers should invoke initMLIR() and
 // initLLVM() once before use (both are idempotent and safe to call early).

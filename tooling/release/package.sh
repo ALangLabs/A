@@ -44,11 +44,13 @@ for lib in "$BUILD_DIR"/astralib; do
   [ -d "$lib" ] && cp -R "$lib" "$root/"
 done
 
-# LLVM toolchain: the `a` binary discovers opt/llc/clang/mlir-translate under
-# <exe>/llvm-tools/ before PATH (see findLLVMTool/findClangDriver), so release
-# bundles ship the tools that were used to build — no system LLVM required on
-# the target machine. A tool is only bundled when it actually executes:
-# distro clangs are often symlinks into versioned installs whose shared libs
+# Link driver: the in-process MLIR backend turns A into an object file, so
+# the only external tool left is the compiler driver that links that object
+# against astralib/libaruntime.a. `a` discovers it under <exe>/llvm-tools/
+# before PATH (see findClangDrivers in src/astra/mlir/codegen.cpp), so the
+# release ships the driver it was built with — no system LLVM needed on the
+# target machine. It is only bundled when it actually executes: distro clangs
+# are often symlinks into versioned installs whose shared libs
 # (libclang-cpp, libLLVM) do not travel with a bare binary copy.
 llvm_dir="$root/bin/llvm-tools"
 mkdir -p "$llvm_dir"
@@ -68,7 +70,7 @@ pick_tool() {
 # A bare binary copy is not always relocatable (distro clangs need
 # libclang-cpp/libLLVM .so's, Homebrew clangs need ../lib dylibs). The driver
 # probes llvm-tools/ before PATH, so a bundled tool that cannot execute would
-# shadow a working system compiler — verify the copy and drop it if broken.
+# shadow a working system compiler -- verify the copy and drop it if broken.
 bundle_tool() {
   local tool="$1" src="$2" dest="$llvm_dir/$1"
   case "$src" in *.exe) dest="$dest.exe" ;; esac
@@ -80,15 +82,12 @@ bundle_tool() {
   fi
 }
 for spec in \
-    "opt|A_LLVM_OPT|opt opt-18 opt-17 opt-16 opt-15" \
-    "llc|A_LLVM_LLC|llc llc-18 llc-17 llc-16 llc-15" \
-    "clang|A_LLVM_CC|clang clang-18 clang-17 clang-16 clang-15 clang++ clang++-18 clang++-17" \
-    "mlir-translate|A_MLIR_TRANSLATE|mlir-translate mlir-translate-18 mlir-translate-17"; do
+    "clang|A_LLVM_CC|clang clang-18 clang-17 clang-16 clang-15 clang++ clang++-18 clang++-17"; do
   tool="${spec%%|*}"
   rest="${spec#*|}"
   env_name="${rest%%|*}"
   names="${rest#*|}"
-  # Honour the same env overrides the driver does (A_LLVM_OPT etc.).
+  # Honour the same env override the driver does (A_LLVM_CC).
   override="$(printenv "$env_name" 2>/dev/null || true)"
   if [ -n "$override" ] && "$override" --version >/dev/null 2>&1; then
     bundle_tool "$tool" "$override" && continue

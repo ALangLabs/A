@@ -20,10 +20,12 @@ compiles A straight to native machine code.
 ## ✨ Features
 
 - **Native compilation, no runtime VM** — `a build` lowers A to machine code
-  and links a real executable. x86-64 SysV (Linux, macOS) lowers through MLIR's
-  llvm dialect (`frontend/mlir/`, the default `mlir-direct` backend) to LLVM IR
-  and compiles via `opt`/`llc`/`clang` (host targets; cross-compile is not yet
-  supported). A declined construct is a hard error — there is no fallback.
+  and links a real executable. The frontend emits `a`-dialect MLIR
+  (`frontend/mlir/`), which the in-process MLIR backend lowers to LLVM IR,
+  optimizes and hands to LLVM's `TargetMachine`, then `clang` links against
+  `libaruntime.a` (host targets; cross-compile is not supported, and MLIR/LLVM
+  dev files are required to build). A declined construct is a hard error —
+  there is no fallback path.
 - **Multi-target builds** — `a build --target <arch>` accepts the host
   arch/os only today; the LLVM backend cannot cross-compile (see
   *Targets* below).
@@ -157,7 +159,7 @@ closures/lambdas, comprehensions, `match` expressions, `?` optionals and
 ```mermaid
 flowchart LR
     src[".astra source"] --> fe["C++ frontend<br/>lex · parse · resolve · sema<br/>ownership · codegen"]
-    fe --> mlir["MLIR (llvm dialect)<br/>in-process backend (default)"]
+    fe --> mlir["MLIR (`a` dialect)<br/>in-process backend"]
     mlir --> ll["LLVM IR<br/>(in-process opt + TargetMachine)"]
     ll --> tools[".o -> clang link<br/>+ libaruntime.a"]
     rt["A runtime (C)<br/>aval values · collections · builtins"] --> tools
@@ -167,22 +169,20 @@ flowchart LR
 
 - **`src/astra/frontend/`** — the C++20 frontend (`namespace a`): lexer,
   parser, AST, diagnostics, module loader, `Sema` type checker, ownership
-  analysis, and the native code emitters
-  (`emitMLIR` -> MLIR llvm dialect, compiled **in-process** by default:
-  parse -> LLVM IR -> `llvm::PassBuilder` opt -> `TargetMachine` -> `.o`
-  -> `clang` link with `libaruntime.a`, host targets only; the
-  `mlir-translate`/`opt`/`llc`/`clang` subprocess chain remains via
-  `A_BACKEND=subprocess` or `A_MLIR_NATIVE=0`; a sibling `.ambc`
-  precompiled package (`a precompile`) is consumed automatically on
-  non-Windows, `A_AMBC=0` disables — re-run `a precompile` after
-  changing any imported module since packages don't track deps;
-  `cmake/aruntime.cmake` stages `src/astra/runtime/*.c` into
-  `build/astralib/libaruntime.a`, which every compiled program links).
-- **`src/astra/mlir/`** *(in progress)* — the Mojo/KGEN-style in-process
-  MLIR backend: the `a` dialect, lowering passes, `.ambc` bytecode
-  packaging (`a precompile`, `A_AMBC=1`), and an opt-in in-process
-  LLVM bridge (`A_MLIR_NATIVE=1` / `A_BACKEND=mlir-native`) that replaces
-  the `mlir-translate`/`opt`/`llc` subprocess chain. Debug entry point:
+  analysis, and the native code emitter (`emitMLIRDialect` -> `a`-dialect
+  MLIR, compiled **in-process**: parse -> LLVM IR -> `llvm::PassBuilder`
+  opt -> `TargetMachine` -> `.o` -> `clang` link with `libaruntime.a`,
+  host targets only; there is one codegen path, and MLIR/LLVM dev files
+  are a hard build requirement. A sibling `.ambc` precompiled package
+  (`a precompile`) is consumed automatically on non-Windows, `A_AMBC=0`
+  disables — re-run `a precompile` after changing any imported module
+  since packages don't track deps; `cmake/aruntime.cmake` stages
+  `src/astra/runtime/*.c` into `build/astralib/libaruntime.a`, which every
+  compiled program links).
+- **`src/astra/mlir/`** — the Mojo/KGEN-style in-process MLIR backend: the
+  `a` dialect, lowering passes, the LLVM bridge (`llvm::PassBuilder` ->
+  `TargetMachine` -> `.o`), and `.ambc` bytecode packaging (`a precompile`,
+  `A_AMBC=0` disables). Debug entry point:
   `a mlir-opt <file.mlir|file.ambc>`; golden tests in `tests/mlir/`.
   See `docs/mlir-architecture.md`.
 - **`src/astra/runtime/`** — the C runtime every A program links:
@@ -217,8 +217,8 @@ POSIX-only pieces like `terminal` raw mode degrade gracefully.
 
 The staged runtime (`build/astralib/` in-tree, `<prefix>/astralib/` when
 installed) contains copies of `src/astra/runtime/*` plus the
-prebuilt `libaruntime.a` that `llvmBuild` links via `clang`; LLVM tools
-are located via `A_LLVM_OPT`/`A_LLVM_LLC`/`A_LLVM_CC` or PATH.
+prebuilt `libaruntime.a` that the backend links via `clang` (the driver is
+found via `A_LLVM_CC` or PATH; `clang`, `cc`, or `gcc` all work).
 
 ## 📚 Documentation
 

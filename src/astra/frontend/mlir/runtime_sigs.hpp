@@ -1,9 +1,9 @@
 #pragma once
 // Shared table of `a_*` runtime function signatures in compact
-// "(args) -> ret" form. Single source of truth for the MLIR emitters
-// (mlir_emit.cpp declares them as llvm.func; ambc_modules.cpp synthesizes
-// the same decls when merging per-module .ambc packages) — keep in sync
-// with the runtime exports in src/astra/runtime/.
+// "(args) -> ret" form. Single source of truth for the MLIR path
+// (mlir_emit_ad.cpp declares them as llvm.func; ambc_modules.cpp
+// synthesizes the same decls when merging per-module .ambc packages) — keep
+// in sync with the runtime exports in src/astra/runtime/.
 #include <string>
 #include <utility>
 
