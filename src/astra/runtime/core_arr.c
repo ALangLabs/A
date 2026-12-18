@@ -93,7 +93,7 @@ static void arr_to_packed(AArr *a) {
    tuples/sets, already-packed arrays, and arrays marked NOMIX. */
 void arr_try_pack(AArr *a) {
     if (a->h.type != T_LIST || arr_packed(a) || arr_boolb(a) ||
-        (a->flags & ARR_F_NOMIX))
+        (a->flags & ARR_F_NOMIX) || (a->flags & ARR_F_HAS_VIEW))
         return;
     for (uint64_t i = 0; i < a->h.len; ++i)
         if (!is_int_val(a->items[i])) {
@@ -244,7 +244,8 @@ void arr_push_int(AArr *a, aval v) {
         a->iitems[a->h.len++] = int_val_full(v);
         return;
     }
-    if (a->h.type == T_LIST && !(a->flags & ARR_F_NOMIX)) {
+    if (a->h.type == T_LIST && !(a->flags & ARR_F_NOMIX) &&
+        !(a->flags & ARR_F_HAS_VIEW)) {
         int all_int = 1;
         for (uint64_t i = 0; i < a->h.len; ++i)
             if (!is_int_val(a->items[i])) { all_int = 0; break; }

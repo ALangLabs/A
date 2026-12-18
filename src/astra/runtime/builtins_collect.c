@@ -285,6 +285,11 @@ aval bi_list(uint64_t n, aval *argv) {
     AObj *o = obj_of(argv[0]);
     if (o && (o->type == T_LIST || o->type == T_TUPLE || o->type == T_SET)) {
         AArr *a = (AArr *)o;
+        /* Densify an all-integer list first so the copy below keeps packed
+           i64 storage and sorts with sort_ints (radix/insertion hybrid)
+           instead of the generic aval comparator: s.append loop builds are
+           the common way lists of numbers reach sorted(). */
+        if (o->type == T_LIST) arr_try_pack(a);
         AArr *out = (AArr *)xmalloc(sizeof(AArr));
         out->h.type = T_LIST;
         out->h.len = a->h.len;

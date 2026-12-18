@@ -18,9 +18,33 @@ ctest --test-dir build --output-on-failure
 ```
 Or one-shot: `tooling/build/build.sh` (add `--lto` for faster binaries / slower builds). Targeted: `cmake --build build -j$(nproc) --target a` (or `a-lsp`). Build outputs live at the build root; LTO off by default (fastest build). Do NOT use `-DCMAKE_UNITY_BUILD=ON` — it breaks the `run-cache` test.
 
+## Testing: run what your change can affect, not the whole tree
+
+**Default rule: while iterating, run the narrowest check that covers your edit.
+Never run the full `ctest` suite for a one-file change, and never run the golden
+suites unfiltered unless you touched the compiler's shared front end or you are
+handing off / CI is running.**
+
+| You changed | Run this |
+| --- | --- |
+| one runtime module (`src/astra/runtime/*.c`) | `tests/integration/run_tests.sh build/a <feature>` for the matching cases (e.g. `ownership`, `dict`, `str`, `json`, `sort`), plus `ctest -R tooling-tests` if a tooling unit covers it |
+| one emitter/lowering file (`src/astra/frontend/mlir/*`) | `tests/mlir/run_tests.sh build/a <case-substr>`, then `tests/integration/run_tests.sh build/a <feature>` |
+| sema / parser / name resolution | `tests/integration/run_tests.sh build/a <feature>` (e.g. `generics`, `match`, `borrow`) |
+| LSP (`tools/lsp/`, `builtin_docs*`) | `python3 tools/lsp/smoke_test.py build/a-lsp` |
+| `apm/` | `./build/a run apm/selftest.astra`, then `python3 tools/lsp/apm_smoke_test.py build/a-lsp` |
+| `docs/`, comments, examples only | nothing; run the one example you touched (`./build/a run examples/<dir>/<file>.astra`) |
+| compiler-wide change (Sema types, ABI, runtime structs) | full `ctest --test-dir build -j$(nproc)` — this is the only case that warrants it |
+
+Both golden runners take a case-name substring as their second argument (or
+`A_TEST_FILTER` in the environment), e.g.
+`tests/integration/run_tests.sh build/a ownership` runs just those cases, and
+`tests/mlir/run_tests.sh build/a canonicalize` runs just those. They already
+parallelize across cores (`A_TEST_JOBS` overrides, `A_TEST_JOBS=1` for serial).
+`ctest` defaults to serial: pass `-j$(nproc)` (`CTEST_PARALLEL_LEVEL` also works).
+
 Useful targeted checks:
-- Integration/golden suite only: `tests/integration/run_tests.sh build/a` (cases in `tests/integration/cases/`: `*.astra` plus optional `.out/.in/.err/.exit/.flags`; `.flags` with `check` runs `a check`).
-- MLIR golden suite only: `tests/mlir/run_tests.sh build/a` (cases in `tests/mlir/cases/`: `*.mlir`/`*.ambc` plus optional `.args/.out/.err/.exit/.skip/.normalize.sed`).
+- Integration/golden suite: `tests/integration/run_tests.sh build/a [name-filter]` (cases in `tests/integration/cases/`: `*.astra` plus optional `.out/.in/.err/.exit/.flags`; `.flags` with `check` runs `a check`). Runs one case per process, in parallel.
+- MLIR golden suite: `tests/mlir/run_tests.sh build/a [name-filter]` (cases in `tests/mlir/cases/`: `*.mlir`/`*.ambc` plus optional `.args/.out/.err/.exit/.skip/.normalize.sed`).
 - CTest targets defined in `tests/CMakeLists.txt`: `language-suite`, `mlir-tests`, `tooling-tests`, `tooling-cli`, `language-server-smoke`, and `language-server-apm-smoke` when Python 3 is available.
 - LSP smoke test directly: `python3 tools/lsp/smoke_test.py build/a-lsp`.
 - Examples sanity: `for f in examples/*/*.astra; do ./build/a run "$f" >/dev/null || echo "FAIL $f"; done` (pick specific categories when faster).

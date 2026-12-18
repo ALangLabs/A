@@ -41,7 +41,7 @@ fn bisect_left(xs, x, lo = 0, hi = -1):
     n = len(xs)
     (l, h) = _clamp_bounds(n, lo, hi)
     while l < h:
-        mid = l + (h - l) / 2
+        mid = l + (h - l) // 2
         if xs[mid] < x:
             l = mid + 1
         else:
@@ -56,7 +56,7 @@ fn bisect_right(xs, x, lo = 0, hi = -1):
     n = len(xs)
     (l, h) = _clamp_bounds(n, lo, hi)
     while l < h:
-        mid = l + (h - l) / 2
+        mid = l + (h - l) // 2
         if x < xs[mid]:
             h = mid
         else:

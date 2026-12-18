@@ -11,7 +11,10 @@
 #   <path>/<name>.in                    stdin fed to the program
 #   <path>/<name>.flags                 command/flags, e.g. "check" or "test"
 #
-# Usage: tests/integration/run_tests.sh [path-to-a-binary]
+# Usage: tests/integration/run_tests.sh [path-to-a-binary] [name-filter]
+#   name-filter (or A_TEST_FILTER) keeps only cases whose "dir/name" contains
+#   the substring — use it to run just the cases your change can affect
+#   instead of the whole suite.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,6 +39,19 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Cases are independent (each runs inside its own directory, and none writes a
+# fixed shared path), so they run concurrently: the suite is dominated by
+# compile time, and this is a ~1s-per-case workload. Set A_TEST_JOBS=1 for
+# serial output, or A_TEST_JOBS=<n> to pin the worker count.
+if [[ -z "${A_TEST_JOBS:-}" ]]; then
+  A_TEST_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1)"
+fi
+[[ "$A_TEST_JOBS" =~ ^[0-9]+$ ]] || A_TEST_JOBS=1
+[[ "$A_TEST_JOBS" -lt 1 ]] && A_TEST_JOBS=1
+REPORT_DIR="$TMP_DIR/report"
+mkdir -p "$REPORT_DIR"
+CASE_LIST="$TMP_DIR/cases.txt"
+
 passed=0
 failed=0
 
@@ -48,6 +64,9 @@ run_case() {
   base="$(basename "$source" .astra)"
   name="${case_dir#$CASES_DIR/}/$base"
   name="${name#./}"
+  local slug="${name//\//__}"
+  REPORT_FILE="$REPORT_DIR/$slug.log"
+  : > "$REPORT_FILE"
   stdout_file="$TMP_DIR/${name//\//__}.stdout"
   stderr_file="$TMP_DIR/${name//\//__}.stderr"
   expected="$case_dir/$base.out"
@@ -77,15 +96,15 @@ run_case() {
 
   local ok=1
   if [[ "$actual_exit" -ne "$expected_exit" ]]; then
-    echo "FAIL $name"
-    echo "  - exit code: expected $expected_exit, got $actual_exit"
+    echo "FAIL $name" >>"$REPORT_FILE"
+    echo "  - exit code: expected $expected_exit, got $actual_exit" >>"$REPORT_FILE"
     ok=0
   fi
   if [[ -f "$expected" ]]; then
     if ! diff -u "$expected" "$stdout_file" >/dev/null; then
-      [[ "$ok" -eq 1 ]] && echo "FAIL $name"
-      echo "  - stdout mismatch"
-      diff -u "$expected" "$stdout_file" | sed 's/^/  /' || true
+      [[ "$ok" -eq 1 ]] && echo "FAIL $name" >>"$REPORT_FILE"
+      echo "  - stdout mismatch" >>"$REPORT_FILE"
+      { diff -u "$expected" "$stdout_file" | sed 's/^/  /' || true; } >>"$REPORT_FILE"
       ok=0
     fi
   fi
@@ -93,28 +112,53 @@ run_case() {
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ -z "$line" ]] && continue
       if ! grep -Fq -- "$line" "$stderr_file"; then
-        [[ "$ok" -eq 1 ]] && echo "FAIL $name"
-        echo "  - missing expected stderr: $line"
+        [[ "$ok" -eq 1 ]] && echo "FAIL $name" >>"$REPORT_FILE"
+        echo "  - missing expected stderr: $line" >>"$REPORT_FILE"
         ok=0
       fi
     done < "$expected_err"
   fi
 
   if [[ "$ok" -eq 1 ]]; then
-    passed=$((passed + 1))
-  else
-    if [[ -s "$stderr_file" ]]; then
-      echo "  stderr|"
-      sed 's/^/  /' "$stderr_file"
-    fi
-    failed=$((failed + 1))
+    :
+  elif [[ -s "$stderr_file" ]]; then
+    echo "  stderr|" >>"$REPORT_FILE"
+    sed 's/^/  /' "$stderr_file" >>"$REPORT_FILE"
   fi
+  echo "$ok" > "$REPORT_DIR/$slug.status"
 }
 
 # Discover every case, excluding library fixtures in `lib/` directories.
+CASE_FILTER="${2:-${A_TEST_FILTER:-}}"
+find "$CASES_DIR" -name '*.astra' -not -path '*/lib/*' | sort |
+  { if [[ -n "$CASE_FILTER" ]]; then grep -F -- "$CASE_FILTER" || true; else cat; fi; } > "$CASE_LIST"
+if [[ ! -s "$CASE_LIST" ]]; then
+  echo "error: no case matches filter '$CASE_FILTER'" >&2
+  exit 1
+fi
+export -f run_case
+export A_BIN CASES_DIR TMP_DIR REPORT_DIR
+xargs -r -P "$A_TEST_JOBS" -d '\n' -I{} bash -c 'run_case "$@"' _ {} < "$CASE_LIST"
+
+# Print the per-case reports in discovery order, then tot up. Doing this after
+# the workers finish keeps the output identical to the serial run's.
 while IFS= read -r source; do
-  run_case "$source"
-done < <(find "$CASES_DIR" -name '*.astra' -not -path '*/lib/*' | sort)
+  case_dir="$(dirname "$source")"
+  base="$(basename "$source" .astra)"
+  name="${case_dir#$CASES_DIR/}/$base"
+  name="${name#./}"
+  slug="${name//\//__}"
+  [[ -s "$REPORT_DIR/$slug.log" ]] && cat "$REPORT_DIR/$slug.log"
+  case "$(cat "$REPORT_DIR/$slug.status" 2>/dev/null || echo 0)" in
+    1) passed=$((passed + 1)) ;;
+    *)
+      failed=$((failed + 1))
+      # A recorded failure already printed its report above; only flag a case
+      # whose worker died without writing a verdict.
+      [[ -f "$REPORT_DIR/$slug.status" ]] || echo "FAIL $name (no result recorded)"
+      ;;
+  esac
+done < "$CASE_LIST"
 
 echo
 echo "passed: $passed, failed: $failed"

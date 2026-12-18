@@ -575,3 +575,5 @@ fn main():
             else:
                 fail("unknown command '" + cmd + "' (try `apm help`)")
     return None
+
+main()

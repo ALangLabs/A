@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -60,6 +61,7 @@ class MlirEmitter {
     (void)sema_;
     error_ = &error;
     collectTopLevel();
+    resolveInheritance();
     emitModuleOpen();
     emitDecls();
     emitGlobals();
@@ -92,6 +94,7 @@ class MlirEmitter {
     emitOnlyModule_ = moduleId;
     error_ = &error;
     collectTopLevel();
+    resolveInheritance();
     emitModuleOpen();
     resolveImpls();
     emitGlobals();
@@ -123,6 +126,7 @@ class MlirEmitter {
   std::ostringstream body_;  // llvm.func definitions (outside module? no—inside)
   std::ostringstream fn_;    // current function body
   std::ostringstream fnAllocs_;  // hoisted entry-block allocas
+  std::unordered_set<const Stmt*> redeclLets_;  // redeclared top-level `x: T = v`
   std::string curFnName_, curFnFile_;
   int curFnLine_ = 0;
 
@@ -178,6 +182,7 @@ class MlirEmitter {
     std::string displayName;
     std::string ctorCname;
     int moduleId = -1;
+    std::string baseName;  // `class C(Base)`; empty when no base class
     std::vector<std::string> fieldNames;
     std::vector<std::pair<std::string, std::string>> methods;  // name -> cname
   };
@@ -591,9 +596,19 @@ class MlirEmitter {
         } else if (s->kind == StmtKind::Let) {
           const LetStmt* ls = static_cast<const LetStmt*>(s.get());
           std::string gsym = "__a_g_" + std::to_string(mod.id) + "_" + ls->name;
-          moduleGlobals_[{mod.id, ls->name}] = gsym;
-          globals_[ls->name] = gsym;
-          globalInits_.push_back({mod.id, ls});
+          if (globals_.count(ls->name)) {
+            /* Re-declaring an existing top-level name (`s = 0; ... ;
+               s: i64 = 0`) must RESET it where it appears. Treating it as a
+               fresh global init hoisted the store to the top of
+               __a_main_body, so the second binding silently kept the first
+               loop's value. Run it in place as an assignment instead. */
+            redeclLets_.insert(s.get());
+            topStmts_.push_back({mod.id, s.get()});
+          } else {
+            moduleGlobals_[{mod.id, ls->name}] = gsym;
+            globals_[ls->name] = gsym;
+            globalInits_.push_back({mod.id, ls});
+          }
         } else if (s->kind == StmtKind::Import) {
           const ImportStmt* im = static_cast<const ImportStmt*>(s.get());
           if (im->pythonModuleImport || !im->pythonModule.empty()) {
@@ -651,6 +666,7 @@ class MlirEmitter {
             if (sep != std::string::npos) disp = disp.substr(sep + 2);
             ms.displayName = disp;
             ms.ctorCname = "__a_ctor_" + std::to_string(structs_.size());
+            ms.baseName = sd->baseClass;
             for (const FieldDecl& f : sd->fields) ms.fieldNames.push_back(f.name);
             for (const auto& m : sd->methods) {
               std::string mc = "__a_m" + std::to_string(methodFns_.size());
@@ -901,13 +917,6 @@ class MlirEmitter {
     for (auto& kv : fnDecls_) {
       if (emitOnlyModule_ >= 0 && kv.second != emitOnlyModule_) continue;
       const FnDecl* fn = kv.first;
-      if (fn->offload != FnDecl::OffloadKind::None) {
-        failAt("'" + fn->name +
-                   "' is a kernel/device function, which requires the "
-                   "typed MLIR backend (unset A_MLIR_TYPED=0).",
-               fn);
-        return;
-      }
       beginFunction(fnDeclCnames_[fn], fn);
       bool sv = inFnBody_; inFnBody_ = true;
       bool suv = inUserFn_; inUserFn_ = true;
@@ -934,6 +943,67 @@ class MlirEmitter {
       inUserFn_ = suv; inFnBody_ = sv;
       endFunction();
       if (failed_) return;
+    }
+  }
+
+  /* Classes with a base class inherit its fields (base first, C-style
+     layout) and its methods (own declarations win). Sema already merges
+     both for type checking, so the runtime object must match: without this
+     `class Dog(Animal)` constructs with no Animal fields and dispatch on an
+     inherited method fails with "'Dog' object has no method ...".
+     Runs after every struct is collected (a base may be declared later in
+     the file) and is idempotent. */
+  void resolveInheritance() {
+    for (std::size_t i = 0; i < structs_.size(); ++i) {
+      std::vector<std::string> fields;
+      std::vector<std::pair<std::string, std::string>> methods;
+      if (!structs_[i].baseName.empty()) {
+        std::vector<std::string> chain;
+        std::string cur = structs_[i].baseName;
+        for (int depth = 0; depth < 32 && !cur.empty(); ++depth) {
+          auto it = structByName_.find(cur);
+          if (it == structByName_.end() || it->second >= structs_.size() ||
+              it->second == i)
+            break;
+          chain.push_back(cur);
+          cur = structs_[it->second].baseName;
+        }
+        // nearest base last so the most-derived ancestor wins over its own
+        for (std::size_t k = chain.size(); k > 0; --k) {
+          auto it = structByName_.find(chain[k - 1]);
+          if (it == structByName_.end()) continue;
+          const MlStruct& b = structs_[it->second];
+          for (const auto& f : b.fieldNames) {
+            bool dup = false;
+            for (const auto& g : fields) if (g == f) { dup = true; break; }
+            if (!dup) fields.push_back(f);
+          }
+          for (const auto& m : b.methods) {
+            bool dup = false;
+            for (const auto& g : methods) if (g.first == m.first) { dup = true; break; }
+            if (!dup) methods.push_back(m);
+          }
+        }
+      }
+      // own fields/methods first: the class method table keeps the first
+      // entry for a name, so declaring them ahead of the inherited ones is
+      // what makes an override win.
+      std::vector<std::string> mergedFields;
+      std::vector<std::pair<std::string, std::string>> mergedMethods;
+      for (const auto& f : structs_[i].fieldNames) mergedFields.push_back(f);
+      for (const auto& m : structs_[i].methods) mergedMethods.push_back(m);
+      for (const auto& f : fields) {
+        bool dup = false;
+        for (const auto& g : mergedFields) if (g == f) { dup = true; break; }
+        if (!dup) mergedFields.push_back(f);
+      }
+      for (const auto& m : methods) {
+        bool dup = false;
+        for (const auto& g : mergedMethods) if (g.first == m.first) { dup = true; break; }
+        if (!dup) mergedMethods.push_back(m);
+      }
+      structs_[i].fieldNames.swap(mergedFields);
+      structs_[i].methods.swap(mergedMethods);
     }
   }
 
@@ -1148,6 +1218,11 @@ class MlirEmitter {
     switch (s.kind) {
       case StmtKind::Let: {
         const LetStmt& ls = static_cast<const LetStmt&>(s);
+        if (redeclLets_.count(&s)) {
+          std::string v = ls.init ? evalExpr(*ls.init) : c64(kAvalTag | 0x2);
+          storeBinding(ls.name, v);
+          break;
+        }
         if (ls.init) bindLocal(ls.name, evalExpr(*ls.init));
         else bindLocal(ls.name, c64(kAvalTag | 0x2));
         break;
@@ -1310,8 +1385,11 @@ class MlirEmitter {
       // module-global store: mod.name = v (mod is an A-module alias)
       if (fx.object->kind == ExprKind::Ident) {
         const IdentExpr& oid = static_cast<const IdentExpr&>(*fx.object);
+        // A local/param named like the module alias shadows it: stdlib code
+        // does this deliberately (`fn join(path, ...)` calling `path.endswith`).
+        const bool shadowed = lookup(oid.name) != nullptr;
         auto ma = aModuleAliases_.find(oid.name);
-        if (ma != aModuleAliases_.end()) {
+        if (!shadowed && ma != aModuleAliases_.end()) {
           std::string gsym = moduleGlobalSym(ma->second, fx.field);
           if (!gsym.empty()) {
             std::string r = nv();
@@ -3024,8 +3102,9 @@ class MlirEmitter {
       const FieldExpr& fx = static_cast<const FieldExpr&>(*c.callee);
       if (fx.object->kind == ExprKind::Ident) {
         const IdentExpr& oid = static_cast<const IdentExpr&>(*fx.object);
+        const bool shadowed = lookup(oid.name) != nullptr;
         auto na = nativeAliases_.find(oid.name);
-        if (na != nativeAliases_.end()) {
+        if (!shadowed && na != nativeAliases_.end()) {
           const NativeModuleSpec* spec = nativeModuleSpec(na->second);
           if (spec) {
             auto f = spec->functions.find(fx.field);

@@ -14,7 +14,9 @@
 #   <name>.normalize.sed       sed -E script applied to stdout before diff
 #                             (for stripping loc(...)/; ModuleID noise)
 #
-# Usage: tests/mlir/run_tests.sh [path-to-a-binary]
+# Usage: tests/mlir/run_tests.sh [path-to-a-binary] [name-filter]
+#   name-filter (or A_TEST_FILTER) keeps only cases whose file name contains
+#   the substring, for running the subset a change can affect.
 #   Binary resolution: $1, else $A_MLIR_OPT, else <repo>/build/a.
 set -eu
 
@@ -122,11 +124,20 @@ run_case() {
 }
 
 shopt -s nullglob
+CASE_FILTER="${2:-${A_TEST_FILTER:-}}"
 for source in "$CASES_DIR"/*.mlir "$CASES_DIR"/*.ambc; do
+  [[ -e "$source" ]] || continue
+  if [[ -n "$CASE_FILTER" && "$(basename "$source")" != *"$CASE_FILTER"* ]]; then
+    continue
+  fi
   run_case "$source"
 done
 
 echo
+if [[ -n "${CASE_FILTER:-}" && "$passed" -eq 0 && "$skipped" -eq 0 ]]; then
+  echo "error: no case matches filter '$CASE_FILTER'" >&2
+  exit 1
+fi
 echo "passed: $passed, failed: $failed, skipped: $skipped"
 if [[ "$failed" -ne 0 ]]; then
   exit 1

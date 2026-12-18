@@ -17,6 +17,7 @@
 #include "frontend/toolchain_tools.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -200,6 +201,21 @@ void runOptPipeline(llvm::Module& mod, int level) {
   mpm.run(mod, mam);
 }
 
+namespace {
+struct StageClock {
+  bool on = std::getenv("A_STAGE_TIME") != nullptr;
+  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+  const char* name;
+  explicit StageClock(const char* n) : name(n) {}
+  ~StageClock() {
+    if (!on) return;
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "[stage] %-16s %6lld ms\n", name, (long long)ms);
+  }
+};
+}  // namespace
+
 int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
                        int optLevelArg, const std::string& objPath,
                        std::ostream& err) {
@@ -214,11 +230,6 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
     try { level = std::stoi(e); } catch (...) { /* keep */ }
   }
   level = std::max(0, std::min(3, level));
-
-  // (a) GPU offload: slice `a.offload` funcs into a device module, compile
-  // for the GPU target, and stage <objPath>.offload.{bin,c} for the link
-  // stage. Must run before host translation so offload funcs are gone.
-  if (int rc = prepareGpuOffload(module, objPath, level, err)) return rc;
 
   // (a) llvm-dialect MLIR -> LLVM IR module.
   mlir::MLIRContext* ctx = module.getContext();
@@ -235,8 +246,9 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
     modNameStorage = (*name).str();
     if (!modNameStorage.empty()) modName = modNameStorage;
   }
-  std::unique_ptr<llvm::Module> llvmMod =
-      mlir::translateModuleToLLVMIR(module.getOperation(), llvmCtx, modName);
+  std::unique_ptr<llvm::Module> llvmMod;
+  { StageClock sc("mlir->llvmir");
+    llvmMod = mlir::translateModuleToLLVMIR(module.getOperation(), llvmCtx, modName); }
   if (!llvmMod) {
     err << "error: mlir backend: MLIR -> LLVM IR translation failed\n";
     return 1;
@@ -247,10 +259,12 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
   // callers. Their multi-block bodies exceed the default inline cost model,
   // so force alwaysinline; linkonce_odr still lets fully-inlined copies be
   // discarded.
-  for (llvm::Function& fn : llvmMod->functions()) {
-    llvm::StringRef nm = fn.getName();
-    if (nm.starts_with("a_") && nm.ends_with("_fast"))
-      fn.addFnAttr(llvm::Attribute::AlwaysInline);
+  if (!std::getenv("A_NO_FAST_INLINE")) {
+    for (llvm::Function& fn : llvmMod->functions()) {
+      llvm::StringRef nm = fn.getName();
+      if (nm.starts_with("a_") && nm.ends_with("_fast"))
+        fn.addFnAttr(llvm::Attribute::AlwaysInline);
+    }
   }
 
   // DIAGNOSTIC (temporary): A_MLIR_DUMP_OPT_IR=<path> writes post-opt LLVM IR.
@@ -286,7 +300,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
         if (!feats.empty()) f.addFnAttr("target-features", feats);
       }
     }
-    runOptPipeline(*llvmMod, level);
+    { StageClock sc("opt-pipeline"); runOptPipeline(*llvmMod, level); }
   }
 
   // (c) TargetMachine -> .o (llc -filetype=obj -mcpu=native -fp-contract=fast).
@@ -349,7 +363,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
     err << "error: mlir backend: target does not support object emission\n";
     return 1;
   }
-  pm.run(*llvmMod);
+  { StageClock sc("llc-object"); pm.run(*llvmMod); }
   dest.flush();
   if (dest.has_error()) {
     err << "error: mlir backend: failed writing '" << objPath << "'\n";
@@ -475,30 +489,6 @@ int linkWithRuntime(const std::string& objPath, const std::string& outputPath,
   // llc emits a non-PIC object; -no-pie keeps the link consistent with it.
   std::vector<std::string> args =
       a::toolchain::runtimeLinkArgs(objPath, runtimeLib, outputPath);
-  // GPU offload: <objPath>.offload.c (written by prepareGpuOffload) carries
-  // the device blob + a constructor registering kernels with the runtime.
-  // Compile it with the same driver and link the object in before the
-  // runtime archive so its a_gpu_* symbols resolve.
-  {
-    const std::string offC = objPath + ".offload.c";
-    std::error_code oec2;
-    if (std::filesystem::exists(offC, oec2)) {
-      const std::string offO = objPath + ".offload.o";
-      bool compiled = false;
-      for (const auto& drv : drivers) {
-        if (a::toolchain::runToolProcess(drv, {"-O2", "-c", offC, "-o", offO},
-                                         /*discardStdout=*/true) == 0) {
-          compiled = true;
-          break;
-        }
-      }
-      if (!compiled) {
-        err << "error: llvm backend: failed to compile '" << offC << "'\n";
-        return 1;
-      }
-      args.insert(args.begin() + 1, offO);
-    }
-  }
   // mold is dramatically faster than ld/lld for the final link; use it when
   // present and retry with the default linker if it fails (mirrors llvmBuild).
   const bool useMold = a::toolchain::moldAvailable();

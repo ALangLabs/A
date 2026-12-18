@@ -385,7 +385,13 @@ aval a_list_pack(aval v) {
 aval a_list_append(aval list, aval v) {
     AObj *o = obj_of(list);
     if (o && o->type == T_LIST) {
-        arr_push((AArr *)o, v);
+        /* Integers prefer packed int64 storage: an int-only list then costs
+           8 bytes per element with no per-element heap object and no GC
+           scanning, and indexing/sorting take the packed fast paths. A
+           later non-int append transparently converts it back to aval
+           storage (ARR_F_NOMIX stops the promotion scan repeating). */
+        if (is_int_val(v)) arr_push_int((AArr *)o, v);
+        else arr_push((AArr *)o, v);
         return A_NONE;
     }
     if (o && o->type == T_VIEW)

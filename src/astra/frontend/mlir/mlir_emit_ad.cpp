@@ -157,6 +157,7 @@ class MlirDialectEmitter {
     (void)sema_;
     error_ = &error;
     collectTopLevel();
+    resolveInheritance();
     emitModuleOpen();
     emitDecls();
     emitGlobals();
@@ -198,6 +199,7 @@ class MlirDialectEmitter {
     emitOnlyModule_ = moduleId;
     error_ = &error;
     collectTopLevel();
+    resolveInheritance();
     emitModuleOpen();
     // Per-module units parse standalone (package.cpp parseMlirText), so they
     // need the same runtime/intrinsic decls run() emits — llvm.call
@@ -214,6 +216,11 @@ class MlirDialectEmitter {
     emitStructCtors();
     emitModuleInit();
     emitLambdas();  // drain lambdas/parfors created by this module's code
+    // Inline-able a_*_fast definitions for the ops this module calls. Without
+    // these the optimizer only ever sees the libaruntime.a declaration and
+    // every +,-,*,< in compiled code stays an out-of-line C call (~10 ns).
+    // linkonce_odr keeps the copies mergeable across the package's modules.
+    emitUsedFastPaths();
     emitModuleDecls();  // last: scans emitted text for foreign @symbol refs
     if (failed_) return false;
     out = pre_.str() + body_.str() + "}\n";
@@ -239,6 +246,7 @@ class MlirDialectEmitter {
   std::ostringstream body_;  // llvm.func definitions (outside module? no—inside)
   std::ostringstream fn_;    // current function body
   std::ostringstream fnAllocs_;  // hoisted entry-block allocas
+  std::unordered_set<const Stmt*> redeclLets_;  // redeclared top-level `x: T = v`
   std::string curFnName_, curFnFile_;
   int curFnLine_ = 0;
 
@@ -290,6 +298,7 @@ class MlirDialectEmitter {
     std::string displayName;
     std::string ctorCname;
     int moduleId = -1;
+    std::string baseName;  // `class C(Base)`; empty when no base class
     std::vector<std::string> fieldNames;
     std::vector<std::pair<std::string, std::string>> methods;  // name -> cname
   };
@@ -379,11 +388,13 @@ class MlirDialectEmitter {
   // — without this, a call in a hot loop keeps two runtime calls per iteration
   // even after the callee body is inlined (100x+ slowdown on call-heavy code).
   bool curFnFrameFree_ = false;
-  // Non-empty while emitting a kernel/device fn's typed core: the value is
-  // the `a.offload` attribute string ("kernel"/"device") stamped on the
-  // llvm.func so the MLIR backend can slice it out for device compilation.
-  std::string curOffloadAttr_;
+  // Recursive typed cores: their body is proven free of runtime calls (so
+  // nothing inside can panic and no traceback frame is ever read), but the
+  // recursion itself still has to raise stack overflow instead of faulting.
+  // They keep the inline guard and skip the push/pop bookkeeping.
+  bool curFnGuardOnly_ = false;
   std::unordered_map<const FnDecl*, bool> frameFreeMemo_;
+  std::unordered_set<const FnDecl*> frameCyclic_;  // in a recursive call cycle
   std::unordered_set<const FnDecl*> frameFreeVisiting_;
   std::string typedCoreRetKind_;
   std::unordered_map<const FnDecl*, int> typedCoreCache_;  // 1=yes, -1=no
@@ -1323,9 +1334,16 @@ class MlirDialectEmitter {
         } else if (s->kind == StmtKind::Let) {
           const LetStmt* ls = static_cast<const LetStmt*>(s.get());
           std::string gsym = "__a_g_" + std::to_string(mod.id) + "_" + ls->name;
-          moduleGlobals_[{mod.id, ls->name}] = gsym;
-          globals_[ls->name] = gsym;
-          globalInits_.push_back({mod.id, ls});
+          if (globals_.count(ls->name)) {
+            /* Re-declaring an existing top-level name must reset it in
+               place; a hoisted global init silently kept the old value. */
+            redeclLets_.insert(s.get());
+            topStmts_.push_back({mod.id, s.get()});
+          } else {
+            moduleGlobals_[{mod.id, ls->name}] = gsym;
+            globals_[ls->name] = gsym;
+            globalInits_.push_back({mod.id, ls});
+          }
         } else if (s->kind == StmtKind::Import) {
           const ImportStmt* im = static_cast<const ImportStmt*>(s.get());
           if (im->pythonModuleImport || !im->pythonModule.empty()) {
@@ -1383,6 +1401,7 @@ class MlirDialectEmitter {
             if (sep != std::string::npos) disp = disp.substr(sep + 2);
             ms.displayName = disp;
             ms.ctorCname = "__a_ctor_" + std::to_string(structs_.size());
+            ms.baseName = sd->baseClass;
             for (const FieldDecl& f : sd->fields) ms.fieldNames.push_back(f.name);
             for (const auto& m : sd->methods) {
               std::string mc = "__a_m" + std::to_string(methodFns_.size());
@@ -1567,6 +1586,7 @@ class MlirDialectEmitter {
     terminated_ = false;
     inTypedCore_ = false;
     curFnFrameFree_ = false;
+    curFnGuardOnly_ = false;
     // typed-binding safety scan runs on the first emitStatements of this fn
     assignScanPending_ = true;
     assignKindMask_.clear();
@@ -2683,6 +2703,10 @@ class MlirDialectEmitter {
   // (mirrors LlvmEmitter::emitFramePush/emitFramePop).
   void emitFramePush() {
     if (curFnFrameFree_) return;
+    if (curFnGuardOnly_) {
+      emitFrameGuard();
+      return;
+    }
     std::string np = cstrPtr(curFnName_);
     std::string fp = cstrPtr(curFnFile_);
     std::string lp = nv();
@@ -2740,7 +2764,7 @@ class MlirDialectEmitter {
 #endif
   }
   void emitFramePop() {
-    if (suppressFramePop_ || curFnFrameFree_) return;
+    if (suppressFramePop_ || curFnFrameFree_ || curFnGuardOnly_) return;
 #if !defined(_WIN32)
     emitFrameTLSDecls();
     // Mirrors a_frame_pop(): no-op at depth 0; otherwise pop the top
@@ -3072,7 +3096,10 @@ class MlirDialectEmitter {
     if (!fn) return false;
     auto it = frameFreeMemo_.find(fn);
     if (it != frameFreeMemo_.end()) return it->second;
-    if (frameFreeVisiting_.count(fn)) return false;
+    if (frameFreeVisiting_.count(fn)) {
+      frameCyclic_.insert(fn);
+      return true;
+    }
     frameFreeVisiting_.insert(fn);
     bool ok = stmtsFrameFree(fn->body);
     frameFreeVisiting_.erase(fn);
@@ -3105,10 +3132,9 @@ class MlirDialectEmitter {
     assignScanPending_ = true;
     assignKindMask_.clear();
     inTypedCore_ = true;
-    // Offload cores never touch the host runtime: no frame hooks regardless
-    // of the body scan (the scan only gates the host fast path).
-    curFnFrameFree_ =
-        typed_ && (fnFrameFree(fn) || !curOffloadAttr_.empty());
+    const bool bodyFree = typed_ && fnFrameFree(fn);
+    curFnGuardOnly_ = bodyFree && frameCyclic_.count(fn) != 0;
+    curFnFrameFree_ = bodyFree && !curFnGuardOnly_;
     typedCoreRetKind_ = retkind;
     pushScope();
     fn_ << "llvm.func @" << sym << "(";
@@ -3117,13 +3143,10 @@ class MlirDialectEmitter {
       fn_ << "%p" << i << ": " << kindLLVMType(pkinds[i]);
     }
     fn_ << ") -> " << kindLLVMType(retkind);
-    { std::string attrParts;
-      if (!curOffloadAttr_.empty())
-        attrParts += "a.offload = \"" + curOffloadAttr_ + "\"";
-      const std::string ia = inlinePassthrough(fn ? fn->inlineHint : FnDecl::InlineHint::Default);
-      if (!ia.empty()) { if (!attrParts.empty()) attrParts += " "; attrParts += ia; }
-      if (!attrParts.empty()) fn_ << " attributes {" << attrParts << "}";
-    }
+    if (const std::string ia =
+            inlinePassthrough(fn ? fn->inlineHint : FnDecl::InlineHint::Default);
+        !ia.empty())
+      fn_ << " attributes {" << ia << "}";
     fn_ << " {\n";
     if (fn) scanAssignKinds(fn->body);
     assignScanPending_ = false;
@@ -3173,6 +3196,7 @@ class MlirDialectEmitter {
     flushFunction();
     inTypedCore_ = false;
     curFnFrameFree_ = false;
+    curFnGuardOnly_ = false;
   }
 
   // Boxed-ABI thunk for a typed core: unboxes each argv param, calls the
@@ -3232,44 +3256,6 @@ class MlirDialectEmitter {
     emitTypedThunk(cname, fn, pkinds, retkind, core);
   }
 
-  // kernel/device fn: emit ONLY the typed core (unboxed scalar signature)
-  // stamped with `a.offload` — no boxed thunk (host code cannot call it) and
-  // no frame hooks. The MLIR backend slices these funcs into a device module
-  // compiled for the GPU target (Mojo-style compile_offload).
-  void emitOffloadCore(const FnDecl* fn) {
-    if (typedCoreStatus(fn) != 1) {
-      failAt("'" + fn->name +
-                 "' cannot be a kernel/device function: every parameter "
-                 "and the return type must be explicitly annotated scalar "
-                 "types (int/float/bool).",
-             fn);
-      return;
-    }
-    if (!fnFrameFree(fn)) {
-      failAt("'" + fn->name +
-                 "' cannot be a kernel/device function: its body uses "
-                 "operations that require the host runtime.",
-             fn);
-      return;
-    }
-    const std::string& cname = fnDeclCnames_[fn];
-    auto pit = sema_.fnParamTypes.find(fn);
-    std::vector<std::string> pkinds;
-    for (size_t i = 0; i < fn->params.size(); ++i)
-      pkinds.push_back(scalarKindOfT(pit->second[i]));
-    const std::string retkind = scalarKindOfT(sema_.fnReturnTypes.at(fn));
-    const std::string core = typedCoreSym(cname);
-    curOffloadAttr_ = fn->offload == FnDecl::OffloadKind::Kernel ? "kernel"
-                                                                 : "device";
-    beginFunctionTyped(core, fn, pkinds, retkind);
-    bool sv = inFnBody_; inFnBody_ = true;
-    bool suv = inUserFn_; inUserFn_ = true;
-    emitStatements(fn->body);
-    inUserFn_ = suv; inFnBody_ = sv;
-    endFunctionTyped();
-    curOffloadAttr_.clear();
-  }
-
   // splice hoisted allocas into the entry block (right after the func
   // header) — allocas emitted mid-loop would allocate fresh stack every
   // iteration since their address escapes into runtime calls.
@@ -3295,11 +3281,6 @@ class MlirDialectEmitter {
     for (auto& kv : fnDecls_) {
       if (emitOnlyModule_ >= 0 && kv.second != emitOnlyModule_) continue;
       const FnDecl* fn = kv.first;
-      if (fn->offload != FnDecl::OffloadKind::None) {
-        emitOffloadCore(fn);
-        if (failed_) return;
-        continue;
-      }
       if (typedCoreStatus(fn) == 1) {
         emitTypedCoreAndThunk(fn);
         if (failed_) return;
@@ -3331,6 +3312,67 @@ class MlirDialectEmitter {
       inUserFn_ = suv; inFnBody_ = sv;
       endFunction();
       if (failed_) return;
+    }
+  }
+
+  /* Classes with a base class inherit its fields (base first, C-style
+     layout) and its methods (own declarations win). Sema already merges
+     both for type checking, so the runtime object must match: without this
+     `class Dog(Animal)` constructs with no Animal fields and dispatch on an
+     inherited method fails with "'Dog' object has no method ...".
+     Runs after every struct is collected (a base may be declared later in
+     the file) and is idempotent. */
+  void resolveInheritance() {
+    for (std::size_t i = 0; i < structs_.size(); ++i) {
+      std::vector<std::string> fields;
+      std::vector<std::pair<std::string, std::string>> methods;
+      if (!structs_[i].baseName.empty()) {
+        std::vector<std::string> chain;
+        std::string cur = structs_[i].baseName;
+        for (int depth = 0; depth < 32 && !cur.empty(); ++depth) {
+          auto it = structByName_.find(cur);
+          if (it == structByName_.end() || it->second >= structs_.size() ||
+              it->second == i)
+            break;
+          chain.push_back(cur);
+          cur = structs_[it->second].baseName;
+        }
+        // nearest base last so the most-derived ancestor wins over its own
+        for (std::size_t k = chain.size(); k > 0; --k) {
+          auto it = structByName_.find(chain[k - 1]);
+          if (it == structByName_.end()) continue;
+          const MlStruct& b = structs_[it->second];
+          for (const auto& f : b.fieldNames) {
+            bool dup = false;
+            for (const auto& g : fields) if (g == f) { dup = true; break; }
+            if (!dup) fields.push_back(f);
+          }
+          for (const auto& m : b.methods) {
+            bool dup = false;
+            for (const auto& g : methods) if (g.first == m.first) { dup = true; break; }
+            if (!dup) methods.push_back(m);
+          }
+        }
+      }
+      // own fields/methods first: the class method table keeps the first
+      // entry for a name, so declaring them ahead of the inherited ones is
+      // what makes an override win.
+      std::vector<std::string> mergedFields;
+      std::vector<std::pair<std::string, std::string>> mergedMethods;
+      for (const auto& f : structs_[i].fieldNames) mergedFields.push_back(f);
+      for (const auto& m : structs_[i].methods) mergedMethods.push_back(m);
+      for (const auto& f : fields) {
+        bool dup = false;
+        for (const auto& g : mergedFields) if (g == f) { dup = true; break; }
+        if (!dup) mergedFields.push_back(f);
+      }
+      for (const auto& m : methods) {
+        bool dup = false;
+        for (const auto& g : mergedMethods) if (g.first == m.first) { dup = true; break; }
+        if (!dup) mergedMethods.push_back(m);
+      }
+      structs_[i].fieldNames.swap(mergedFields);
+      structs_[i].methods.swap(mergedMethods);
     }
   }
 
@@ -3600,6 +3642,12 @@ class MlirDialectEmitter {
     switch (s.kind) {
       case StmtKind::Let: {
         const LetStmt& ls = static_cast<const LetStmt&>(s);
+        if (redeclLets_.count(&s)) {
+          TypedVal tv = ls.init ? evalExprT(*ls.init)
+                                : TypedVal{c64(kAvalTag | 0x2), "aval"};
+          storeBindingT(ls.name, tv);
+          break;
+        }
         if (ls.init) bindLocalT(ls.name, evalExprT(*ls.init));
         else bindLocal(ls.name, c64(kAvalTag | 0x2));
         break;
@@ -3804,8 +3852,11 @@ class MlirDialectEmitter {
       // module-global store: mod.name = v (mod is an A-module alias)
       if (fx.object->kind == ExprKind::Ident) {
         const IdentExpr& oid = static_cast<const IdentExpr&>(*fx.object);
+        // A local/param named like the module alias shadows it: stdlib code
+        // does this deliberately (`fn join(path, ...)` calling `path.endswith`).
+        const bool shadowed = lookup(oid.name) != nullptr;
         auto ma = aModuleAliases_.find(oid.name);
-        if (ma != aModuleAliases_.end()) {
+        if (!shadowed && ma != aModuleAliases_.end()) {
           std::string gsym = moduleGlobalSym(ma->second, fx.field);
           if (!gsym.empty()) {
             std::string av = boxToAval(tv);
@@ -4513,13 +4564,6 @@ class MlirDialectEmitter {
       fd = fit->second;
     } else {
       return {"", ""};
-    }
-    // Defensive: sema rejects host->offload calls, but never emit a call
-    // into an offload core from host code even if it slips through.
-    if (!curOffloadAttr_.empty() &&
-        fd->offload == FnDecl::OffloadKind::None) {
-      failAt("offload function calls host function '" + fd->name + "'", &c);
-      return {"", "aval"};
     }
     if (typedCoreStatus(fd) != 1) return {"", ""};
     auto cit = fnDeclCnames_.find(fd);
@@ -6563,8 +6607,13 @@ class MlirDialectEmitter {
       const FieldExpr& fx = static_cast<const FieldExpr&>(*c.callee);
       if (fx.object->kind == ExprKind::Ident) {
         const IdentExpr& oid = static_cast<const IdentExpr&>(*fx.object);
+        // A local or parameter named like the module alias shadows it. The
+        // stdlib relies on this (`fn join(parts)` builds a local `path` and
+        // calls `path.endswith("/")`); resolving the alias first made the
+        // whole std:path package fail to compile.
+        const bool shadowed = lookup(oid.name) != nullptr;
         auto ma = aModuleAliases_.find(oid.name);
-        if (ma != aModuleAliases_.end()) {
+        if (!shadowed && ma != aModuleAliases_.end()) {
           const FnDecl* fd = resolveModuleFn(ma->second, fx.field);
           if (fd) {
             auto cit = fnDeclCnames_.find(fd);
@@ -6588,8 +6637,9 @@ class MlirDialectEmitter {
       const FieldExpr& fx = static_cast<const FieldExpr&>(*c.callee);
       if (fx.object->kind == ExprKind::Ident) {
         const IdentExpr& oid = static_cast<const IdentExpr&>(*fx.object);
+        const bool shadowed = lookup(oid.name) != nullptr;
         auto na = nativeAliases_.find(oid.name);
-        if (na != nativeAliases_.end()) {
+        if (!shadowed && na != nativeAliases_.end()) {
           const NativeModuleSpec* spec = nativeModuleSpec(na->second);
           if (spec) {
             auto f = spec->functions.find(fx.field);

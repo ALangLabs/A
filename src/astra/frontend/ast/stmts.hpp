@@ -170,14 +170,13 @@ struct FnDecl : Stmt {
   std::vector<StmtPtr> body;
   int moduleId = -1;  // module owning the function, filled in by Sema
   bool isEntry = false;  // `entry name():` — program entry point
-  // `extern ["C"] fn name(...) -> T` — C FFI declaration. No body; calls
-  // lower to a direct LLVM `call` on `externName` (defaults to `name`).
+  // `extern ["C"] fn name(...) -> T` — parsed for a clear diagnostic only:
+  // there is no C FFI (neither MLIR emitter lowers an extern call), so Sema
+  // rejects every such declaration.
   bool isExtern = false;
   std::string externName;  // C symbol name; empty means use `name`
-  // `kernel fn` / `device fn` — GPU offload modifiers (Mojo-style
-  // compile_offload). Kernel fns are launchable entry points; device fns
-  // are only callable from other offload fns. Both compile to device code
-  // (LLVM NVPTX/AMDGPU targets) instead of host code.
+  // `kernel fn` / `device fn` — GPU offload modifiers, also parsed only to be
+  // rejected: device code compiled but nothing could launch it.
   enum class OffloadKind { None, Kernel, Device };
   OffloadKind offload = OffloadKind::None;
   // Mojo-style inlining control. Contextual keyword before `fn`:

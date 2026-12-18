@@ -278,8 +278,7 @@ regression cases above.
 
 ### `std:math` package-root reachability + NumPy 2.x spellings (parity, §2.3)
 
-A ~78% NumPy API-parity audit (`artifacts/reports/stdmath-vs-numpy.html`)
-found the gap was mostly *wiring*, not implementation: `decomp.astra` (11
+A ~78% NumPy API-parity audit found the gap was mostly *wiring*, not implementation: `decomp.astra` (11
 functions), `fft.astra` (12) and `signal.astra` (5) existed and were tested,
 but `numpy.astra` never imported them, so `math.svd(x)` / `math.rfft(x)` died
 with "Module '__init__' has no function '…'". The package root now re-exports

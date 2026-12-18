@@ -23,37 +23,6 @@ fn greet(name: String) -> String:
   `fn same(a: Point, b: Point) -> bool where Equatable:`.
 - Lambdas: `double = fn(n) => n * 2`; `(fn(x, y) => x + y)(20, 22)`.
 
-## Extern functions (C FFI)
-
-`extern fn` declares a C function with no body; calls lower to a direct C
-call (LLVM `declare` + `call`), bypassing the A runtime ABI:
-
-```python
-extern fn strlen(s: str) -> int
-extern "C" fn abs(x: int) -> int
-extern fn malloc(size: int) -> Pointer
-extern fn free(p: Pointer)
-extern fn my_pow(x: float, y: float) -> float = "pow"   # rename the C symbol
-```
-
-- `extern "C"` is accepted (only `"C"` linkage exists); `= "name"` renames
-  the symbol when the A name differs from the C name.
-- Every parameter needs a type annotation; no generics, `where`, `comptime`,
-  variadic `*args`, or default values.
-- Type mapping: `int`/`i8`–`i64`/`u8`–`u64`/`char` ↔ C integers (`i64`
-  args, width-matched returns), `float`/`f32`/`f64` ↔ `float`/`double`,
-  `bool` ↔ C `_Bool`, `str` ↔ `char *` (NUL-terminated; `-> str` boxes the
-  result via `strlen`+`a_str_new`), `Pointer` ↔ raw address as `i64`,
-  `Bytes` ↔ `unsigned char *` (params only). `-> void` or no return
-  annotation means void.
-- Symbols resolve at link time: libc functions (`strlen`, `malloc`,
-  `getenv`, …) work with zero extra flags. Functions in user libraries need
-  the library linked into the final binary (e.g. via a wrapper object);
-  there is no `-l` flag plumbing yet.
-- Not supported: C callbacks (function pointers), C variadic functions,
-  structs-by-value, and `Bytes` return values. Using an extern fn as a
-  first-class value is not supported either — call it directly.
-
 ## Classes
 
 ```python
@@ -130,33 +99,3 @@ substituted comptime params); otherwise they degrade to ordinary runtime
 `if`/`for`. Comptime params on methods, comptime types, and `reflect` are not
 implemented yet. Constraints via `where` do work (see above).
 
-## Kernel / device functions (GPU offload)
-
-`kernel fn` and `device fn` mark functions for GPU compilation (Mojo-style
-`compile_offload`): the typed MLIR backend slices them into a device module
-compiled by LLVM's NVPTX (PTX text, loaded via the CUDA driver) or AMDGPU
-(code object, loaded via HIP) targets, and embeds the blob in the binary.
-No CUDA/ROCm toolkit is needed — only the GPU driver at runtime.
-
-```python
-kernel fn square(x: int) -> int:
-    return x * x
-
-device fn add1(x: int) -> int:
-    return x + 1
-```
-
-- `kernel` fns are launchable entry points; `device` fns are only callable
-  from other kernel/device functions. Host code cannot call either directly
-  (Sema rejects it); kernels are launched via `std.gpu` (`gpu.launch_i` /
-  `gpu.launch_f`, `gpu.alloc`/`htod`/`dtoh`/`synchronize`).
-- Params and return type must be explicitly annotated scalars
-  (`int`/`float`/`bool`); no generics, `comptime`, `extern`, or `entry`.
-- Bodies must be free of the host runtime: scalar arithmetic and calls to
-  other kernel/device fns only — no builtins (`print`, `len`, ...), no
-  allocation, no `for x in <non-range>` iteration. Prefer `while` loops.
-- Device target: `A_GPU_TARGET` (default `nvptx64-nvidia-cuda`;
-  `amdgcn-amd-amdhsa` for AMD), `A_GPU_CPU` (default `sm_60`/`gfx900`),
-  `A_GPU_ATTRS` (LLVM feature string), `A_GPU_OFFLOAD=0` disables.
-- Requires the in-process MLIR backend (default); the subprocess
-  `mlir-translate`/`llc` path does not extract offloads.

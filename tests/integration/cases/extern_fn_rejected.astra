@@ -1,0 +1,3 @@
+extern fn strlen(s: str) -> int
+
+print(strlen("hello"))

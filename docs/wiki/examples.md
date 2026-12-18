@@ -20,7 +20,6 @@ organization.
 | `stdlib/` | `core_math_fs_time.astra`, `json_binary.astra`, `ml_kernels.astra`, `observability_net.astra`. |
 | `python-interop/` | `json_pipeline.astra`, `opaque_objects.astra`, `optional/` (numpy_array, py_buffer, torch_tensor — need Python libs). |
 | `advanced/` | `testing.astra`, `implicit_parallel.astra`, `unsafe_arena_comptime.astra`. |
-| `apm/` | `app.astra` + `apm.json` — demo of apm-managed packages; run with `apm/apm install -p examples/apm` then `apm/apm run -p examples/apm examples/apm/app.a`. |
 
 ## Running
 

@@ -102,10 +102,9 @@ void Sema::checkOffloadCall(const FnDecl& callee, CallExpr& call) {
     sink_.error(call.span,
                 "'" + callee.name + "' is a " + kind +
                     " function and cannot be called directly.",
-                callee.offload == FnDecl::OffloadKind::Kernel
-                    ? "Launch it with gpu.launch(...) from host code."
-                    : "device functions are only callable from other "
-                      "kernel/device functions.");
+                "GPU offload is not supported by this toolchain: kernels "
+                "compile to a device blob but nothing can launch them. "
+                "Declare a plain function instead.");
   }
   for (auto& arg : call.args) inferExpr(*arg.value);
 }

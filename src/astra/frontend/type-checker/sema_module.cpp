@@ -456,15 +456,15 @@ void Sema::checkModule(Module& module) {
     if (auto* decl = dynamic_cast<FnDecl*>(stmt.get())) {
       auto found = functionsByName_.find(qualified(decl->name));
       if (found == functionsByName_.end() || found->second != decl) continue;
-      // `extern fn` declarations have no body to check; validate the C-FFI
-      // signature and record the types the LLVM backend marshals with.
+      // C FFI is not implemented: neither MLIR emitter can lower an extern
+      // call (a declaration type-checked, every call died with "call to
+      // unbound name"). Reject it here instead of half-supporting it.
       if (decl->isExtern) {
-        auto sig = signatures_.find(decl);
-        if (sig != signatures_.end()) {
-          checkExternDecl(*decl, sig->second);
-          fnParamTypes_[decl] = sig->second.paramTypes;
-          fnReturnTypes_[decl] = sig->second.retType;
-        }
+        sink_.error(decl->span,
+                    "'" + decl->name + "' cannot be declared `extern fn`: the "
+                    "A toolchain has no C FFI yet.",
+                    "Remove the declaration and call the runtime/stdlib "
+                    "instead; extern calls are not lowered by any backend.");
         continue;
       }
       // Functions with `comptime` parameters are never called directly: the

@@ -1,4 +1,0 @@
-fn add(a, b):
-    return a + b
-
-print(add(5, int("3")))  # Output: 8

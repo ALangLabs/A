@@ -76,8 +76,10 @@ Native accelerated paths already exist (`kernel_ops` / `kernels_*` /
 `src/astra/runtime/kernels.c`, `linalg_*`, `matmul`, `attention`, `softmax`,
 `rms_norm`, `layer_norm`, quantize `int8`, dtype rounding `dt_*`; native ML
 kernels in `src/astra/runtime/kernels.c`, `linalg.c`; `std.math` NumPy
-surface `ndarray`, `linalg`, `fft`, `ufuncs`, `reductions`; GPU `kernel fn`
-+ `std.gpu`). `std.nn` is the clean composable layer over those.
+surface `ndarray`, `linalg`, `fft`, `ufuncs`, `reductions`). `std.nn` is the
+clean composable layer over those. GPU offload is *not* available: the removed
+`kernel fn`/`device fn` path compiled device code but had no host launch path,
+and `std.gpu` depended on a C FFI that was never implemented.
 Test: `tests/integration/cases/nn.astra`.
 
 ## Faster — what already existed (kept, Mojo-aligned)
@@ -110,11 +112,11 @@ Test: `tests/integration/cases/nn.astra`.
   `linalg`, `fft`, `decomp`, `randomgen`, `statslib`, `polynomial`, `numpy`).
 - Native **ML kernels** (`kernel_ops`, `kernels_*`, `linalg_*`: matmul,
   attention, softmax, layer/rms norm, conv, pooling, int8 quantize,
-  `dt_*` dtype rounding; CPU + optional GPU offload).
+  `dt_*` dtype rounding; CPU only — there is no GPU offload path).
 - `std.math.fast`, `std.nn` (new), `std.simd`, `std.random`, `std.statistics`,
   `std.fractions`, `std.complex`.
-- `std.gpu` + `kernel fn`/`device fn`, `std.python` (NumPy/PyTorch interop,
-  zero-copy buffer protocol), `f32s` (safetensors), `unsafe` raw memory.
+- `std.python` (NumPy/PyTorch interop, zero-copy buffer protocol), `f32s`
+  (safetensors), `unsafe` raw memory.
 
 ## Known gaps (honest; Mojo has these, A doesn't yet)
 

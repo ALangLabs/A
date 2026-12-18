@@ -31,8 +31,7 @@ if(NOT LLVM_DIR OR LLVM_DIR STREQUAL "LLVM_DIR-NOTFOUND")
     foreach(_prefix IN LISTS _A_LLVM_PREFIXES)
         foreach(_rel IN LISTS _A_LLVM_CFG_RELPATHS)
             if(EXISTS "${_prefix}/${_rel}/LLVMConfig.cmake")
-                set(LLVM_DIR "${_prefix}/${_rel}" CACHE PATH FORCE
-                    "Directory containing LLVMConfig.cmake")
+                set(LLVM_DIR "${_prefix}/${_rel}" CACHE PATH "Directory containing LLVMConfig.cmake" FORCE)
                 break()
             endif()
         endforeach()
@@ -55,8 +54,7 @@ if(NOT LLVM_DIR OR LLVM_DIR STREQUAL "LLVM_DIR-NOTFOUND")
                         ERROR_QUIET)
         if(_A_LLVM_CMAKEDIR AND EXISTS "${_A_LLVM_CMAKEDIR}/LLVMConfig.cmake")
             get_filename_component(_A_LLVM_CMAKEDIR "${_A_LLVM_CMAKEDIR}" ABSOLUTE)
-            set(LLVM_DIR "${_A_LLVM_CMAKEDIR}" CACHE PATH FORCE
-                "Directory containing LLVMConfig.cmake")
+            set(LLVM_DIR "${_A_LLVM_CMAKEDIR}" CACHE PATH "Directory containing LLVMConfig.cmake" FORCE)
         endif()
     endif()
 endif()
@@ -65,8 +63,7 @@ if(NOT MLIR_DIR OR MLIR_DIR STREQUAL "MLIR_DIR-NOTFOUND")
     foreach(_prefix IN LISTS _A_LLVM_PREFIXES)
         foreach(_rel IN LISTS _A_MLIR_CFG_RELPATHS)
             if(EXISTS "${_prefix}/${_rel}/MLIRConfig.cmake")
-                set(MLIR_DIR "${_prefix}/${_rel}" CACHE PATH FORCE
-                    "Directory containing MLIRConfig.cmake")
+                set(MLIR_DIR "${_prefix}/${_rel}" CACHE PATH "Directory containing MLIRConfig.cmake" FORCE)
                 break()
             endif()
         endforeach()
@@ -88,8 +85,7 @@ if((NOT MLIR_DIR OR MLIR_DIR STREQUAL "MLIR_DIR-NOTFOUND")
     endif()
     foreach(_rel IN LISTS _A_MLIR_CFG_RELPATHS)
         if(EXISTS "${_A_LLVM_PREFIX}/${_rel}/MLIRConfig.cmake")
-            set(MLIR_DIR "${_A_LLVM_PREFIX}/${_rel}" CACHE PATH FORCE
-                "Directory containing MLIRConfig.cmake")
+            set(MLIR_DIR "${_A_LLVM_PREFIX}/${_rel}" CACHE PATH "Directory containing MLIRConfig.cmake" FORCE)
             break()
         endif()
     endforeach()
@@ -124,7 +120,6 @@ set(A_MLIR_CORE_SOURCES
     bytecode.cpp
     codegen.cpp
     native.cpp
-    offload.cpp
     pipeline.cpp
     driver.cpp
     dialect/ADialect.cpp

@@ -69,7 +69,7 @@ fn _jhex(n: i64) -> str:
     while i < 4:
         d = n % 16
         out = str(digits[d]) + out
-        n = n / 16
+        n = n // 16
         i = i + 1
     return out
 
@@ -106,7 +106,7 @@ fn _jescape(s: str, ensure_ascii: bool) -> str:
             if cp > 127:
                 if cp > 65535:
                     v = cp - 65536
-                    hi = 55296 + v / 1024
+                    hi = 55296 + v // 1024
                     lo = 56320 + v % 1024
                     out = out + "\\u" + _jhex(hi) + "\\u" + _jhex(lo)
                 else:
