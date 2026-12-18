@@ -71,6 +71,18 @@ jobs:
           [ "$cmake_version" = "$a_version" ] || exit 1
           [ "$cmake_version" = "$lsp_version" ] || exit 1
           [ "$cmake_version" = "$package_version" ] || exit 1
+      - name: Debug selftest (probe)
+        run: |
+          set +e
+          echo "nproc=$(nproc)"; env | grep -E '^A_' | sort
+          A="$GITHUB_WORKSPACE/build/a"
+          cd "$GITHUB_WORKSPACE/stdlib/std/swiftcli"
+          echo '--- a check selftest.astra'
+          "$A" check selftest.astra; echo "check rc=$?"
+          echo '--- a run selftest.astra (no cache)'
+          A_NO_CACHE=1 "$A" run selftest.astra; echo "run rc=$?"
+          echo '--- a run with A_STDLIB explicit'
+          A_STDLIB="$GITHUB_WORKSPACE/stdlib" A_NO_CACHE=1 "$A" run selftest.astra; echo "run2 rc=$?"
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
