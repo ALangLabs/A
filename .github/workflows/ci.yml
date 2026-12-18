@@ -50,9 +50,9 @@ jobs:
           # image (llvm-17) while MLIR still resolves to 18 -> mixed-version link.
           echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR" >> "$GITHUB_ENV"
           echo "MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
-      # LTO is off here on purpose: linking Debian's static LLVM/MLIR
-      # archives as bitcode objects needs --start-group, so CI keeps the
-      # configuration the repo documents as the default.
+      # LTO stays off: it is the configuration AGENTS.md documents as the
+      # default, and its bitcode link against Debian's static LLVM/MLIR
+      # archives is the least reliable part of this build.
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
