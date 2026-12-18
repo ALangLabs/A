@@ -1,9 +1,0 @@
-strip: Hello, World
-upper: HELLO, WORLD
-replace:   Hello, A  
-starts: true ends: true
-find: 2 missing: -1
-repeat: ababab
-chars: [h, é, y]
-split: ["a", "b", "", "c"]
-int: 42 float: 3.5
