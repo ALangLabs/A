@@ -1,0 +1,6 @@
+# Error path: a 'bad_oversize' .npy must be refused with a clear message, never misread.
+import std:math.npy as npy
+
+entry main():
+    a = npy.load_npy("npy_data/bad_oversize.npy")
+    print("UNREACHABLE " + str(len(a.data)))

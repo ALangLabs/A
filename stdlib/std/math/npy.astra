@@ -1,0 +1,568 @@
+#
+# numpy.npy — binary `.npy` container reader/writer (NumPy format 1.0/2.0).
+#
+# NumPy checkpoints and model weights ship as `.npy`/`.npz` binary
+# containers; this module reads and writes `.npy` natively in A, over the
+# first-class `Bytes` buffer, the native `f32s` bulk decode and the
+# `kernel_ops.dt_bits` / `dt_from_bits` IEEE-754 bit accessors.
+#
+# Supported dtypes (all decoded into an f64 `NDArray`, A's array dtype):
+#
+#   '<f2'                 binary16  (lossless: every half is exactly a double)
+#   '<f4'                 binary32  (lossless; decoded by the native `f32s` kernel)
+#   '<f8'                 binary64  (lossless)
+#   '|i1' '<i2' '<i4' '<i8'   signed integers   (exact while |v| <= 2^53)
+#   '|u1' '<u2' '<u4'         unsigned integers (exact while v <= 2^53)
+#
+# Rejected with an explicit error instead of being misread:
+#   * big-endian ('>...') descriptors, and fortran_order True (the payload is
+#     column-major and would come back transposed).
+#   * structured / sub-array / string descriptors ('[', 'S', 'U', 'V', 'O'),
+#     '<u8' (values above 2^63 do not fit the i64 element arithmetic), and
+#     format 3.0 (UTF-8 unicode dtype) headers.
+#   * truncated files, and a header whose shape claims more bytes than the
+#     payload holds.
+#   * writing a value that the requested integer dtype cannot represent
+#     exactly (1.5 into '<i4'), instead of silently truncating it.
+#
+# Writing always emits C-order, little-endian, NumPy-padded headers (format
+# 1.0, or 2.0 when the header does not fit the 16-bit length field), so
+# `numpy.load` opens what `save_npy` writes.
+
+from "ndarray.astra" import NDArray
+import std:core
+import std:kernel_ops
+
+# b"\x93NUMPY"
+_NPY_MAGIC = [147, 78, 85, 77, 80, 89]
+
+class NpyMeta:
+    """Parsed `.npy` header: dtype descriptor, order flag, C-order shape,
+    format version and the payload's byte offset."""
+    descr: str
+    fortran: bool
+    shape: [i64]
+    version: [i64]
+    data_offset: i64
+
+# --- little-endian byte helpers ------------------------------------------------
+
+fn _le_u32(b: Bytes, i: i64) -> i64:
+    return b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)
+
+fn _le_u64(b: Bytes, i: i64) -> i64:
+    # Two 32-bit halves combined without signed overflow: a high half that
+    # carries the sign bit is biased by 2^32, which is exactly the
+    # two's-complement value of the 64-bit pattern.
+    lo = _le_u32(b, i)
+    hi = _le_u32(b, i + 4)
+    if hi < 2147483648:
+        return hi * 4294967296 + lo
+    return (hi - 4294967296) * 4294967296 + lo
+
+# --- dtype handling ------------------------------------------------------------
+
+# [item size, kind], kind 0 = float, 1 = signed int, 2 = unsigned int.
+fn npy_dtype_info(descr: str) -> [i64]:
+    if len(descr) == 0:
+        panic("npy: empty dtype descriptor in header")
+    pfx = descr[0..1]
+    if pfx == ">":
+        panic("npy: big-endian dtype '" + descr + "' is not supported (A reads little-endian .npy); re-save it with arr.astype('<' + arr.dtype.str[1:])")
+    if pfx == "[":
+        panic("npy: structured dtype '" + descr + "' is not supported")
+    body = descr
+    if pfx == "<" or pfx == "|" or pfx == "=":
+        body = descr[1..len(descr)]
+    if body == "f2":
+        return [2, 0]
+    if body == "f4":
+        return [4, 0]
+    if body == "f8":
+        return [8, 0]
+    if body == "i1":
+        return [1, 1]
+    if body == "i2":
+        return [2, 1]
+    if body == "i4":
+        return [4, 1]
+    if body == "i8":
+        return [8, 1]
+    if body == "u1":
+        return [1, 2]
+    if body == "u2":
+        return [2, 2]
+    if body == "u4":
+        return [4, 2]
+    if body == "u8":
+        panic("npy: dtype '" + descr + "' is not supported (u64 values above 2^63 do not fit an f64 array)")
+    if body == "b1":
+        return [1, 2]
+    panic("npy: unsupported dtype '" + descr + "' (supported: <f2 <f4 <f8 |i1 <i2 <i4 <i8 |u1 <u2 <u4)")
+    return [1, 1]
+
+fn npy_supported_dtypes() -> [str]:
+    return ["<f2", "<f4", "<f8", "|i1", "<i2", "<i4", "<i8", "|u1", "<u2", "<u4"]
+
+# '<f4' -> 'f32': the spelling `kernel_ops.dt_bits_arr` accepts.
+fn kernel_dtype_name(descr: str) -> str:
+    body = descr
+    pfx = descr[0..1]
+    if pfx == "<" or pfx == ">" or pfx == "|" or pfx == "=":
+        body = descr[1..len(descr)]
+    if body == "f2":
+        return "f16"
+    if body == "f4":
+        return "f32"
+    return "f64"
+
+# --- header parsing ------------------------------------------------------------
+
+fn _hdr_skip_ws(h: str, i: i64) -> i64:
+    n = len(h)
+    j = i
+    while j < n:
+        c = str(h[j])
+        if c == " " or c == "\t" or c == "\n" or c == "\r":
+            j = j + 1
+        else:
+            break
+    return j
+
+# Position just past "'<key>':" in the header dict, or -1 when absent.
+fn _hdr_after_key(h: str, key: str) -> i64:
+    k = h.find("'" + key + "'")
+    if k < 0:
+        return -1
+    n = len(h)
+    j = k + len(key) + 2
+    while j < n and str(h[j]) != ":":
+        j = j + 1
+    if j >= n:
+        return -1
+    return _hdr_skip_ws(h, j + 1)
+
+fn _hdr_value_str(h: str, at: i64) -> str:
+    n = len(h)
+    if at < 0 or at >= n:
+        return ""
+    q = str(h[at])
+    if q == "'" or q == "\"":
+        e = at + 1
+        while e < n and str(h[e]) != q:
+            e = e + 1
+        return h[at + 1..e]
+    e = at
+    while e < n:
+        c = str(h[e])
+        if c == "," or c == "}":
+            break
+        e = e + 1
+    return h[at..e].strip()
+
+fn _hdr_shape(h: str, at: i64) -> [i64]:
+    n = len(h)
+    out: [i64] = []
+    if at < 0 or at >= n:
+        panic("npy: header has no 'shape' entry")
+    j = at
+    while j < n and str(h[j]) != "(":
+        j = j + 1
+    e = j + 1
+    while e < n and str(h[e]) != ")":
+        e = e + 1
+    if e >= n:
+        panic("npy: malformed 'shape' in header (missing ')')")
+    for tok in h[j + 1..e].split(","):
+        t = tok.strip()
+        if len(t) > 0:
+            d = int(t)
+            if d < 0:
+                panic("npy: negative dimension " + t + " in header shape")
+            out.append(d)
+    return out
+
+# [major, minor, length-field size, header length] from the first bytes of a
+# container; validates the magic and the version.
+fn _npy_probe(b: Bytes) -> [i64]:
+    n = len(b)
+    if n < 10:
+        panic("npy: file is too short to be a .npy container (" + str(n) + " bytes)")
+    for i in 0..6:
+        if b[i] != _NPY_MAGIC[i]:
+            panic("npy: bad magic (not a .npy file)")
+    major = b[6]
+    minor = b[7]
+    if major < 1 or major > 3:
+        panic("npy: unsupported format version " + str(major) + "." + str(minor))
+    field = 2
+    if major >= 2:
+        field = 4
+    if n < 8 + field:
+        panic("npy: truncated header length field")
+    hlen = 0
+    if field == 2:
+        hlen = b[8] | (b[9] << 8)
+    else:
+        hlen = _le_u32(b, 8)
+    return [major, minor, field, hlen & 4294967295]
+
+fn npy_parse_header(b: Bytes) -> NpyMeta:
+    """Parse the magic and header of a `.npy` buffer. The returned meta
+    carries the dtype descriptor, order flag, shape and payload offset."""
+    n = len(b)
+    pr = _npy_probe(b)
+    major = pr[0]
+    minor = pr[1]
+    field = pr[2]
+    hlen = pr[3]
+    data_off = 8 + field + hlen
+    if n < data_off:
+        panic("npy: header claims " + str(hlen) + " bytes but only " + str(n - 8 - field) + " remain")
+    head = str(b[8 + field..data_off])
+    descr = _hdr_value_str(head, _hdr_after_key(head, "descr"))
+    if len(descr) == 0:
+        panic("npy: header has no 'descr' entry")
+    fortran_v = _hdr_value_str(head, _hdr_after_key(head, "fortran_order"))
+    fortran = false
+    if fortran_v.startswith("True") or fortran_v == "1":
+        fortran = true
+    shape = _hdr_shape(head, _hdr_after_key(head, "shape"))
+    return NpyMeta(descr, fortran, shape, [major, minor], data_off)
+
+# A copy of s[0..n) — used to hand a header (never the whole payload) to the
+# Bytes-based parser.
+fn _prefix_bytes(s: str, n: i64) -> Bytes:
+    m = len(s)
+    if n > m:
+        n = m
+    return Bytes(s[0..n])
+
+# `total_bytes` is the container's size in bytes (file_size); `len` on a
+# String counts characters, so it cannot validate a binary layout.
+fn npy_parse_header_str(s: str, total_bytes: i64 = -1) -> NpyMeta:
+    """Parse the header of a `.npy` container held as a String (a read_file
+    result), copying only the header bytes."""
+    pr = _npy_probe(_prefix_bytes(s, 12))
+    total = 8 + pr[2] + pr[3]
+    if total_bytes >= 0 and total > total_bytes:
+        panic("npy: header claims " + str(pr[3]) + " bytes but only " + str(total_bytes - 8 - pr[2]) + " remain")
+    return npy_parse_header(_prefix_bytes(s, total))
+
+# --- payload decoding ----------------------------------------------------------
+
+# Powers of two, built once: ldexp by table lookup is exact and needs no
+# builtin call per element (a per-element `dt_from_bits` call costs ~9us,
+# which is 1000x slower than the arithmetic below).
+_P2_UP: [f64] = []
+_P2_DOWN: [f64] = []
+
+fn _p2_up() -> [f64]:
+    if len(_P2_UP) > 0:
+        return _P2_UP
+    t: [f64] = []
+    v = 1.0
+    for i in 0..1024:
+        t.append(v)
+        v = v * 2.0
+    _P2_UP = t
+    return t
+
+fn _p2_down() -> [f64]:
+    if len(_P2_DOWN) > 0:
+        return _P2_DOWN
+    t: [f64] = []
+    v = 1.0
+    for i in 0..1075:
+        t.append(v)
+        v = v * 0.5
+    _P2_DOWN = t
+    return t
+
+fn _ldexp(v: f64, e: i64) -> f64:
+    if e >= 0:
+        return v * _p2_up()[e]
+    return v * _p2_down()[-e]
+
+fn _dec_int_le(b: Bytes, i: i64, size: i64, signed: bool) -> f64:
+    if size == 1:
+        v = b[i]
+        if signed and v >= 128:
+            v = v - 256
+        return float(v)
+    if size == 2:
+        v = b[i] | (b[i + 1] << 8)
+        if signed and v >= 32768:
+            v = v - 65536
+        return float(v)
+    if size == 4:
+        v = _le_u32(b, i)
+        if signed and v >= 2147483648:
+            v = v - 4294967296
+        return float(v)
+    return float(_le_u64(b, i))
+
+fn _check_payload(total: i64, off: i64, count: i64, descr: str):
+    info = npy_dtype_info(descr)
+    avail = total - off
+    need = count * info[0]
+    if avail < need:
+        panic("npy: payload holds " + str(avail) + " bytes but the header's shape needs " + str(need) + " (truncated file)")
+
+fn npy_decode_payload(b: Bytes, off: i64, count: i64, descr: str) -> [f64]:
+    """Decode `count` elements of `descr` starting at byte `off`.
+
+    The loops are written flat and store into a preallocated f64 buffer: the
+    per-byte index and the store are the only builtin operations in them
+    (helper calls and `append` cost 5-30x more per element)."""
+    info = npy_dtype_info(descr)
+    size = info[0]
+    kind = info[1]
+    _check_payload(len(b), off, count, descr)
+    if descr == "<f4":
+        return f32s(b, off, count)
+    out: [f64] = kernel_ops.zeros(count)
+    if count == 0:
+        return out
+    if kind == 0:
+        up = _p2_up()
+        down = _p2_down()
+        if size == 8:
+            for k in 0..count:
+                p = off + k * 8
+                lo = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
+                hi = b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)
+                exp = (hi >> 20) & 2047
+                mant = ((hi & 1048575) * 4294967296) + lo
+                v = 0.0
+                if exp == 2047:
+                    v = 1.0e308 * 1.0e308
+                    if mant != 0:
+                        v = v - v
+                elif exp == 0:
+                    v = mant * down[1074]
+                else:
+                    e = exp - 1023
+                    base = 1.0 + mant * 2.220446049250313e-16
+                    if e >= 0:
+                        v = base * up[e]
+                    else:
+                        v = base * down[-e]
+                if (hi >> 31) == 1:
+                    v = -v
+                out[k] = v
+            return out
+        for k in 0..count:
+            p = off + k * 2
+            bits = b[p] | (b[p + 1] << 8)
+            exp = (bits >> 10) & 31
+            mant = bits & 1023
+            v = 0.0
+            if exp == 31:
+                v = 1.0e308 * 1.0e308
+                if mant != 0:
+                    v = v - v
+            elif exp == 0:
+                v = mant * 5.960464477539063e-08
+            else:
+                e = exp - 15
+                base = 1.0 + mant * 0.0009765625
+                if e >= 0:
+                    v = base * up[e]
+                else:
+                    v = base * down[-e]
+            if (bits >> 15) == 1:
+                v = -v
+            out[k] = v
+        return out
+    signed = kind == 1
+    if size == 1:
+        for k in 0..count:
+            v = b[off + k]
+            if signed and v >= 128:
+                v = v - 256
+            out[k] = float(v)
+        return out
+    if size == 2:
+        for k in 0..count:
+            p = off + k * 2
+            v = b[p] | (b[p + 1] << 8)
+            if signed and v >= 32768:
+                v = v - 65536
+            out[k] = float(v)
+        return out
+    if size == 4:
+        for k in 0..count:
+            p = off + k * 4
+            v = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
+            if signed and v >= 2147483648:
+                v = v - 4294967296
+            out[k] = float(v)
+        return out
+    for k in 0..count:
+        p = off + k * 8
+        lo = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
+        hi = b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)
+        bits = hi * 4294967296 + lo
+        if hi >= 2147483648:
+            bits = (hi - 4294967296) * 4294967296 + lo
+        out[k] = float(bits)
+    return out
+
+fn npy_count(shape: [i64]) -> i64:
+    n = 1
+    for d in shape:
+        n = n * d
+    return n
+
+fn _npy_check_meta(m: NpyMeta):
+    npy_dtype_info(m.descr)
+    if m.fortran:
+        panic("npy: 'fortran_order': True is not supported (the payload is column-major and would be read transposed); re-save it with numpy's arr.copy(order='C')")
+    if m.version[0] >= 3:
+        panic("npy: format 3.0 headers carry UTF-8 (unicode) dtypes, which are not supported")
+
+fn npy_meta_bytes(b: Bytes) -> NpyMeta:
+    """Header of a `.npy` buffer, without decoding the payload."""
+    m = npy_parse_header(b)
+    _npy_check_meta(m)
+    return m
+
+fn npy_meta(path: str) -> NpyMeta:
+    """Header of a `.npy` file, without decoding the payload."""
+    m = npy_parse_header_str(read_file(path), file_size(path))
+    _npy_check_meta(m)
+    return m
+
+fn npy_load_bytes(b: Bytes) -> NDArray:
+    """Decode a `.npy` buffer into an NDArray."""
+    m = npy_parse_header(b)
+    _npy_check_meta(m)
+    return NDArray(npy_decode_payload(b, m.data_offset, npy_count(m.shape), m.descr), m.shape)
+
+fn npy_load_str(s: str, total_bytes: i64) -> NDArray:
+    """Decode a `.npy` container held as a String (a read_file result) whose
+    size in bytes is `total_bytes`. A binary32 payload is decoded by the
+    native `f32s` kernel straight out of the String, so the file bytes are
+    never copied."""
+    m = npy_parse_header_str(s, total_bytes)
+    _npy_check_meta(m)
+    count = npy_count(m.shape)
+    _check_payload(total_bytes, m.data_offset, count, m.descr)
+    if m.descr == "<f4":
+        return NDArray(f32s(s, m.data_offset, count), m.shape)
+    return NDArray(npy_decode_payload(Bytes(s), m.data_offset, count, m.descr), m.shape)
+
+fn load_npy(path: str) -> NDArray:
+    """Read a `.npy` file into an f64 NDArray."""
+    return npy_load_str(read_file(path), file_size(path))
+
+# --- payload encoding ----------------------------------------------------------
+
+fn _int_for_dtype(v: f64, descr: str, lo: f64, hi: f64) -> i64:
+    # A checkpoint writer that silently turns 1.5 into 1 is a data-integrity
+    # bug, so reject values the dtype cannot hold exactly.
+    if v != v:
+        panic("npy: cannot write NaN into integer dtype '" + descr + "'")
+    if v < lo or v > hi:
+        panic("npy: value " + str(v) + " is out of range for dtype '" + descr + "'")
+    t = trunc(v)
+    if t != v:
+        panic("npy: value " + str(v) + " is not an integer, so dtype '" + descr + "' cannot hold it")
+    return int(t)
+
+fn _put_le(dst: Bytes, pos: i64, bits: i64, size: i64):
+    for k in 0..size:
+        dst[pos + k] = (bits >> (8 * k)) & 255
+
+fn npy_encode_payload(a: NDArray, descr: str) -> Bytes:
+    """Encode an NDArray's data as a C-order little-endian payload."""
+    info = npy_dtype_info(descr)
+    size = info[0]
+    kind = info[1]
+    n = len(a.data)
+    out = Bytes(n * size)
+    if kind == 0:
+        bits = kernel_ops.dt_bits_arr(a.data, kernel_dtype_name(descr))
+        for k in 0..n:
+            _put_le(out, k * size, bits[k], size)
+        return out
+    lo = 0.0
+    hi = 255.0
+    if kind == 1:
+        lo = -128.0
+        hi = 127.0
+        if size == 2:
+            lo = -32768.0
+            hi = 32767.0
+        if size == 4:
+            lo = -2147483648.0
+            hi = 2147483647.0
+        if size == 8:
+            lo = -9223372036854775808.0
+            hi = 9223372036854775808.0
+    else:
+        if size == 2:
+            hi = 65535.0
+        if size == 4:
+            hi = 4294967295.0
+    for k in 0..n:
+        _put_le(out, k * size, _int_for_dtype(a.data[k], descr, lo, hi), size)
+    return out
+
+# --- container encoding --------------------------------------------------------
+
+fn _shape_text(shape: [i64]) -> str:
+    if len(shape) == 0:
+        return "()"
+    if len(shape) == 1:
+        return "(" + str(shape[0]) + ",)"
+    parts = []
+    for d in shape:
+        parts.append(str(d))
+    return "(" + ", ".join(parts) + ")"
+
+fn _header_text(descr: str, shape: [i64]) -> str:
+    return "\{'descr': '" + descr + "', 'fortran_order': False, 'shape': " + _shape_text(shape) + ", \}"
+
+fn npy_prefix(descr: str, shape: [i64]) -> Bytes:
+    """Magic + length field + header block for a `.npy` container. Like
+    NumPy, the header is padded so that magic + length + header end on a
+    64-byte boundary, and format 2.0 is used when a 1.0 header would
+    overflow the 16-bit length field."""
+    head = _header_text(descr, shape)
+    v1_hlen = len(head) + 1 + ((64 - (10 + len(head) + 1) % 64) % 64)
+    major = 1
+    field = 2
+    hlen = v1_hlen
+    if v1_hlen > 65535:
+        major = 2
+        field = 4
+        hlen = len(head) + 1 + ((64 - (12 + len(head) + 1) % 64) % 64)
+    out = Bytes(8 + field)
+    for i in 0..6:
+        out[i] = _NPY_MAGIC[i]
+    out[6] = major
+    out[7] = 0
+    _put_le(out, 8, hlen, field)
+    body = head + " " * (hlen - len(head) - 1) + "\n"
+    core.bytes_append(out, body)
+    return out
+
+fn npy_encode(a: NDArray, descr: str = "<f8") -> Bytes:
+    """Serialize `a` as a complete `.npy` container held in memory."""
+    npy_dtype_info(descr)
+    out = npy_prefix(descr, a.shape)
+    core.bytes_append(out, npy_encode_payload(a, descr))
+    return out
+
+fn save_npy(path: str, a: NDArray, descr: str = "<f8") -> i64:
+    """Write `a` to `path` as a NumPy `.npy` file; returns the byte count.
+    The header and payload are written separately, so the payload is never
+    copied into a second buffer."""
+    npy_dtype_info(descr)
+    prefix = npy_prefix(descr, a.shape)
+    payload = npy_encode_payload(a, descr)
+    write_file(path, prefix)
+    append_file(path, payload)
+    return len(prefix) + len(payload)
