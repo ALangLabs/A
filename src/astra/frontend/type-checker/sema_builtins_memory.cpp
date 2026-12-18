@@ -20,11 +20,20 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     else if (linalg == "linalg_softmax") expected = 1;
     else if (linalg == "linalg_attention") expected = 6;
     else if (name == "linalg_bmm" || name == "linalg_einsum2") expected = 6;
-    if (call.args.size() != expected) {
+    // The dtype-tagged entries take one optional trailing tag (32 = f32
+    // element storage, 64 = f64; omitted = follow the operands' storage).
+    std::size_t maxArgs = expected;
+    if (linalg == "linalg_matmul" || linalg == "linalg_softmax")
+      maxArgs = expected + 1;
+    if (call.args.size() != expected && call.args.size() != maxArgs) {
       builtinArityError(name, call, expected);
       inferCallArgTypes(call);
       return linalg == "linalg_dot" ? typeFloat(64) : typeArray(typeFloat(64));
     }
+    if (call.args.size() == maxArgs && maxArgs != expected)
+      requireInteger(inferExpr(*call.args[maxArgs - 1].value),
+                     call.args[maxArgs - 1].value->span,
+                     "The dtype tag passed to '" + name + "'");
     for (std::size_t i = 0; i < call.args.size(); i++) inferExpr(*call.args[i].value);
     return linalg == "linalg_dot" ? typeFloat(64) : typeArray(typeFloat(64));
   }
@@ -50,6 +59,28 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     for (std::size_t i = 1; i < call.args.size(); ++i)
       inferExpr(*call.args[i].value);
     return returnsScalar ? typeFloat(64) : typeArray(typeFloat(64));
+  }
+
+  if (name == "f32list") {
+    // f32list(seq) -> [f32]: a list whose element storage is binary32.
+    if (call.args.size() != 1) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return typeArray(typeFloat(32));
+    }
+    inferExpr(*call.args[0].value);
+    return typeArray(typeFloat(32));
+  }
+
+  if (name == "array_dtype") {
+    // array_dtype(seq) -> str: the element storage an array actually has.
+    if (call.args.size() != 1) {
+      builtinArityError(name, call, 1);
+      inferCallArgTypes(call);
+      return typeString();
+    }
+    inferExpr(*call.args[0].value);
+    return typeString();
   }
 
   if (name == "f32s") {

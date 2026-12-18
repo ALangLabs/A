@@ -497,7 +497,7 @@ aval method_str(aval obj, const char *name, uint64_t n, aval *argv) {
                path, which raises the proper type error on item 0. */
             if (io && (io->type == T_LIST || io->type == T_TUPLE ||
                        io->type == T_SET) &&
-                !arr_packed((AArr *)io))
+                !arr_packed((AArr *)io) && !arr_f32((AArr *)io))
                 return join_items_aval(obj, ((AArr *)io)->h.len,
                                        ((AArr *)io)->items);
             /* Generic iterable: stream into an AVec (an iterator cannot

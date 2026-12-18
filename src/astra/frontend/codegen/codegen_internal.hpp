@@ -151,6 +151,7 @@ inline int builtinRuntimeId(const std::string& name) {
       {"kernels_dt_bits_arr", 348}, {"kernels_dt_from_bits", 349}, {"kernels_dt_from_bits_arr", 350},
       {"kernels_dt_name", 351}, {"kernels_dt_itemsize", 352}, {"kernels_linear", 353},
       {"kernels_matmul_nt", 354}, {"kernels_matmul_tn", 355}, {"kernels_colsum", 356},
+      {"f32list", 357}, {"array_dtype", 358},
   };
   auto it = kMap.find(name);
   return it == kMap.end() ? -1 : it->second;

@@ -179,8 +179,9 @@ static int values_equal_body(aval a, aval b) {
             }
             /* aval + aval: read the item pointers once and inline the
                int-int compare (the dominant element kind) instead of two
-               arr_elem calls per element. */
-            if (!arr_packed(x) && !arr_packed(y)) {
+               arr_elem calls per element. f32 storage has no aval items
+               array, so it takes the arr_elem loop below (which promotes). */
+            if (!arr_packed(x) && !arr_packed(y) && !arr_f32(x) && !arr_f32(y)) {
                 aval *xi = x->items, *yi = y->items;
                 for (uint64_t i = 0; i < x->h.len; ++i) {
                     aval xa = xi[i], xb = yi[i];

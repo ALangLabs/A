@@ -238,6 +238,17 @@ aval list_pop(aval v, int64_t idx, int has_idx) {
         arr_shrink(a);
         return mkint_full(r);
     }
+    if (arr_f32(a)) {
+        /* f32 storage shifts in place: a pop is a read that returns the
+           promoted element, not a reason to widen the whole array. */
+        float *ff = arr_f32_items(a);
+        float r = ff[i];
+        memmove(ff + i, ff + i + 1,
+                (size_t)(a->h.len - (uint64_t)i - 1) * sizeof(float));
+        a->h.len--;
+        arr_shrink(a);
+        return mkdouble((double)r);
+    }
     arr_ensure_aval(a);
     aval r = a->items[i];
     memmove(a->items + i, a->items + i + 1,

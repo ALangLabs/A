@@ -1,0 +1,55 @@
+# dtype surface: array_dtype(), f32list(), the dtype-tagged native kernels,
+# and NDArray.dtype()/astype(). The fp32 matmul result is compared against the
+# fp64 path element-wise and must agree to within single precision.
+import std:math
+
+# --- storage reporting -------------------------------------------------------
+print(array_dtype(f32list([0.1, 0.2])))
+print(array_dtype([0.1, 0.2]))
+print(array_dtype([1, 2]))
+print(array_dtype([true, false]))
+
+a = math.array([[1.0, 2.0], [3.0, 4.0]])
+print(a.dtype(), a.shape)
+b = a.astype("f32")
+print(b.dtype(), b.shape)
+print(b.data[0])
+print(a.astype("f64").data[0])
+
+# --- fp32 kernel vs fp64 kernel, 2x3 * 3x2 ----------------------------------
+# values with no exact binary32 form, so the fp32 accumulators actually
+# differ from the fp64 ones and the tolerance is a real check
+x32 = f32list([0.1, 1.0 / 3.0, 1.0 / 7.0, 0.2, 0.9, 1.0 / 9.0])
+y32 = f32list([0.7, 0.11, 0.13, 1.0 / 3.0, 1.1, 0.17])
+x64 = [0.1, 1.0 / 3.0, 1.0 / 7.0, 0.2, 0.9, 1.0 / 9.0]
+y64 = [0.7, 0.11, 0.13, 1.0 / 3.0, 1.1, 0.17]
+r32 = linalg_matmul(x32, y32, 2, 3, 2)
+r64 = linalg_matmul(x64, y64, 2, 3, 2)
+print(array_dtype(r32), array_dtype(r64))
+d0 = abs(r32[0] - r64[0])
+d1 = abs(r32[3] - r64[3])
+print(d0 < 1e-6, d1 < 1e-6)
+
+# An explicit tag forces the storage either way.
+print(array_dtype(linalg_matmul(x64, y64, 2, 3, 2, 32)))
+print(array_dtype(linalg_matmul(x32, y32, 2, 3, 2, 64)))
+
+# --- softmax over f32 storage -----------------------------------------------
+s32 = linalg_softmax(f32list([1.0, 2.0, 3.0]))
+s64 = linalg_softmax([1.0, 2.0, 3.0])
+print(array_dtype(s32))
+print(abs(s32[0] - s64[0]) < 1e-7, abs(s32[2] - s64[2]) < 1e-7)
+tot = 0.0
+for v in s32:
+    tot += v
+print(abs(tot - 1.0) < 1e-6)
+
+# --- NDArray matmul keeps binary32 storage when both sides are fp32 ---------
+ma = a.astype("f32")
+mb = a.astype("f32")
+mc = math.matmul(ma, mb)
+md = math.matmul(a, a)
+print(mc.dtype(), md.dtype())
+print(mc.data)
+print(md.data)
+print(abs(mc.data[0] - md.data[0]) < 1e-6, abs(mc.data[3] - md.data[3]) < 1e-6)

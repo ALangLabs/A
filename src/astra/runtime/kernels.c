@@ -413,7 +413,7 @@ aval kernels_normalize(uint64_t n, aval *argv) {
  * interpreter's int-preserving reductions such as `sum`. */
 static int list_all_int(AArr *a) {
     if (arr_packed(a)) return 1;
-    if (arr_boolb(a)) return 0;
+    if (arr_boolb(a) || arr_f32(a)) return 0;
     for (uint64_t i = 0; i < a->h.len; i++)
         if (!a_is_int(a->items[i])) return 0;
     return 1;

@@ -1683,8 +1683,8 @@ static int py_collect_args(aval seq, aval **out_items, uint64_t *out_n,
     if (!o) return 0;
     if (o->type == T_LIST || o->type == T_TUPLE || o->type == T_SET) {
         AArr *a = (AArr *)o;
-        if (arr_packed(a)) {
-            /* Packed-int storage: items is NULL and elements live in
+        if (arr_packed(a) || arr_f32(a)) {
+            /* Packed-int / f32 storage: items is NULL and elements live in
                iitems; materialize avals so callers can treat the result
                as a plain aval array. */
             aval *items = (aval *)xmalloc((size_t)(a->h.len ? a->h.len : 1) *

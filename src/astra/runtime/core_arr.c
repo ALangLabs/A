@@ -27,7 +27,7 @@ static uint64_t arr_next_cap(uint64_t cap, uint64_t need) {
 void arr_reserve(AArr *a, uint64_t need) {
     /* Safety net: any caller that reserved aval capacity on a packed
        or byte-packed array first converts it back to aval storage. */
-    if (arr_packed(a) || arr_boolb(a)) arr_ensure_aval(a);
+    if (arr_packed(a) || arr_boolb(a) || arr_f32(a)) arr_ensure_aval(a);
     if (need <= a->h.cap) return;
     uint64_t nc = arr_next_cap(a->h.cap, need);
     a->items = (aval *)xrealloc(a->items, (size_t)nc * sizeof(aval));
@@ -47,11 +47,34 @@ void arr_reserve_i64(AArr *a, uint64_t need) {
 
 int arr_packed(const AArr *a) { return (a->flags & ARR_F_PACKED) != 0; }
 int arr_boolb(const AArr *a) { return (a->flags & ARR_F_BOOLB) != 0; }
+int arr_f32(const AArr *a) { return (a->flags & ARR_F_F32) != 0; }
+
+void arr_reserve_f32(AArr *a, uint64_t need) {
+    if (need <= a->h.cap) return;
+    uint64_t nc = arr_next_cap(a->h.cap, need);
+    a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(float));
+    arr_iitems_raw(a);   /* raw float bits never hold pointers */
+    a->h.cap = nc;
+}
 
 /* Convert packed int64 storage back to aval elements in place. Lazy and
    reversible: nothing here sets ARR_F_NOMIX, so a later arr_push_int /
    arr_try_pack may pack the array again if it is still all-integer. */
 void arr_ensure_aval(AArr *a) {
+    if (arr_f32(a)) {
+        /* float -> double is exact, so every element keeps its value and
+           only the aval encoding changes. */
+        uint64_t cap = a->h.cap ? a->h.cap : 1;
+        aval *items = (aval *)xmalloc((size_t)cap * sizeof(aval));
+        const float *ff = arr_f32_items(a);
+        for (uint64_t i = 0; i < a->h.len; ++i)
+            items[i] = mkdouble((double)ff[i]);
+        free(a->iitems);
+        a->iitems = NULL;
+        a->items = items;
+        a->flags &= ~ARR_F_F32;
+        return;
+    }
     if (arr_boolb(a)) {
         uint64_t cap = a->h.cap ? a->h.cap : 1;
         aval *items = (aval *)xmalloc((size_t)cap * sizeof(aval));
@@ -92,7 +115,7 @@ static void arr_to_packed(AArr *a) {
 /* Pack an aval T_LIST whose elements are all integers. No-op for
    tuples/sets, already-packed arrays, and arrays marked NOMIX. */
 void arr_try_pack(AArr *a) {
-    if (a->h.type != T_LIST || arr_packed(a) || arr_boolb(a) ||
+    if (a->h.type != T_LIST || arr_packed(a) || arr_boolb(a) || arr_f32(a) ||
         (a->flags & ARR_F_NOMIX) || (a->flags & ARR_F_HAS_VIEW))
         return;
     for (uint64_t i = 0; i < a->h.len; ++i)
@@ -111,8 +134,8 @@ aval arr_try_scalar(aval v) {
     AObj *o = obj_of(v);
     if (!o || o->type != T_LIST) return v;
     AArr *a = (AArr *)o;
-    if (arr_packed(a) || arr_boolb(a) || (a->flags & ARR_F_F64) ||
-        !a->items || a->h.len == 0)
+    if (arr_packed(a) || arr_boolb(a) || arr_f32(a) ||
+        (a->flags & ARR_F_F64) || !a->items || a->h.len == 0)
         return v;
     uint64_t n = a->h.len;
     int all_bool = 1, all_int = 1, all_dbl = 1;
@@ -142,6 +165,7 @@ aval arr_try_scalar(aval v) {
 aval arr_elem(const AArr *a, uint64_t i) {
     if (arr_boolb(a))
         return ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;
+    if (arr_f32(a)) return mkdouble((double)arr_f32_items(a)[i]);  /* promote */
     return arr_packed(a) ? mkint_full(a->iitems[i]) : a->items[i];
 }
 
@@ -169,6 +193,9 @@ void arr_shrink(AArr *a) {
     uint64_t nc = a->h.len + a->h.len / 2 + 4;
     if (arr_boolb(a)) {
         a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc);
+        arr_iitems_raw(a);
+    } else if (arr_f32(a)) {
+        a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(float));
         arr_iitems_raw(a);
     } else if (arr_packed(a))
         a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(int64_t));
@@ -222,6 +249,19 @@ void arr_push(AArr *a, aval v) {
         a->flags |= ARR_F_NOMIX;
         arr_ensure_aval(a);
     }
+    /* f32 storage keeps every numeric element at single precision (the
+       declared element type is what put the array here), so an int or a
+       double pushes as one rounding cast. Anything else — a pointer, a
+       string, none — is not representable and converts the array back to
+       aval storage, like every other storage kind degrading. */
+    if (arr_f32(a)) {
+        if (is_num(v)) {
+            arr_reserve_f32(a, (uint64_t)a->h.len + 1);
+            arr_f32_items(a)[a->h.len++] = (float)num_to_double(v);
+            return;
+        }
+        arr_ensure_aval(a);
+    }
     arr_reserve(a, (uint64_t)a->h.len + 1);
     /* Keep ARR_F_F64 exact as elements arrive instead of only marking
        all-double literals up front: a T_LIST that has held nothing but plain
@@ -245,6 +285,13 @@ void arr_push(AArr *a, aval v) {
 void arr_push_int(AArr *a, aval v) {
     if (a->h.len == UINT32_MAX) panicf("array too large");
     if (arr_boolb(a)) arr_ensure_aval(a);
+    /* An f32 list keeps single-precision storage for int pushes too:
+       fall through to arr_push, which truncates the value to a float
+       instead of packing. */
+    if (arr_f32(a)) {
+        arr_push(a, v);
+        return;
+    }
     if (!is_int_val(v)) {
         arr_push(a, v);
         return;
@@ -268,6 +315,115 @@ void arr_push_int(AArr *a, aval v) {
         a->flags |= ARR_F_NOMIX;
     }
     arr_push(a, v);
+}
+
+/* Convert a T_LIST's element storage to float32 in place. The values keep
+   their promoted meaning (each stored element is the binary32 nearest the
+   double it held), so this is a representation change, not a semantics
+   change: reads keep returning doubles. A list that cannot take f32
+   storage keeps aval elements and is returned unchanged — a non-list
+   container, a list a live T_VIEW aliases (conversion frees items[]), or
+   a list holding a non-numeric element (a str/none/list has no binary32
+   form). */
+aval a_list_to_f32(aval v) {
+    AObj *o = obj_of(v);
+    if (!o || o->type != T_LIST) return v;
+    AArr *a = (AArr *)o;
+    if (arr_f32(a) || (a->flags & ARR_F_HAS_VIEW)) return v;
+    uint64_t n = a->h.len;
+    for (uint64_t i = 0; i < n; ++i)
+        if (!is_num(arr_elem(a, i))) return v;
+    if (n == 0) {
+        /* An empty list is the one case worth marking without allocating:
+           `[f32] xs = []` then appends keeps storing binary32 because
+           arr_push sees the flag. */
+        free(a->items);
+        free(a->iitems);
+        a->items = NULL;
+        a->iitems = NULL;
+        a->h.cap = 0;
+        a->flags = (a->flags & ~(ARR_F_PACKED | ARR_F_BOOLB | ARR_F_F64)) |
+                   ARR_F_F32;
+        return v;
+    }
+    float *nf = (float *)xmalloc((size_t)n * sizeof(float));
+    for (uint64_t i = 0; i < n; ++i)
+        nf[i] = (float)a_arr_num(a, i, "f32 list element");
+    free(a->items);
+    free(a->iitems);
+    a->items = NULL;
+    a->iitems = (int64_t *)(void *)nf;
+    a->h.cap = n;
+    a->flags = (a->flags & ~(ARR_F_PACKED | ARR_F_BOOLB | ARR_F_F64)) |
+               ARR_F_F32;
+    arr_iitems_raw(a);
+    return v;
+}
+
+/* f32list(seq) -> [f32]: a fresh list holding the elements of any sequence
+   at single precision. The source is never mutated (a same-typed list is
+   copied), so `f32list(xs)` is a pure "narrow a copy" operation. */
+aval bi_f32list(uint64_t n, aval *argv) {
+    want_args("f32list", n, 1, 1);
+    AObj *o = obj_of(argv[0]);
+    if (!o || (o->type != T_LIST && o->type != T_TUPLE && o->type != T_SET)) {
+        aval tmp = collect_iterable(argv[0]);
+        return a_list_to_f32(tmp);
+    }
+    return a_list_copy_f32(argv[0]);
+}
+
+/* array_dtype(xs) -> "f32" | "f64" | "i64" | "bool" | "str" | "object".
+   Reports the element STORAGE an array currently has, which is what decides
+   whether a kernel can read it as binary32. A non-array keeps its value
+   kind name so callers can report a sensible dtype for scalars. */
+aval bi_array_dtype(uint64_t n, aval *argv) {
+    want_args("array_dtype", n, 1, 1);
+    AObj *o = obj_of(argv[0]);
+    if (o && (o->type == T_LIST || o->type == T_TUPLE || o->type == T_SET)) {
+        AArr *a = (AArr *)o;
+        const char *k = NULL;
+        if (arr_f32(a)) k = "f32";
+        else if (arr_packed(a)) k = "i64";
+        else if (arr_boolb(a)) k = "bool";
+        else if (a->flags & ARR_F_F64) k = "f64";
+        else {
+            int all_dbl = 1, all_int = a->h.len != 0;
+            for (uint64_t i = 0; i < a->h.len && (all_dbl || all_int); ++i) {
+                aval e = a->items[i];
+                if (!a_is_double(e)) all_dbl = 0;
+                if (!is_int_val(e)) all_int = 0;
+            }
+            if (all_dbl) {
+                arr_f64_mark(a);   /* verified all-double: record it */
+                k = "f64";
+            } else if (all_int) k = "i64";
+            else k = "object";
+        }
+        return a_str_new(k, strlen(k));
+    }
+    if (o && (o->type == T_STR || o->type == T_CHAR || o->type == T_ROPE))
+        return a_str_new("str", 3);
+    if (a_is_double(argv[0])) return a_str_new("f64", 3);
+    if (is_int_val(argv[0])) return a_str_new("i64", 3);
+    if (argv[0] == A_TRUE || argv[0] == A_FALSE) return a_str_new("bool", 4);
+    return a_str_new("object", 6);
+}
+
+/* Ascending in-place sort of ARR_F_F32 storage. Equal (and NaN) elements
+   compare 0, matching the aval path's `a_lt` ordering. */
+static int cmp_f32_asc(const void *pa, const void *pb) {
+    float x = *(const float *)pa, y = *(const float *)pb;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+void arr_sort_f32(AArr *a) {
+    if (a->h.len > 1)
+        qsort(arr_f32_items(a), (size_t)a->h.len, sizeof(float), cmp_f32_asc);
+}
+
+/* Fresh f32-storage list holding the elements of any iterable. */
+aval a_list_copy_f32(aval v) {
+    return a_list_to_f32(collect_iterable(v));
 }
 
 ADict *dict_of(aval v, const char *what) {
