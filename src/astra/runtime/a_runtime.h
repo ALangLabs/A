@@ -518,6 +518,7 @@ aval a_set_new(void);
 aval a_set_add(aval s, aval v);
 aval a_range_new(aval lo, aval hi, aval step);
 int64_t a_range_bound(aval v, int64_t is_step);  /* expect_int64, range() wording */
+int64_t a_range_len(aval v);                     /* T_RANGE trip count, -1 otherwise */
 
 /* indexing / slicing */
 aval a_getitem(aval obj, aval idx);             /* str/list/tuple/dict */

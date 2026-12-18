@@ -227,6 +227,23 @@ int64_t a_range_bound(aval v, int64_t is_step) {
     return expect_int64(v, is_step ? "range() step" : "range() argument");
 }
 
+/* Exact iteration count for a T_RANGE, or -1 for anything else. Used by
+   the emitter's auto-parfor to size worker chunks; |step| >= 1 is
+   guaranteed by a_range_new. Computed in long double so hi-lo cannot
+   overflow; the result only sizes chunks, never feeds user values. */
+int64_t a_range_len(aval v) {
+    ARange *r = (ARange *)obj_of(v);
+    if (!r || r->h.type != T_RANGE) return -1;
+    long double d = r->step > 0 ? (long double)r->hi - (long double)r->lo
+                                : (long double)r->lo - (long double)r->hi;
+    if (d <= 0) return 0;
+    long double st = r->step > 0 ? (long double)r->step
+                                 : -(long double)r->step;
+    long double cnt = (d + st - 1) / st;
+    if (cnt >= (long double)INT64_MAX) return INT64_MAX;
+    return (int64_t)cnt;
+}
+
 /* ------------------------------------------------------------------ */
 /* deep copy (copy() builtin)                                          */
 /* ------------------------------------------------------------------ */

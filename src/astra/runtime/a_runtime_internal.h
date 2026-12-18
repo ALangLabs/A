@@ -755,6 +755,7 @@ aval a_set_new(void);
 aval a_set_add(aval s, aval v);
 aval a_range_new(aval lo, aval hi, aval step);
 int64_t a_range_bound(aval v, int64_t is_step);
+int64_t a_range_len(aval v);
 int64_t normalize_index(int64_t idx, uint64_t len);
 AArr *view_root(aval v, int64_t *off);
 int64_t slice_bound(aval v, int64_t n, int64_t lower, int64_t upper, int64_t dflt);

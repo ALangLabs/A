@@ -331,6 +331,12 @@ class MlirDialectEmitter {
   };
   std::vector<PendingParfor> pendingParfors_;
   int parforCounter_ = 0;
+  // Adaptive chunk sizing: aim for ~kParforTargetFibers worker fibers,
+  // never more than kParforChunkMax items per chunk list. kParforChunk is
+  // the fixed fallback when a_range_len can't prove a count (-1).
+  static constexpr int kParforTargetFibers = 512;
+  static constexpr int kParforChunkMax = 1048576;
+  static constexpr int kParforChunk = 2048;
   // >=0 restricts emission to one module's owned decls (runModule path);
   // symbol tables still cover the whole graph so cross-module references
   // resolve to identical mangled names. -1 = whole-graph mode.
@@ -915,6 +921,17 @@ class MlirDialectEmitter {
   std::unordered_map<const FnDecl*, std::unordered_map<std::string, std::string>>
       cleanLocalElem_;
   const FnDecl* curFnDecl_ = nullptr;
+  // Subset of the clean proofs whose binding value is a FRESH array
+  // constructor (literal/comprehension/repeat/concat — see
+  // isFreshArrayCtor). Fresh + no-escape means the AArr object is
+  // uniquely owned, so its header fields cannot change during the
+  // function and loads of them may carry !invariant.load. Names bound
+  // from calls/aliases (`a = f()`, `a = shared`) stay clean for the
+  // per-access flag-checked path but are excluded here: the aliased
+  // object could be mutated through another name.
+  std::unordered_set<std::string> invHdrNames_;
+  std::unordered_map<const FnDecl*, std::unordered_set<std::string>>
+      invHdrLocal_;
 
   // Element-kind classifier shared by the clean-array proof and the
   // use-site gate. "i64"/"f64" name the RUNTIME storage kind (packed i64 /
@@ -950,6 +967,10 @@ class MlirDialectEmitter {
     std::unordered_map<std::string, std::vector<std::string>> storeKinds;
     std::unordered_set<std::string> bad;
     std::unordered_set<std::string> fields;
+    // names whose single binding value is a freshly-allocated array
+    // (literal/comprehension/repeat/concat) — un-aliased by construction,
+    // so combined with the no-escape proof the AArr header is invariant.
+    std::unordered_set<std::string> fresh;
     bool sawLambda = false;  // lambda captures every in-scope local by value
   };
 
@@ -1080,6 +1101,30 @@ class MlirDialectEmitter {
     }
   }
 
+  // Does `e` evaluate to a freshly-allocated array that no other name can
+  // alias? Array literals, comprehensions, and array `*`/`+` ops all build
+  // a new AArr in the runtime; calls, idents, indexing, and fields can
+  // return shared storage and are excluded.
+  static bool isFreshArrayCtor(const Expr* e) {
+    if (!e) return false;
+    switch (e->kind) {
+      case ExprKind::ArrayLit:
+      case ExprKind::Comprehension:
+        return true;
+      case ExprKind::Binary: {
+        const BinaryExpr& b = static_cast<const BinaryExpr&>(*e);
+        // `*` repeats get the arr_try_scalar densify post-pass; `+`
+        // concat does not, so concat results keep aval storage and are
+        // excluded (their flag check is load-bearing).
+        if (b.binop != BinOp::Mul) return false;
+        TypePtr t = resolveType(e->inferredType);
+        return t && t->kind == TypeKind::Array;
+      }
+      default:
+        return false;
+    }
+  }
+
   void elemScanStmt(const Stmt& s, ElemArrScan& sc) {
     switch (s.kind) {
       case StmtKind::Let: {
@@ -1087,6 +1132,7 @@ class MlirDialectEmitter {
         sc.writes[l.name]++;
         sc.initEk[l.name] =
             l.init ? arrayElemKindOf(l.init->inferredType) : "";
+        if (l.init && isFreshArrayCtor(l.init.get())) sc.fresh.insert(l.name);
         if (l.init) elemScanExpr(*l.init, false, sc);
         return;
       }
@@ -1098,6 +1144,7 @@ class MlirDialectEmitter {
           sc.writes[nm]++;
           sc.initEk[nm] = a.value ? arrayElemKindOf(a.value->inferredType)
                                   : "";
+          if (a.value && isFreshArrayCtor(a.value.get())) sc.fresh.insert(nm);
           if (a.value) elemScanExpr(*a.value, false, sc);
           return;
         }
@@ -1204,6 +1251,7 @@ class MlirDialectEmitter {
 
   void collectCleanElemArrays() {
     cleanElemNames_.clear();
+    invHdrNames_.clear();
     ElemArrScan sc;
     for (const auto& p : fnDecls_)
       if (p.first && !p.first->body.empty()) elemScanStmts(p.first->body, sc);
@@ -1229,7 +1277,10 @@ class MlirDialectEmitter {
       if (sk != sc.storeKinds.end())
         for (const std::string& vk : sk->second)
           if (vk != ek) { ok = false; break; }
-      if (ok) cleanElemNames_[name] = ek;
+      if (ok) {
+        cleanElemNames_[name] = ek;
+        if (sc.fresh.count(name)) invHdrNames_.insert(name);
+      }
     }
     // Per-body proofs for fn-local arrays. A body's local `xs` is only
     // visible inside that body, so a fresh scan of just its statements is
@@ -1237,6 +1288,7 @@ class MlirDialectEmitter {
     // every in-scope local's aval into the closure env unconditionally, and
     // an escaping closure could mutate the array invisibly to the scan.
     cleanLocalElem_.clear();
+    invHdrLocal_.clear();
     auto scanBody = [&](const FnDecl* fn) {
       if (!fn || fn->body.empty()) return;
       ElemArrScan ls;
@@ -1259,7 +1311,10 @@ class MlirDialectEmitter {
         if (sk != ls.storeKinds.end())
           for (const std::string& vk : sk->second)
             if (vk != ek) { ok = false; break; }
-        if (ok) cleanLocalElem_[fn][name] = ek;
+        if (ok) {
+          cleanLocalElem_[fn][name] = ek;
+          if (ls.fresh.count(name)) invHdrLocal_[fn].insert(name);
+        }
       }
     };
     for (const auto& p : fnDecls_) scanBody(p.first);
@@ -1736,6 +1791,18 @@ class MlirDialectEmitter {
   std::string ld(const std::string& p, const char* ty) {
     std::string r = nv();
     fn_ << "  " << r << " = llvm.load " << p << " : !llvm.ptr -> " << ty << "\n";
+    return r;
+  }
+  // !invariant.load: the pointee is never written during this function
+  // invocation, so LLVM may hoist/sink/CSE the load. Only sound for
+  // provably-clean arrays (see cleanElemNames_/cleanLocalElem_): their
+  // AArr header (type/len/cap/items/iitems/flags) is written once at
+  // construction and no proven use can realloc, convert storage, or
+  // unmark flags.
+  std::string ldInv(const std::string& p, const char* ty) {
+    std::string r = nv();
+    fn_ << "  " << r << " = llvm.load " << p << " {invariant} : !llvm.ptr -> "
+        << ty << "\n";
     return r;
   }
   void st(const std::string& p, const char* ty, const std::string& v) {
@@ -2300,8 +2367,16 @@ class MlirDialectEmitter {
   // branch re-enters a_getitem and converts with the same unboxFromAval
   // sequence typed consumers already use. Returns kind=="" to bail BEFORE
   // anything is emitted (caller falls back to the aval path).
+  // `invHdr`: the object is a provably-clean array (cleanElemNames_/
+  // cleanLocalElem_ proof at the use site), so its AArr header fields —
+  // type, len, flags, and the items/iitems data pointer — cannot change
+  // during this function. Header loads then carry !invariant.load so LLVM
+  // hoists them out of loops; element loads stay ordinary.
   TypedVal emitIndexGetElem(const std::string& obj, const TypedVal& it,
-                            const std::string& ek) {
+                            const std::string& ek, bool invHdr = false) {
+    auto ldh = [&](const std::string& p, const char* ty) -> std::string {
+      return invHdr ? ldInv(p, ty) : ld(p, ty);
+    };
     const char* lty = kindLLVMType(ek);
     std::string lslow = nl(), ldone = nl();
     std::string iv0 = it.isConst ? c64(it.iConst) : it.name;
@@ -2313,7 +2388,7 @@ class MlirDialectEmitter {
     std::string op = avalPayload(obj);
     // type @0 i32 must be T_LIST(2) or T_TUPLE(3)
     std::string tp = objField(op, 0);
-    std::string ty = ld(tp, "i32");
+    std::string ty = ldh(tp, "i32");
     std::string c2 = nv(), c3 = nv(), e2 = nv(), e3 = nv(), islt = nv();
     fn_ << "  " << c2 << " = llvm.mlir.constant(2 : i32) : i32\n";
     fn_ << "  " << c3 << " = llvm.mlir.constant(3 : i32) : i32\n";
@@ -2324,9 +2399,25 @@ class MlirDialectEmitter {
     fn_ << "^" << g3 << ":\n";
     // len @4 u32 -> i64
     std::string lp = objField(op, 4);
-    std::string len32 = ld(lp, "i32");
+    std::string len32 = ldh(lp, "i32");
     std::string len = nv();
     fn_ << "  " << len << " = llvm.zext " << len32 << " : i32 to i64\n";
+    // flags @32 i32 and the element-data pointer are header fields too:
+    // load them HERE, unconditionally, before any data-dependent branch.
+    // Loads inside the conditional fast/slow blocks cannot be hoisted by
+    // LICM (they'd have to be speculated onto paths where the object may
+    // not be a list at all); emitted unconditionally they are ordinary
+    // loop-invariant candidates — and with invHdr they carry
+    // !invariant.load so LLVM lifts them out of the loop entirely.
+    //   i1/i64 -> iitems @24;  f64 -> items @16 (raw-double aval words)
+    int fmask = ek == "i1" ? 16 : ek == "i64" ? 1 : 4;
+    std::string flv;
+    if (!invHdr) {
+      std::string fl = objField(op, 32);
+      flv = ldh(fl, "i32");
+    }
+    std::string dpo = objField(op, ek == "f64" ? 16 : 24);
+    std::string dp = ldh(dpo, "!llvm.ptr");
     // normalize index (raw i64, no aval decode)
     std::string z = nv();
     fn_ << "  " << z << " = llvm.mlir.zero : i64\n";
@@ -2346,33 +2437,35 @@ class MlirDialectEmitter {
     fn_ << "  llvm.cond_br " << inb << ", ^" << lget4 << "(" << inorm
         << " : i64), ^" << lslow << "\n";
     fn_ << "^" << lget4 << "(" << ig << ": i64):\n";
-    // flags @32 i32: the storage kind matching `ek` gets a raw load.
-    //   i1  -> ARR_F_BOOLB(16): iitems bytes
-    //   i64 -> ARR_F_PACKED(1):  iitems int64
-    //   f64 -> ARR_F_F64(4):     items aval words holding raw f64 bits
-    int fmask = ek == "i1" ? 16 : ek == "i64" ? 1 : 4;
-    std::string fl = objField(op, 32);
-    std::string flv = ld(fl, "i32");
-    std::string fm = nv(), fz = nv(), fhit = nv();
-    fn_ << "  " << fm << " = llvm.mlir.constant(" << fmask << " : i32) : i32\n";
-    fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
-    fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
-    std::string fhb = nv();
-    fn_ << "  " << fhb << " = llvm.icmp \"ne\" " << fhit << ", " << fz
-        << " : i32\n";
     std::string lfast = nl(), ifa = nv();
-    fn_ << "  llvm.cond_br " << fhb << ", ^" << lfast << "(" << ig
-        << " : i64), ^" << lslow << "\n";
+    if (invHdr) {
+      // Fresh+clean arrays are densified to `ek`'s storage kind by
+      // arr_try_scalar at construction and every proven store preserves
+      // it — the flag check cannot fail, so go straight to the raw load.
+      fn_ << "  llvm.br ^" << lfast << "(" << ig << " : i64)\n";
+    } else {
+      // the storage kind matching `ek` gets a raw load.
+      //   i1  -> ARR_F_BOOLB(16): iitems bytes
+      //   i64 -> ARR_F_PACKED(1):  iitems int64
+      //   f64 -> ARR_F_F64(4):     items aval words holding raw f64 bits
+      std::string fm = nv(), fz = nv(), fhit = nv();
+      fn_ << "  " << fm << " = llvm.mlir.constant(" << fmask << " : i32) : i32\n";
+      fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+      fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
+      std::string fhb = nv();
+      fn_ << "  " << fhb << " = llvm.icmp \"ne\" " << fhit << ", " << fz
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fhb << ", ^" << lfast << "(" << ig
+          << " : i64), ^" << lslow << "\n";
+    }
     std::string rdone = nv();
     // fast: raw element load -> ek-typed value
     fn_ << "^" << lfast << "(" << ifa << ": i64):\n";
     {
       std::string raw;
       if (ek == "i1") {
-        std::string ip2 = objField(op, 24);
-        std::string ipv = ld(ip2, "!llvm.ptr");
         std::string p8 = nv();
-        fn_ << "  " << p8 << " = llvm.getelementptr " << ipv << "[" << ifa
+        fn_ << "  " << p8 << " = llvm.getelementptr " << dp << "[" << ifa
             << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
         std::string by = ld(p8, "i8");
         std::string zb8 = nv();
@@ -2381,14 +2474,10 @@ class MlirDialectEmitter {
         fn_ << "  " << raw << " = llvm.icmp \"ne\" " << by << ", " << zb8
             << " : i8\n";
       } else if (ek == "i64") {
-        std::string ip2 = objField(op, 24);
-        std::string ipv = ld(ip2, "!llvm.ptr");
-        std::string ep = elemPtr(ipv, ifa);
+        std::string ep = elemPtr(dp, ifa);
         raw = ld(ep, "i64");
       } else {  // f64: items @16 holds raw-double aval words
-        std::string ip2 = objField(op, 16);
-        std::string ipv = ld(ip2, "!llvm.ptr");
-        std::string ep = elemPtr(ipv, ifa);
+        std::string ep = elemPtr(dp, ifa);
         std::string w = ld(ep, "i64");
         raw = nv();
         fn_ << "  " << raw << " = llvm.bitcast " << w << " : i64 to f64\n";
@@ -3963,8 +4052,13 @@ class MlirDialectEmitter {
   // cur advances with overflow saturation to hi. The loop variable binds
   // as a typed i64 local when the assign-kind scan proves it is never
   // rebound to a non-i64 scalar, so body arithmetic stays unboxed.
+  // `unitStep`: step is the constant 1 or -1. Then `cur` is bounded by
+  // hi/lo respectively, so `cur + step` can never overflow — the
+  // saturation selects in the generic advance are dead code and the
+  // increment collapses to a plain add.
   void emitCountedLoop(const ForStmt& s, const std::string& lo,
-                       const std::string& hi, const std::string& st) {
+                       const std::string& hi, const std::string& st,
+                       bool unitStep = false) {
     // step == 0 -> panic before the first iteration (a_range_new parity)
     std::string zc = nl(), zo = nl();
     {
@@ -4031,29 +4125,36 @@ class MlirDialectEmitter {
     popScope();
     if (!terminated_) fn_ << "  llvm.br ^" << lincr << "\n";
     fn_ << "^" << lincr << ":\n";
-    // Advance with the same saturation as ITAG_RANGE: on overflow cur is
-    // set to hi so the next check terminates.
-    std::string limP = nv(), ovP = nv(), sum = nv(), nP = nv();
-    std::string imax = c64(INT64_MAX);
-    fn_ << "  " << limP << " = llvm.sub " << imax << ", " << st << " : i64\n";
-    fn_ << "  " << ovP << " = llvm.icmp \"sgt\" " << c << ", " << limP
-        << " : i64\n";
-    fn_ << "  " << sum << " = llvm.add " << c << ", " << st << " : i64\n";
-    fn_ << "  " << nP << " = llvm.select " << ovP << ", " << hi << ", "
-        << sum << " : i1, i64\n";
-    std::string limN = nv(), ovN = nv(), nN = nv(), nxt = nv();
-    // INT64_MIN as -INT64_MAX-1: the bare -9223372036854775808 literal does
-    // not round-trip through MLIR's integer-attr parser.
-    std::string iMin = nv();
-    std::string nmax = c64(-INT64_MAX), one = c64(1);
-    fn_ << "  " << iMin << " = llvm.sub " << nmax << ", " << one << " : i64\n";
-    fn_ << "  " << limN << " = llvm.sub " << iMin << ", " << st << " : i64\n";
-    fn_ << "  " << ovN << " = llvm.icmp \"slt\" " << c << ", " << limN
-        << " : i64\n";
-    fn_ << "  " << nN << " = llvm.select " << ovN << ", " << hi << ", "
-        << sum << " : i1, i64\n";
-    fn_ << "  " << nxt << " = llvm.select " << sp << ", " << nP << ", "
-        << nN << " : i1, i64\n";
+    std::string nxt = nv();
+    if (unitStep) {
+      // |step| == 1: cur is strictly inside (lo, hi] / [lo, hi), so
+      // cur + step cannot overflow — plain add, no saturation selects.
+      fn_ << "  " << nxt << " = llvm.add " << c << ", " << st << " : i64\n";
+    } else {
+      // Advance with the same saturation as ITAG_RANGE: on overflow cur is
+      // set to hi so the next check terminates.
+      std::string limP = nv(), ovP = nv(), sum = nv(), nP = nv();
+      std::string imax = c64(INT64_MAX);
+      fn_ << "  " << limP << " = llvm.sub " << imax << ", " << st << " : i64\n";
+      fn_ << "  " << ovP << " = llvm.icmp \"sgt\" " << c << ", " << limP
+          << " : i64\n";
+      fn_ << "  " << sum << " = llvm.add " << c << ", " << st << " : i64\n";
+      fn_ << "  " << nP << " = llvm.select " << ovP << ", " << hi << ", "
+          << sum << " : i1, i64\n";
+      std::string limN = nv(), ovN = nv(), nN = nv();
+      // INT64_MIN as -INT64_MAX-1: the bare -9223372036854775808 literal does
+      // not round-trip through MLIR's integer-attr parser.
+      std::string iMin = nv();
+      std::string nmax = c64(-INT64_MAX), one = c64(1);
+      fn_ << "  " << iMin << " = llvm.sub " << nmax << ", " << one << " : i64\n";
+      fn_ << "  " << limN << " = llvm.sub " << iMin << ", " << st << " : i64\n";
+      fn_ << "  " << ovN << " = llvm.icmp \"slt\" " << c << ", " << limN
+          << " : i64\n";
+      fn_ << "  " << nN << " = llvm.select " << ovN << ", " << hi << ", "
+          << sum << " : i1, i64\n";
+      fn_ << "  " << nxt << " = llvm.select " << sp << ", " << nP << ", "
+          << nN << " : i1, i64\n";
+    }
     store(cur, nxt);
     fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lend << ":\n";
@@ -4062,16 +4163,25 @@ class MlirDialectEmitter {
     contLabels_.pop_back();
   }
 
+  // True when `e` is an integer literal ±1 — used to prove the counted
+  // loop's advance cannot overflow (cur is bounded by hi/lo).
+  static bool isUnitStepLit(const Expr* e) {
+    if (!e || e->kind != ExprKind::IntLit) return false;
+    const auto* il = static_cast<const IntLitExpr*>(e);
+    return il->value == 1 || il->value == -1;
+  }
+
   void emitForRange(const ForStmt& s) {
     const auto& r = *static_cast<const RangeExpr*>(s.iterable.get());
     // a_range_bound returns the raw i64 bound (expect_int64 checks, same
     // panics as a_range_new) — not an aval word.
     std::string lo = callI64("a_range_bound", {evalExpr(*r.start), c64(0)});
     std::string hi = callI64("a_range_bound", {evalExpr(*r.end), c64(0)});
+    const bool unit = !r.step || isUnitStepLit(r.step.get());
     std::string st = r.step
                          ? callI64("a_range_bound", {evalExpr(*r.step), c64(1)})
                          : c64(1);
-    emitCountedLoop(s, lo, hi, st);
+    emitCountedLoop(s, lo, hi, st, unit);
   }
 
   // True when `range(...)` resolved to the builtin (Sema-set flags, so a
@@ -4079,7 +4189,7 @@ class MlirDialectEmitter {
   // shape bi_range accepts. lo/hi/st get the raw i64 bounds in bi_range's
   // argument order.
   bool rangeCallBounds(const CallExpr& c, std::string& lo, std::string& hi,
-                       std::string& st) {
+                       std::string& st, bool& unit) {
     if (!c.calleeIsBuiltin || c.calleeBuiltin != "range") return false;
     const std::size_t na = c.args.size();
     if (na < 1 || na > 3) return false;
@@ -4090,6 +4200,7 @@ class MlirDialectEmitter {
                  : c64(0);
     hi = callI64("a_range_bound",
                  {evalExpr(*c.args[na >= 2 ? 1 : 0].value), c64(0)});
+    unit = na < 3 || isUnitStepLit(c.args[2].value.get());
     st = na == 3
              ? callI64("a_range_bound", {evalExpr(*c.args[2].value), c64(1)})
              : c64(1);
@@ -4105,8 +4216,9 @@ class MlirDialectEmitter {
     if (fs.iterable && fs.iterable->kind == ExprKind::Call) {
       const auto& c = *static_cast<const CallExpr*>(fs.iterable.get());
       std::string lo, hi, st;
-      if (rangeCallBounds(c, lo, hi, st)) {
-        emitCountedLoop(fs, lo, hi, st);
+      bool unit = false;
+      if (rangeCallBounds(c, lo, hi, st, unit)) {
+        emitCountedLoop(fs, lo, hi, st, unit);
         return;
       }
     }
@@ -4510,6 +4622,10 @@ class MlirDialectEmitter {
     const std::string& nm = static_cast<const IdentExpr&>(*ix.object).name;
     std::string ek = indexElemKind(ix.object.get());
     if (ek.empty()) return {"", ""};
+    if (std::getenv("A_DEBUG_ELEM"))
+      fprintf(stderr, "[elem] %s ek=%s lookup=%d curFn=%p\n", nm.c_str(),
+              ek.c_str(), lookup(nm) ? 1 : 0, (void*)curFnDecl_);
+    bool inv = false;
     if (lookup(nm)) {
       // Local binding: the per-body proof for the fn being emitted must
       // cover this name with the same element kind. Synthetic emission
@@ -4517,13 +4633,25 @@ class MlirDialectEmitter {
       // that never match, so they always take the aval path.
       if (!curFnDecl_) return {"", ""};
       auto fit = cleanLocalElem_.find(curFnDecl_);
-      if (fit == cleanLocalElem_.end()) return {"", ""};
+      if (fit == cleanLocalElem_.end()) {
+        if (std::getenv("A_DEBUG_ELEM"))
+          fprintf(stderr, "[elem] %s: no cleanLocalElem_ for curFn\n", nm.c_str());
+        return {"", ""};
+      }
       auto li = fit->second.find(nm);
-      if (li == fit->second.end() || li->second != ek) return {"", ""};
+      if (li == fit->second.end() || li->second != ek) {
+        if (std::getenv("A_DEBUG_ELEM"))
+          fprintf(stderr, "[elem] %s: not in local proof (ek=%s want=%s)\n",
+                  nm.c_str(), li == fit->second.end() ? "none" : li->second.c_str(), ek.c_str());
+        return {"", ""};
+      }
+      auto fi = invHdrLocal_.find(curFnDecl_);
+      inv = fi != invHdrLocal_.end() && fi->second.count(nm);
     } else {
       if (globalSymFor(nm).empty()) return {"", ""};
       auto ci = cleanElemNames_.find(nm);
       if (ci == cleanElemNames_.end() || ci->second != ek) return {"", ""};
+      inv = invHdrNames_.count(nm) != 0;
     }
     std::string obj = evalExpr(*ix.object);
     if (failed_) return {"", "aval"};
@@ -4533,7 +4661,10 @@ class MlirDialectEmitter {
       // same aval-index path emitIndexLoad would take for this index
       return {emitIndexGet(obj, boxToAval(it)), "aval"};
     }
-    return emitIndexGetElem(obj, it, ek);
+    // `inv` means fresh+clean: the AArr header cannot change during this
+    // function, so header loads get !invariant.load and LLVM hoists them
+    // out of loops. Clean-but-aliased names keep the per-access checks.
+    return emitIndexGetElem(obj, it, ek, inv);
   }
 
   // Attempt a typed-ABI direct call to a `__a_tc_<cname>` core. Every
@@ -4679,7 +4810,14 @@ class MlirDialectEmitter {
     }
     // mixed/aval operands: box and use the runtime slow op (identical to
     // the untyped path).
-    return {emitBinOp(b.binop, boxToAval(lt), boxToAval(rt), b.opSpan), "aval"};
+    std::string r = emitBinOp(b.binop, boxToAval(lt), boxToAval(rt), b.opSpan);
+    // `[scalar] * n` list repeats: densify the fresh list's storage when
+    // Sema proved the element kind (runtime re-verifies homogeneity).
+    // evalBinary's copy of this post-pass is bypassed on this path, so it
+    // must live here too — without it repeat results never get packed.
+    if (b.binop == BinOp::Mul && !arrayElemKindOf(b.inferredType).empty())
+      r = callI64("arr_try_scalar", {r});
+    return {r, "aval"};
   }
 
   // `expr?`: a_try_result normalizes; a_is_propagate detects Err/None that
@@ -5129,8 +5267,10 @@ class MlirDialectEmitter {
     const Expr* it = s.iterable.get();
     if (!it || it->kind != ExprKind::Call) return false;
     const auto& call = *static_cast<const CallExpr*>(it);
-    if (call.callee->kind != ExprKind::Ident ||
-        static_cast<const IdentExpr*>(call.callee.get())->name != "range") return false;
+    // builtin range() only: guarantees a T_RANGE object so a_range_len
+    // gives an exact trip count, and a user shadow named `range` keeps
+    // ordinary serial semantics instead of being parallelized.
+    if (!call.calleeIsBuiltin || call.calleeBuiltin != "range") return false;
     for (const StmtPtr& b : s.body) if (!pfStmtOk(b.get(), s.var)) return false;
     return true;
   }
@@ -5167,14 +5307,52 @@ class MlirDialectEmitter {
     pin(fnSlot);
     store(fnSlot, fnval);
 
-    // it = a_iter_new(range(...)); hs = []
-    std::string it = callI64("a_iter_new", {evalExpr(*s.iterable)});
+    // Chunked spawn: fibers cost ~512KB of stack each, so spawning one per
+    // element hangs beyond a few hundred iterations. Instead, batch items
+    // into chunk-sized lists and spawn one worker per chunk; the worker
+    // fn iterates its chunk exactly like a serial for-loop body. Chunk
+    // size adapts to the range's exact trip count (~512 workers max,
+    // 1M items per chunk cap) so small loops keep per-element parallelism
+    // while huge loops stay bounded.
+    std::string rangeObj = evalExpr(*s.iterable);
+    std::string it = callI64("a_iter_new", {rangeObj});
     std::string itSlot = allocaI64(); pin(itSlot); store(itSlot, it);
     std::string hs = callI64T("a_list_new", {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}});
     std::string hsSlot = allocaI64(); pin(hsSlot); store(hsSlot, hs);
     std::string argArr = allocaArr(1); pin(argArr);
+    std::string chunk = callI64T("a_list_new", {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}});
+    std::string chunkSlot = allocaI64(); pin(chunkSlot); store(chunkSlot, chunk);
+    std::string cnSlot = allocaI64(); store(cnSlot, c64(0));
 
-    std::string lhead = nl(), lbody = nl(), lend = nl();
+    // chunkSize = est < 0 ? kParforChunk
+    //           : min(ceil(est / kParforTargetFibers), kParforChunkMax)
+    std::string chunkSize;
+    {
+      std::string est = callI64("a_range_len", {rangeObj});
+      std::string neg = nv(), q = nv(), rr = nv(), hasrem = nv();
+      std::string zr = nv(), ceilv = nv(), big = nv(), capped = nv();
+      std::string zero = c64(0), cdiv = c64(kParforTargetFibers);
+      std::string cap = c64(kParforChunkMax);
+      fn_ << "  " << neg << " = llvm.icmp \"slt\" " << est << ", " << zero
+          << " : i64\n";
+      fn_ << "  " << q << " = llvm.sdiv " << est << ", " << cdiv << " : i64\n";
+      fn_ << "  " << rr << " = llvm.srem " << est << ", " << cdiv << " : i64\n";
+      fn_ << "  " << hasrem << " = llvm.icmp \"ne\" " << rr << ", " << zero
+          << " : i64\n";
+      fn_ << "  " << zr << " = llvm.zext " << hasrem << " : i1 to i64\n";
+      fn_ << "  " << ceilv << " = llvm.add " << q << ", " << zr << " : i64\n";
+      fn_ << "  " << big << " = llvm.icmp \"sgt\" " << ceilv << ", " << cap
+          << " : i64\n";
+      fn_ << "  " << capped << " = llvm.select " << big << ", " << cap << ", "
+          << ceilv << " : i1, i64\n";
+      std::string fixed = c64(kParforChunk);
+      chunkSize = nv();
+      fn_ << "  " << chunkSize << " = llvm.select " << neg << ", " << fixed
+          << ", " << capped << " : i1, i64\n";
+    }
+
+    std::string lhead = nl(), lbody = nl(), lspawn = nl(), lend = nl();
+    std::string lrem = nl(), ljoin = nl();
     fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lhead << ":\n";
     terminated_ = false;
@@ -5189,22 +5367,39 @@ class MlirDialectEmitter {
     }
     fn_ << "^" << lbody << ":\n";
     terminated_ = false;
-    pushScope();
     {
-      // bind loop var from item slot
+      // append the item aval to the open chunk; spawn when it fills
       std::string iv = load(itemSlotTmp());
-      bindLocal(s.var, iv);
-      // args[0] = iv; spawn
-      storeIdx(argArr, c64(0), iv);
-      std::string fnv = load(fnSlot);
-      std::string h = callI64T("a_fib_spawn_handle",
-          {{"i64", fnv}, {"i64", c64(1)}, {"!llvm.ptr", argArr}});
-      std::string hsr = load(hsSlot);
-      callI64("a_list_append", {hsr, h});
+      callI64("a_list_append", {load(chunkSlot), iv});
+      std::string cn = load(cnSlot);
+      std::string cn1 = nv();
+      { std::string one = c64(1);
+        fn_ << "  " << cn1 << " = llvm.add " << cn << ", " << one << " : i64\n"; }
+      store(cnSlot, cn1);
+      std::string full = nv();
+      fn_ << "  " << full << " = llvm.icmp \"eq\" " << cn1 << ", " << chunkSize
+          << " : i64\n";
+      fn_ << "  llvm.cond_br " << full << ", ^" << lspawn << ", ^" << lhead << "\n";
     }
-    popScope();
-    if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
+    fn_ << "^" << lspawn << ":\n";
+    terminated_ = false;
+    emitParforSpawnChunk(fnSlot, hsSlot, chunkSlot, cnSlot, argArr);
+    fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lend << ":\n";
+    terminated_ = false;
+    {
+      // trailing partial chunk (cn > 0) still needs a worker
+      std::string cn = load(cnSlot);
+      std::string nz = nv();
+      { std::string zero = c64(0);
+        fn_ << "  " << nz << " = llvm.icmp \"ne\" " << cn << ", " << zero << " : i64\n"; }
+      fn_ << "  llvm.cond_br " << nz << ", ^" << lrem << ", ^" << ljoin << "\n";
+    }
+    fn_ << "^" << lrem << ":\n";
+    terminated_ = false;
+    emitParforSpawnChunk(fnSlot, hsSlot, chunkSlot, cnSlot, argArr);
+    fn_ << "  llvm.br ^" << ljoin << "\n";
+    fn_ << "^" << ljoin << ":\n";
     terminated_ = false;
 
     // join loop: for h in hs: a_fib_join_handle(h)
@@ -5249,6 +5444,21 @@ class MlirDialectEmitter {
   }
   std::string itemSlot_, itemSlot2_;
 
+  void emitParforSpawnChunk(const std::string& fnSlot,
+                            const std::string& hsSlot,
+                            const std::string& chunkSlot,
+                            const std::string& cnSlot,
+                            const std::string& argArr) {
+    // args[0] = open chunk list; spawn one worker, reset for next chunk
+    storeIdx(argArr, c64(0), load(chunkSlot));
+    std::string h = callI64T("a_fib_spawn_handle",
+        {{"i64", load(fnSlot)}, {"i64", c64(1)}, {"!llvm.ptr", argArr}});
+    callI64("a_list_append", {load(hsSlot), h});
+    store(cnSlot, c64(0));
+    store(chunkSlot, callI64T("a_list_new",
+        {{"i64", c64(0)}, {"!llvm.ptr", nullPtr()}}));
+  }
+
   void emitParforFn(const PendingParfor& pf) {
     const ForStmt& x = *pf.stmt;
     FnDecl dummy;
@@ -5261,11 +5471,37 @@ class MlirDialectEmitter {
       std::string cv = callI64("a_env_get", {env, c64((std::int64_t)i)});
       bindLocal(pf.capNames[i], cv);
     }
-    // loop var = argv[1]
-    bindLocal(x.var, load(gepIdx("%argv", c64(1))));
+    // argv[1] = chunk list; iterate it like a serial for-loop
+    std::string chunk = load(gepIdx("%argv", c64(1)));
+    std::string it = callI64("a_iter_new", {chunk});
+    std::string itemSlot = allocaI64(); pin(itemSlot);
+    std::string lhead = nl(), lbody = nl(), lend = nl();
+    fn_ << "  llvm.br ^" << lhead << "\n";
+    fn_ << "^" << lhead << ":\n";
+    terminated_ = false;
+    {
+      std::string nx = callI64T("a_iter_next",
+          {{"i64", it}, {"!llvm.ptr", gepIdx(itemSlot, c64(0))}});
+      std::string zero = c64(0);
+      std::string b = nv();
+      fn_ << "  " << b << " = llvm.icmp \"ne\" " << nx << ", " << zero << " : i64\n";
+      fn_ << "  llvm.cond_br " << b << ", ^" << lbody << ", ^" << lend << "\n";
+    }
+    fn_ << "^" << lbody << ":\n";
+    terminated_ = false;
+    pushScope();
+    {
+      MlBinding mb;
+      mb.slot = itemSlot;
+      scopes_.back()[x.var] = mb;
+    }
     inFnBody_ = true; inUserFn_ = true;
     emitStatements(x.body);
     inFnBody_ = false; inUserFn_ = false;
+    popScope();
+    if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
+    fn_ << "^" << lend << ":\n";
+    terminated_ = false;
     emitPendingDefers();
     std::string kn = c64(kAvalTag | 0x2);
     emitReturn(kn);

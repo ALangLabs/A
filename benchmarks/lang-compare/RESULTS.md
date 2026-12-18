@@ -326,10 +326,89 @@ flag check + raw `i64` load feeding `llvm.sadd.with.overflow` — zero
 avals in the loop. A 1M-element store+load/mul/add fn-local benchmark
 runs correctly and effectively instantly with `A_PARFOR=0`.
 
-**Pre-existing issue found (not a regression)**: `for i in range(n)`
-inside any fn body auto-parfor-eligibles and emits `a_fib_spawn_handle`
-**per element** — n=50000 spawns 50k fibers (~4.4 GB, effectively
-hangs). `A_PARFOR=0` disables it. Worth a chunked-spawn or eligibility
-threshold before this bites real code.
+**Auto-parfor hang fixed (chunked spawn)**: `for i in range(n)` inside a
+fn body used to emit `a_fib_spawn_handle` **per element** — n=50000
+spawned 50k fibers × ~512KB stacks ≈ 4.4GB and effectively hung.
+`emitForParfor` now batches items into chunk lists and spawns **one
+fiber per chunk**; the worker fn iterates its chunk exactly like a
+serial for body (same iterator protocol, so range semantics —
+negative steps, saturation — are preserved verbatim). Chunk size is
+adaptive: `a_range_len` (new runtime fn reading `ARange.lo/hi/step`,
+exact count, -1 for non-ranges) drives `ceil(count/512)` capped at
+1M items — n=6 still gets 6 fibers (the `auto_parfor` overlap test
+passes), n=300k gets ~586. Eligibility tightened to builtin `range`
+only, so a user shadow named `range` keeps serial semantics. Verified:
+50k/300k loops complete instantly, `A_PARFOR=0` results identical,
+empty/partial/negative-step ranges exact.
+
+Known limitation: the parent materializes all items into chunk lists
+before joining (O(n) transient avals, ~8B each) — fine to ~10M
+iterations; a sub-range-spawn design would make it O(chunks) if ever
+needed.
 
 Integration suite: **164/164 pass**.
+
+### `[x]*n` repeat densification via `evalBinaryT`
+
+Found while polishing `[f64]` matmul: `evalExpr` routes Binary exprs through
+`evalExprT` → `evalBinaryT`, which calls `emitBinOp` **directly** — bypassing
+`evalBinary`'s post-pass that calls `arr_try_scalar` on Mul repeat results.
+So every `[0.5] * n` / `[1] * n` written inside an expression context (all fn
+bodies) produced an unmarked array → every `xs[i]` took the `a_getitem` +
+`num_to_double` slow path. This hit `[f64]` matmul hardest (8M FMA loop):
+the inner loop carried `a_getitem`/`num_to_double`/`a_setitem` calls per
+iteration and the F64 flag check (`testb $0x4`) failed every time.
+
+Fix: `evalBinaryT`'s mixed/aval fallback branch now applies the same
+`arr_try_scalar` post-pass as `evalBinary` when the Mul result's element kind
+is proven scalar — one-line mirror of the existing logic.
+
+Measured (200^3 f64 matmul, 8M FMAs): **0.41 s → 0.062 s (6.6x)**; the inner
+loop now contains `vfmadd231sd` — LLVM fused mul+add on raw `f64`s with zero
+avals. fn-local `fsum` element-read microbench: ~40 ns → ~16 ns/iter.
+Benchmark binaries rebuilt: fib 0.11 s, sumloop 0.33 s, sieve 0.15 s,
+floatloop 0.07 s.
+
+Remaining matmul cost: the `s` accumulator spills to a stack slot each k-loop
+iteration (`vmovapd` load+store, ~5-cycle store-forwarding stall × 8M) —
+typed f64 locals should promote to registers; next lever.
+
+Integration suite after fix: **164/164 pass**.
+
+### Invariant header loads + flag-check elimination for fresh clean arrays
+
+`emitIndexGetElem` gained an `invHdr` mode for arrays proven **fresh**
+(literal / `[x]*n` repeat / comprehension — `isFreshArrayCtor`, Add/concat
+deliberately excluded since `arr_try_scalar` doesn't run on `+` results)
+**and** clean (existing `cleanElemNames_`/`cleanLocalElem_` proofs). Two
+changes:
+
+1. All header loads (type, len, flags, items/iitems ptr) are emitted
+   unconditionally right after the type check with `{invariant}` metadata
+   (`!invariant.load`) — previously they sat inside conditional blocks after
+   bounds/flag branches where LLVM's load-sinking kept them per-iteration.
+2. For `invHdr` arrays the storage-flag check is **skipped entirely**:
+   fresh arrays are always densified to their proven kind at construction
+   (`arr_try_scalar` post-passes on ArrayLit/Mul-repeat/Comprehension) and
+   matching-kind stores preserve storage kind, so the flag is provably
+   constant. The per-iteration `testb` on flags@32 is gone from hot loops.
+
+Safety: `inv` requires BOTH proofs — a clean-but-aliased array (`a = shared`,
+`a = make()`) keeps flag-checked loads since mutation through the alias
+would invalidate cached header state. `isFreshArrayCtor` only accepts
+construction expressions whose results cannot alias prior objects.
+
+Also: `emitCountedLoop` gained a `unitStep` path — for `range(...)` with
+literal step ±1 (or omitted), `cur + step` provably cannot overflow
+(`cur < hi ≤ INT64_MAX` / `cur > lo ≥ INT64_MIN`), so the saturating
+advance's two overflow selects collapse to a plain `add`. The
+`for i in range(n)` increment went from ~8 IR ops (icmp+select chains LLVM
+rendered as cmov chains) to `inc`.
+
+fsum hot loop is now ~9 instructions: bounds cmp+jb, items-ptr load,
+`vmovsd`, `vaddsd`, `inc`, loop cmp+branch. Remaining per-iter cost is the
+`mov 0x10(%r12),%rax` items-ptr reload — LLVM *sinks* the invariant load
+back into the conditional fast-path block; defeating that needs either a
+second use of the pointer or a different IR shape. At 30M elements the
+loop is DRAM-latency bound anyway (~13-16 ns/iter); the next real lever is
+SIMD/unrolling, not more scalar scheduling.
