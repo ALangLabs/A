@@ -122,14 +122,15 @@ Test: `tests/integration/cases/nn.astra`.
 
 These mirror `docs/mojo-gap-analysis.md`. They are **not** implemented here:
 
-1. **Native SIMD codegen.** `vector[T,N]`/`simd[T,N]` type-checks and has
-   element-wise sema rules, but the MLIR backend still boxes vectors (falls
-   back to list ops); `std.simd` is scalar-emulated. The flagship Mojo
-   `SIMD[dtype,width]`→LLVM `<N x ty>` lowering is the top remaining
-   "faster" item (see `src/astra/frontend/mlir/mlir_emit_ad.cpp`
-   `scalarKindOfT`, `stdlib/std/simd/simd.astra`, `docs/mojo-gap-analysis.md`
-   §2.3). `always_inline` + `fma` + `fp-contract` + `-mcpu=native` +
-   `kernel_ops` cover much of it today.
+1. **Native SIMD codegen.** There is no vector type: `vector[T,N]`/
+   `simd[T,N]` never reached codegen (the emitter had no vector type at all)
+   and the type-check-only surface plus the scalar-emulated `std:simd`
+   shim were removed. The flagship Mojo `SIMD[dtype,width]`→LLVM `<N x ty>`
+   lowering is still an open "faster" item and is a **fresh design**: a
+   vector type in `types.hpp`, unboxed `<N x ty>` values in the emitter and
+   element-wise lowering (see `docs/mojo-gap-analysis.md` §2.3).
+   `always_inline` + `fma` + `fp-contract` + `-mcpu=native` + `kernel_ops`
+   cover much of it today.
 2. **Per-op fast-math flags.** `-Ofast` exists; per-op `FastMathFlag`
    (`nnan/ninf/nsz/arcp/contract/afn/reassoc/fast`) is not yet exposed;
    `fp-contract=fast` is on. New `always_inline`/`noinline` are separate.

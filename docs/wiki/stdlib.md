@@ -31,7 +31,6 @@ creation (`array`/`array_flat`/`array_nested3`, `asarray`, `asanyarray`,
 `ifftn`, `rfftn`, `irfftn`, `rfft2`, `irfft2`) and multi-array IO
 (`savez`, `savez_compressed`, `loadz`, `loadz_names`).
 Every submodule is reachable from the package root: `import std:math` alone exposes the decomposition set (`svd`/`pinv`/`qr`/`cholesky`/`eig`/`eigh`/`eigvals`/`eigvalsh`/`eig_power`/`matrix_rank`/`cond`, from `decomp.astra`), the Fourier set (`fft`/`ifft`/`fft2`/`ifft2`/`rfft`/`irfft`/`fftfreq`/`rfftfreq`/`fftshift`/`ifftshift`/`next_pow2`/`fft_auto`, from `fft.astra` — 1-D/2-D only, radix-2-ish accuracy ≈1 ulp) and the signal set (`convolve`/`correlate`/`convolve2d`/`correlate2d`/`sliding_window_view`, from `signal.astra`, whose `mode` now defaults the NumPy way: `full` except `correlate` = `valid`). NumPy 2.x spellings are exported alongside the legacy names: `trapezoid`/`trapezoid_axis` (alias of `trapz`, which stays as the deprecated 1.x name) and `around` (alias of `round`; unlike the scalar `round`, which rounds half away from zero, `around` applies NumPy's half-to-even tie rule for arrays and scalars alike). `special.astra` keeps `erf`/`erfc` for `std:statistics`. Boolean arrays are 0.0/1.0 floats; `.npy` binary unsupported (text container); `where` is a keyword → `where_`. `_check_*.astra` per-module suites + `selftest.astra` cover everything. |
-| `simd` | `vec_new`, `dot_lists`, `add_lists`, `scale_list`, `hadamard` (scalar-emulated fixed-width lanes; for real float kernels prefer the native `dot`/`matmul`/`softmax`/`attention` builtins, see [builtins](builtins.md)) |
 
 | `http` | Synchronous HTTP/1.1 client (requests-style), pure A over `std:net` (no `http_*` native builtins): module `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `request`, `session()`/`Session`, `codes`/`status_codes`, `http_connection`/`https_connection`, `urlsplit`/`urlunsplit`/`quote`/`urlencode`. `Response`: `.status`/`.status_code()`, `.reason`, `.headers`, `.url`, `.encoding`, `.is_ok`/`.ok()`, `.body`/`.text()`, `.body_bytes`/`.content()`, `.json()`, `.raise_for_status()` (returns self, panics on 4xx/5xx), `.is_redirect()`/`.is_permanent_redirect()`/`.is_client_error()`/`.is_server_error()`, `.cookies()`, `.iter_lines()`/`.iter_content(n)`, `.links()`. Follows redirects, skips 1xx interim responses, handles Content-Length/chunked/close-delimited bodies, decodes `gzip`/`deflate` when zlib is present, verifies TLS (`verify=false` accepts self-signed; `A_TLS_CA_FILE` adds a private CA), honours `http_proxy`/`https_proxy`/`no_proxy` (HTTPS CONNECT), keeps connections alive (idle pool; `_pool_close_all()` empties it). **A differences vs `requests`:** no keyword args (positional optionals), methods/properties that are Python properties are methods in A (e.g. `.content()`, `.status_code()`, `.ok()`), errors panic instead of raising exception types, and streaming/history/advanced auth/hooks/cert files/multipart are limited. HEAD/204/304 carry no body. |
 | `bytes` | Byte utilities: `utf8_encode`/`utf8_decode`, `s2b`/`b2s`, `chr`/`ord`, varint codec — pair with `fs.read_bytes`/`write_bytes` for binary IO. The first-class `Bytes` type (`Bytes()`, `Bytes(n)`, `Bytes("s")`, `Bytes([i64])`) is a growable `char *` buffer with O(1) `len`, index get/set, slicing, iteration and `+`; use it instead of `[i64]` for payloads (8x less memory, ~6x faster socket reads). (`binary` is a native module — `binary_encode`/`binary_decode` — not a package; see [builtins](builtins.md).) |
@@ -41,33 +40,6 @@ Every submodule is reachable from the package root: `import std:math` alone expo
 | `os` | Python-compatible `os` package split into focused modules (`constants`, `environment`, `process`, `stat`, `dirs`, `files`, `pathns`, `randbytes`, `termsize`, `syscalls`). Constants (`name`, `sep`, `pathsep`, `linesep`, `curdir`, `pardir`, `extsep`, `devnull`, `F_OK`/`R_OK`/`W_OK`/`X_OK`, `SEEK_*`, `SIG*` signal numbers); environment (`getenv` (None for unset), `getenv_default`, `environ_get`, `environ_all`, `putenv`/`unsetenv`, `environ` mapping facade); process (`getcwd`, `chdir`, `getpid`/`getppid`, `getuid`/`geteuid`/`getgid`/`getegid`, `getlogin`, `cpu_count`, `uname` → `Uname`, `system` (exit code), `getloadavg`, `gethostname`, `umask`, `getpagesize`, `kill`, `_exit`); stat (`StatResult` with `st_mode`/`st_ino`/`st_dev`/`st_nlink`/`st_uid`/`st_gid`/`st_size`/`st_atime`/`st_mtime`/`st_ctime`/`is_file`/`is_dir`/`is_symlink`, `stat`/`lstat`/`try_stat`/`try_lstat`, `exists`/`lexists`/`isfile`/`isdir`/`islink`/`getsize`/`access`/`chmod`/`chown`/`utime`/`samefile`/`samestat`/`ismount`/`disk_usage`); dirs (`listdir`, `scandir` → `DirEntry`, `mkdir`/`makedirs`/`rmdir`/`removedirs`, `walk`/`fwalk`); files (`remove`/`unlink`/`rename`/`replace`/`renames`/`truncate`/`link`/`symlink`/`readlink`); `path` namespace object (`PathNamespace`: `join`/`join2`/`split`/`dirname`/`basename`/`splitext`/`normpath`/`abspath`/`relpath`/`commonpath`/`commonprefix`/`isabs`/`exists`/`getsize`); `urandom`/`getrandom` (→ `[i64]` byte values); `popen` (shell stdout capture); `get_terminal_size`. POSIX paths are UTF-8 strings; there is no file-descriptor API, and `fwalk` raises. |
 | `datetime` | UTC `DateTime` (y/m/d/h/m/s/ms): `isoformat`, `strftime`, `timestamp`, `weekday`/`isoweekday`, `date_parts`/`time_parts`, `strptime`, `from_timestamp`/`utcfromtimestamp`/`now`, `add_seconds`/`add_ms`/`diff_ms`/`combine`, `is_leap_year`, `days_in_month`. |
 | `iter`, `functools`, `operator`, `pprint`, `textwrap`, `shlex`, `keyword`, `statistics`, `fractions`, `heapq`, `copy`, `comptime`, `format` (csv/table), `getopt`, `json`, `string`, `bytes`, `collections`, `repl`, `enum`, `debug`, `prelude`; `iter` adds `chain`, `product`, `permutations`, `combinations`, `combinations_with_replacement`, `groupby`/`groupby_key`, `accumulate`, `takewhile`, `dropwhile`, `pairwise`, `batched`, `islice`; `io` adds `StringIO`/`BytesIO`/`read_line` (via `from "std/io/__init__.astra" import …` — bare `io` is the native module); `queue` adds `Queue`/`LifoQueue`/`PriorityQueue`; `bisect` adds `bisect_left`/`bisect_right`/`insort*`/`bisort`; `swiftcli` provides argparse-style CLI parsing (`ArgumentParser`/`add_argument`/`parse_args`/`parse_known_args`/subparsers, actions like `store_true`/`store_false`/`store_const`/`append`/`append_const`/`count`, `nargs`, `choices`, `required`, `dest`, `set_defaults`, `allow_abbrev`) plus the original declarative helpers (`new`/`Parser`, `Option`/`Positional`/`Sub`/`ParseResult`, `args_from_env`/`split_args`) |
-
-### SIMD vectors (`vector[T, N]`)
-
-The language has a fixed-width numeric vector type, `vector[T, N]` (alias
-`simd[T, N]`), where `T` is `int`/`float` (or sized `i32`/`f64`/…) and `N` is
-a lane count 1–64. Inside expressions vectors lower to native LLVM `<N x ty>`
-values, so `+ - * / // %` are element-wise SIMD ops and a numeric scalar on
-either side broadcasts. Vectors box to plain lists at boundaries (function
-args/returns, globals, collections, `print`), so they also work anywhere a
-list does (indexing `v[i]` with wraparound negatives and bounds panic,
-`v[i] = x`, iteration, `==`).
-
-```python
-a: vector<float, 4> = [1.0, 2.0, 3.0, 4.0]   # list literal of N elems
-b: vector<float, 4> = 2.0                    # scalar broadcast
-c = a * b + a                                 # element-wise + broadcast
-s = a.sum()                                   # horizontal add -> float
-m = a.min() ; x = a.max()
-d = a.dot(b)                                  # elementwise mul + sum -> float
-l = a.to_list()                               # [float] list
-fn f(v: vector<float, 4>) -> vector<float, 4>: ...
-```
-
-Integer vectors use `i64` lanes (overflow wraps, unlike scalar `+` which
-promotes to double); `//`/`%` on float vectors are approximations (float
-`fdiv`/per-lane `fmod`). Powers of two for `N` give the best codegen
-(shufflevector reductions); other sizes fall back to scalar chains.
 
 Note: several names exist both as native modules and as A packages under
 `stdlib/std/` — `math`, `io`, `collections`, `json`, `repl`. For those,
