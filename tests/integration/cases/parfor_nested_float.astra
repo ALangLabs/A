@@ -1,0 +1,15 @@
+# The float twin of parfor_nested_int: nested loops with a call + a yielding
+# body would be parfor-eligible on their own, so this pins that a loop nested
+# in another loop is never parallelized (it used to compute one outer
+# iteration only).
+fn work(x, r):
+    sleep(0)
+    return float(x) + float(r) * 0.5
+
+entry main():
+    n = 300
+    arr = [0.0] * n
+    for r in range(4):
+        for i in range(n):
+            arr[i] = work(i, r)
+    print(arr[0], arr[150], arr[n - 1])
