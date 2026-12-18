@@ -86,15 +86,11 @@ void printUsage(std::ostream& os) {
      << "  -V, --version    print version\n"
      << "\n"
      << "Environment:\n"
-     << "  A_BACKEND=mlir-native|native     in-process MLIR backend (default)\n"
-     << "  A_BACKEND=subprocess|mlir-subprocess|llvm-subprocess|tools\n"
-     << "                           mlir-translate/opt/llc/clang subprocess path\n"
-     << "  A_MLIR_NATIVE=0    same as A_BACKEND=subprocess (also =off/no/false)\n"
      << "  A_AMBC=0           disable .ambc precompiled-package fast path\n"
      << "                     (default on; packages record source mtimes\n"
      << "                     and fall through when sources change)\n"
-     << "  A_MLIR_TYPED=0     boxed aval emission (default: unboxed i64/f64/i1\n"
-     << "                     scalars for Sema-proven Int/Float/Bool)\n";
+     << "  A_MLIR_DUMP=<path> write the emitted `a`-dialect MLIR to <path>\n"
+     << "  A_LLVM_CC=<path>   clang-compatible driver used for the final link\n";
 }
 
 bool isTerminal() {

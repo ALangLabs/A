@@ -8,7 +8,7 @@ struct ModuleGraph;
 struct SemaResult;
 
 // Emits the checked module graph as MLIR text for the `a`-dialect
-// pipeline (a mlir-opt / a-lower-to-llvm). Signature mirrors emitMLIR.
+// pipeline (a mlir-opt / a-lower-to-llvm).
 //
 // DIALECT STATUS: the emitter produces llvm-dialect ops plus the `a`
 // ops that are text-expressible and semantics-preserving —
@@ -21,9 +21,9 @@ bool emitMLIRDialect(const ModuleGraph& graph, const SemaResult& sema,
                      std::string& out, std::string& error,
                      bool testMode = false, const std::string* testFilter = nullptr);
 
-// Per-module emission (Mojo-style .ambc prerequisite), `a`-dialect
-// variants of the emitModuleMLIR / emitEntryBodyMLIR /
-// emitEntrySupportMLIR entry points in mlir_emit.hpp. Same contracts:
+// Per-module emission (Mojo-style .ambc prerequisite): the
+// emitModuleMLIRDialect / emitEntryBodyMLIRDialect /
+// emitEntrySupportMLIRDialect entry points. Same contracts:
 // emitModuleMLIRDialect emits one module's owned decls as a standalone
 // `module { ... }` document; the entry-body pair produces the splice-ready
 // statement stream and its module-level support document. Symbol names are

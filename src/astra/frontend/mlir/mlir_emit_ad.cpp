@@ -1,6 +1,6 @@
 // `a`-dialect MLIR emitter (A -> .mlir -> a-lower-to-llvm -> LLVM IR).
-// Sibling of mlir_emit.cpp: identical AST coverage and identical semantics,
-// exposed under the emitMLIRDialect entry point for the `a`-dialect pipeline.
+// The `a`-dialect emitter: the only MLIR text emitter in the toolchain.
+// Exposed under the emitMLIRDialect entry point for the in-process pipeline.
 //
 // DIALECT STATUS (verified against `a mlir-opt`, MLIR 18 + this tree's
 // src/astra/mlir): this emitter produces the llvm-dialect op stream with the
@@ -26,7 +26,7 @@
 //   * llvm.mlir.global, llvm.mlir.constant, control flow, llvm.return, and
 //     addressof sites feeding llvm.load/store/ptrtoint stay llvm.*.
 //
-// Coverage (same as emitMLIR): entry points, plain `fn` declarations and
+// Coverage: entry points, plain `fn` declarations and
 // direct calls, let/assign/expr/return/if/while/do-while/for/loop/
 // break/continue, literals (int/float/bool/char/string/array/tuple/map/set/
 // range), unary and binary operators through the boxed runtime slow paths,
@@ -59,7 +59,7 @@
 namespace a {
 namespace {
 
-// Shared with mlir_emit.cpp via mlir_util.hpp.
+// Shared helpers live in mlir_util.hpp.
 using mlirutil::avalIntEncode;
 using mlirutil::kAvalTag;
 using mlirutil::kInlineLim;
@@ -73,9 +73,9 @@ struct MlBinding {
   std::string dropFn; // cname of struct `drop` method, "" if none
   // "aval" (default): slot holds a raw i64 aval word. Otherwise the MLIR
   // scalar type of the unboxed value stored in the slot ("i64"/"f64"/"i1");
-  // only produced when A_MLIR_TYPED=1 and Sema proves a scalar binding.
+  // only produced when Sema proves a scalar binding.
   std::string type = "aval";
-  // Top-level global shadow (A_MLIR_TYPED only): when shadowSym is
+  // Top-level global shadow (typed bindings only): when shadowSym is
   // non-empty, `slot` caches the typed value and `avalSlot` the boxed aval
   // word of the module global `shadowSym`. Stores keep both slots in sync;
   // the authoritative global is only rewritten at observation points
@@ -86,7 +86,7 @@ struct MlBinding {
   std::string avalSlot;
 };
 
-// Typed scalar SSA value produced by evalExprT (A_MLIR_TYPED=1 only).
+// Typed scalar SSA value produced by evalExprT.
 // kind == "aval": `name` is a raw i64 aval word (phase-1 representation).
 // kind == "i64"/"f64"/"i1": `name` is an unboxed MLIR scalar of that type.
 // isConst marks literal/constant-folded values so boxToAval can re-emit the
@@ -144,14 +144,7 @@ class MlirDialectEmitter {
   MlirDialectEmitter(const ModuleGraph& graph, const SemaResult& sema,
               bool testMode = false, const std::string& testFilter = "")
       : graph_(graph), sema_(sema), testMode_(testMode),
-        testFilter_(testFilter) {
-    // A_MLIR_TYPED defaults ON (pipeline typedMlirEnabled agrees); only an
-    // explicit off value disables unboxed scalar emission.
-    const char* t = std::getenv("A_MLIR_TYPED");
-    std::string ts = t ? t : "";
-    for (char& c : ts) c = (char)std::tolower((unsigned char)c);
-    typed_ = !(ts == "0" || ts == "off" || ts == "no" || ts == "false");
-  }
+        testFilter_(testFilter) {}
 
   bool run(std::string& out, std::string& error) {
     (void)sema_;
@@ -189,7 +182,7 @@ class MlirDialectEmitter {
   // same mangled symbols the whole-graph emitter produces. Program-global
   // pieces (runtime decls, __a_gc_root_mark, __a_main_body orchestration,
   // main/a_test_main) are NOT emitted; the consumer re-declares them.
-  // Mirrors MlirEmitter::runModule in mlir_emit.cpp.
+  // Per-module emission: one standalone `module { }` per module.
   bool runModule(int moduleId, std::string& out, std::string& error) {
     if (moduleId < 0 || moduleId >= (int)graph_.modules.size()) {
       error = "mlir-a backend: emitModuleMLIR: invalid module id " +
@@ -361,10 +354,10 @@ class MlirDialectEmitter {
   bool inFnBody_ = false;
   bool inUserFn_ = false;  // inside a user fn/lambda/parfor body (not main_body)
   bool inEntryBody_ = false;  // inside the entry fn's body in __a_main_body
-  // A_MLIR_TYPED=1: emit unboxed i64/f64/i1 scalars for Sema-proven Int/
-  // Float/Bool exprs instead of always aval-encoding. Read once here; when
-  // off every typed path below is skipped and output is unchanged.
-  bool typed_ = false;
+  // Unboxed i64/f64/i1 scalars for Sema-proven Int/Float/Bool exprs are the
+  // only representation: the boxed llvm-dialect emitter and the flag that
+  // selected it were removed, so every typed path below is always live.
+  static constexpr bool typed_ = true;
   // Per-function assign-kind safety scan for typed bindings: bitmask of the
   // scalar kinds (`scalarKindBit`) seen in AssignStmt values targeting each
   // name anywhere in the function body. A binding may only be typed when
@@ -4540,7 +4533,7 @@ class MlirDialectEmitter {
     }
   }
 
-  // ---- typed expression evaluation (A_MLIR_TYPED) ------------------------------
+  // ---- typed expression evaluation --------------------------------------------
   // evalExprT returns the expression's value either as a raw i64 aval word
   // (kind "aval") or as an unboxed i64/f64/i1 scalar. evalExpr is the
   // compatibility wrapper every pre-existing call site uses: it boxes any
@@ -5948,7 +5941,7 @@ class MlirDialectEmitter {
     return r;
   }
 
-  // ---- typed scalars (A_MLIR_TYPED=1) -----------------------------------------
+  // ---- typed scalars ---------------------------------------------------------
   // Unboxed i64/f64/i1 values flow only inside evalExprT-produced expression
   // trees and typed local slots. Every legacy aval consumer goes through
   // boxToAval (typed -> raw i64 aval word); every aval producer feeding a

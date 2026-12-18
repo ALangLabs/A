@@ -28,9 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The in-process MLIR backend (a_mlir_core) is what makes `a run` work
-      # without a system LLVM install; without these dev packages CMake falls
-      # back to the mlir-translate/opt/llc subprocess stubs.
+      # The in-process MLIR backend (a_mlir_core) is the only codegen path and
+      # what makes `a run` work without a system LLVM install. Without these
+      # dev packages CMake configure fails (there is no reduced build).
       - name: Install LLVM/MLIR (Linux)
         if: runner.os == 'Linux'
         run: |

@@ -1,9 +1,8 @@
 #pragma once
-// Small helpers shared verbatim by the two MLIR emitters:
-// mlir_emit.cpp (boxed llvm-dialect emitter) and mlir_emit_ad.cpp
-// (`a`-dialect emitter). Keep this header to truly emitter-agnostic,
-// identical utilities — the emit()/evalExpr() method bodies intentionally
-// stay per-emitter.
+// Small helpers for the `a`-dialect MLIR emitter (mlir_emit_ad.cpp):
+// aval encoding, identifier mangling, and runtime-signature lookups. Keep
+// this header to truly emitter-agnostic utilities — the emit()/evalExpr()
+// method bodies stay in the emitter.
 #include <cstdint>
 #include <cstdlib>
 #include <set>
