@@ -1,0 +1,8 @@
+# Error path: writing a non-integral value into an integer dtype must panic
+# rather than silently truncate the checkpoint.
+from "std/math/ndarray.astra" import NDArray
+import std:math.npy as npy
+
+entry main():
+    n = npy.save_npy("/tmp/a_npy_err_write_int.npy", NDArray([1.5, 2.0], [2]), "<i4")
+    print("UNREACHABLE " + str(n))

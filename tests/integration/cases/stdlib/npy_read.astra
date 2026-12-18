@@ -1,0 +1,32 @@
+# Reading real NumPy .npy containers (fixtures in npy_data/ were written
+# by numpy 2.5 via tooling/npy/npy_interop.py gen). Every supported dtype,
+# empty, 0-d, 1-D and 3-D shapes.
+import std:math.npy as npy
+
+fn fmt(v: f64) -> str:
+    if v != v:
+        return "nan"
+    if v > 1.7976931348623157e308:
+        return "inf"
+    if v < -1.7976931348623157e308:
+        return "-inf"
+    return "%.17g" % v
+
+fn describe(name: str, a) -> str:
+    dims = []
+    for d in a.shape:
+        dims.append(str(d))
+    parts = []
+    for v in a.data:
+        parts.append(fmt(v))
+    return name + " shape=(" + ",".join(dims) + ") values=[" + ",".join(parts) + "]"
+
+entry main():
+    m = npy.npy_meta("npy_data/f4_2x3.npy")
+    print("meta descr=" + m.descr + " fortran=" + str(m.fortran) + " version="
+          + str(m.version[0]) + "." + str(m.version[1]) + " offset=" + str(m.data_offset))
+
+    names = ["f4_2x3", "f8_vec", "f2_vec", "i1_vec", "i2_vec", "i4_2x2", "i8_vec",
+             "u1_bytes", "u2_vec", "u4_vec", "empty", "scalar0d", "arr3d", "special_f8"]
+    for n in names:
+        print(describe(n, npy.load_npy("npy_data/" + n + ".npy")))

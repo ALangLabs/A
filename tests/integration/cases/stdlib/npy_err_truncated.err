@@ -1,0 +1,1 @@
+npy: payload holds 28 bytes but the header's shape needs 48 (truncated file)
