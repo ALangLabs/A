@@ -1,0 +1,4 @@
+m = {"a": 1, "b": 2}
+print(m.get("a"), m.get("zz"), m.get("zz", -1), m.len(), len(m))
+m["c"] = 3
+print(m.get("c"))
