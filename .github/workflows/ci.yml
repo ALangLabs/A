@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -12,17 +13,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # The runtime dlopen()s libpython and needs PyObject_DelAttrString,
+      # which CPython exports only from 3.13 on: Ubuntu 24.04's stock 3.12
+      # (libpython3.12t64) can never satisfy the probe, and nothing newer is
+      # in noble's archive. This runs the toolcache 3.13 the image already
+      # ships, so `python3` on PATH is the interpreter the `import python:`
+      # cases use and A_PYTHON names it explicitly.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Install LLVM/MLIR
         run: |
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          # python3-dev: the `import python:` interop cases dlopen libpython.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 python3-dev
-          # Point the runtime at whichever libpython the image provides; the
-          # interpreter probe may not find it on its own.
-          pylib="$(ls /usr/lib/*/libpython3.*.so 2>/dev/null | head -1)"
-          [ -n "$pylib" ] && echo "A_PYTHON_LIB=$pylib" >> "$GITHUB_ENV"
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18
+          echo "A_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
           echo "--- cmake config locations ---"
           find /usr -name 'LLVMConfig.cmake' -o -name 'MLIRConfig.cmake' 2>/dev/null
           for c in llvm-config llvm-config-18 llvm-config-17 llvm-config-22; do
@@ -38,10 +44,15 @@ jobs:
           if [ -n "$LLVM_CMAKE_DIR" ] && [ -f "$(dirname "$LLVM_CMAKE_DIR")/mlir/MLIRConfig.cmake" ]; then
             MLIR_CMAKE_DIR="$(dirname "$LLVM_CMAKE_DIR")/mlir"
           fi
-          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
-      # LTO is off here on purpose: linking Debian's static LLVM/MLIR
-      # archives as bitcode objects needs --start-group, so CI keeps the
-      # configuration the repo documents as the default.
+          # One assignment per line: a single line holding both would export
+          # LLVM_CMAKE_DIR as "…/cmake/llvm MLIR_CMAKE_DIR=…", and the broken
+          # path makes find_package(LLVM) fall back to the first LLVM on the
+          # image (llvm-17) while MLIR still resolves to 18 -> mixed-version link.
+          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR" >> "$GITHUB_ENV"
+          echo "MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
+      # LTO stays off: it is the configuration AGENTS.md documents as the
+      # default, and its bitcode link against Debian's static LLVM/MLIR
+      # archives is the least reliable part of this build.
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -70,17 +81,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # The runtime dlopen()s libpython and needs PyObject_DelAttrString,
+      # which CPython exports only from 3.13 on: Ubuntu 24.04's stock 3.12
+      # (libpython3.12t64) can never satisfy the probe, and nothing newer is
+      # in noble's archive. This runs the toolcache 3.13 the image already
+      # ships, so `python3` on PATH is the interpreter the `import python:`
+      # cases use and A_PYTHON names it explicitly.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Install LLVM/MLIR
         run: |
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          # python3-dev: the `import python:` interop cases dlopen libpython.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 python3-dev
-          # Point the runtime at whichever libpython the image provides; the
-          # interpreter probe may not find it on its own.
-          pylib="$(ls /usr/lib/*/libpython3.*.so 2>/dev/null | head -1)"
-          [ -n "$pylib" ] && echo "A_PYTHON_LIB=$pylib" >> "$GITHUB_ENV"
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18
+          echo "A_PYTHON=$(python3 -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
           LLVM_CONFIG="$(command -v llvm-config-18 || command -v llvm-config || true)"
           LLVM_CMAKE_DIR=""
           [ -n "$LLVM_CONFIG" ] && LLVM_CMAKE_DIR="$("$LLVM_CONFIG" --cmakedir 2>/dev/null || true)"
@@ -88,7 +104,12 @@ jobs:
           if [ -n "$LLVM_CMAKE_DIR" ] && [ -f "$(dirname "$LLVM_CMAKE_DIR")/mlir/MLIRConfig.cmake" ]; then
             MLIR_CMAKE_DIR="$(dirname "$LLVM_CMAKE_DIR")/mlir"
           fi
-          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
+          # One assignment per line: a single line holding both would export
+          # LLVM_CMAKE_DIR as "…/cmake/llvm MLIR_CMAKE_DIR=…", and the broken
+          # path makes find_package(LLVM) fall back to the first LLVM on the
+          # image (llvm-17) while MLIR still resolves to 18 -> mixed-version link.
+          echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR" >> "$GITHUB_ENV"
+          echo "MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
       - name: Configure
         run: |
           cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
