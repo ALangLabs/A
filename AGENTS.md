@@ -18,7 +18,7 @@ ctest --test-dir build --output-on-failure
 ```
 Or one-shot: `tooling/build/build.sh` (add `--lto` for faster binaries / slower builds). Targeted: `cmake --build build -j$(nproc) --target a` (or `a-lsp`). Build outputs live at the build root; LTO off by default (fastest build). Do NOT use `-DCMAKE_UNITY_BUILD=ON` — it breaks the `run-cache` test.
 
-LLVM and MLIR must come from the **same install** (one prefix, one major version). `cmake/ARequireMlirMatch.cmake` checks this at configure time and stops with `LLVM and MLIR must come from the same install, but the configured paths differ`, printing the resolved prefix, version and `LLVM_DIR`/`MLIR_DIR` for both. A mixed pair (LLVM's imported targets from one version, MLIR's archives from another) otherwise configures fine and fails much later in the link with unrelated-looking `undefined reference to llvm::Instruction::setNonNeg` errors.
+LLVM and MLIR must come from the **same install** (one prefix, one major version). `cmake/ARequireMlirMatch.cmake` checks this at configure time and stops with `LLVM and MLIR must come from the same install, but these are two prefixes` (or `… these are two major versions`), printing the resolved prefix, version and `LLVM_DIR`/`MLIR_DIR` for both. A mixed pair (LLVM's imported targets from one version, MLIR's archives from another) otherwise configures fine and fails much later in the link with unrelated-looking `undefined reference to llvm::Instruction::setNonNeg` errors.
 
 ## Testing: run what your change can affect, not the whole tree
 
