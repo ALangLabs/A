@@ -956,9 +956,51 @@ class MlirDialectEmitter {
     return elemScalarKindOf(r->elem);
   }
 
+  // Sema's array type is the join of every use of the name (a list built from
+  // float literals that later took an int through `xs[i] = 7` is typed [i64])
+  // and says nothing about the storage `arr_try_scalar`/`arr_to_packed` gave
+  // it, so the clean-element proof below needs a kind derived from the
+  // expressions themselves. Unification rewrites even a literal expression's
+  // inferred type, so only the literal form is trustworthy.
+  static std::string litScalarKind(const Expr* e) {
+    if (!e) return "";
+    switch (e->kind) {
+      case ExprKind::IntLit: return "i64";
+      case ExprKind::FloatLit: return "f64";
+      case ExprKind::BoolLit: return "i1";
+      default: return "";
+    }
+  }
+  // Element kind the runtime densifier will give a fresh array expression:
+  // an all-of-one-literal-kind `[a, b, c]` or `[v] * n`, "" otherwise.
+  static std::string arrayCtorElemKind(const Expr* e) {
+    if (!e) return "";
+    if (e->kind == ExprKind::ArrayLit) {
+      const auto& lit = static_cast<const ArrayLitExpr&>(*e);
+      if (lit.elements.empty()) return "";
+      std::string k = litScalarKind(lit.elements[0].get());
+      if (k.empty()) return "";
+      for (const ExprPtr& el : lit.elements)
+        if (litScalarKind(el.get()) != k) return "";
+      return k;
+    }
+    if (e->kind == ExprKind::Binary) {
+      // `[v] * n` repeats one element n times; `+` concat is not densified.
+      const auto& b = *static_cast<const BinaryExpr*>(e);
+      if (b.binop == BinOp::Mul) {
+        if (b.lhs->kind == ExprKind::ArrayLit) return arrayCtorElemKind(b.lhs.get());
+        if (b.rhs->kind == ExprKind::ArrayLit) return arrayCtorElemKind(b.rhs.get());
+      }
+    }
+    return "";
+  }
+
   struct ElemArrScan {
     std::unordered_map<std::string, int> writes;
     std::unordered_map<std::string, std::string> initEk;
+    // storage kind the runtime densifier gives the initialiser (see
+    // arrayCtorElemKind), "" when it cannot be proven
+    std::unordered_map<std::string, std::string> initStorageEk;
     std::unordered_map<std::string, std::vector<std::string>> storeKinds;
     std::unordered_set<std::string> bad;
     std::unordered_set<std::string> fields;
@@ -1127,6 +1169,8 @@ class MlirDialectEmitter {
         sc.writes[l.name]++;
         sc.initEk[l.name] =
             l.init ? arrayElemKindOf(l.init->inferredType) : "";
+        sc.initStorageEk[l.name] =
+            l.init ? arrayCtorElemKind(l.init.get()) : "";
         if (l.init && isFreshArrayCtor(l.init.get())) sc.fresh.insert(l.name);
         if (l.init) elemScanExpr(*l.init, false, sc);
         return;
@@ -1139,6 +1183,7 @@ class MlirDialectEmitter {
           sc.writes[nm]++;
           sc.initEk[nm] = a.value ? arrayElemKindOf(a.value->inferredType)
                                   : "";
+          sc.initStorageEk[nm] = a.value ? arrayCtorElemKind(a.value.get()) : "";
           if (a.value && isFreshArrayCtor(a.value.get())) sc.fresh.insert(nm);
           if (a.value) elemScanExpr(*a.value, false, sc);
           return;
@@ -1151,7 +1196,12 @@ class MlirDialectEmitter {
             if (a.binop != BinOp::Invalid) {
               sc.bad.insert(on);  // compound index store: result type unproven
             } else {
-              std::string vk = elemScalarKindOf(a.value->inferredType);
+              // The stored kind must be the kind the emitter actually
+              // writes: an int literal assigned to a float-typed element
+              // still stores an i64 word (which clears ARR_F_F64), so a
+              // literal's syntax wins over its unified type.
+              std::string vk = litScalarKind(a.value.get());
+              if (vk.empty()) vk = elemScalarKindOf(a.value->inferredType);
               if (vk.empty()) sc.bad.insert(on);
               else sc.storeKinds[on].push_back(vk);
             }
@@ -1274,7 +1324,13 @@ class MlirDialectEmitter {
           if (vk != ek) { ok = false; break; }
       if (ok) {
         cleanElemNames_[name] = ek;
-        if (sc.fresh.count(name)) invHdrNames_.insert(name);
+        // Header invariance additionally needs the storage the runtime
+        // actually built to be `ek` right now — otherwise the raw
+        // element-pointer load would read a buffer of another kind.
+        const auto sik = sc.initStorageEk.find(name);
+        if (sc.fresh.count(name) && sik != sc.initStorageEk.end() &&
+            sik->second == ek)
+          invHdrNames_.insert(name);
       }
     }
     // Per-body proofs for fn-local arrays. A body's local `xs` is only
@@ -1308,7 +1364,10 @@ class MlirDialectEmitter {
             if (vk != ek) { ok = false; break; }
         if (ok) {
           cleanLocalElem_[fn][name] = ek;
-          if (ls.fresh.count(name)) invHdrLocal_[fn].insert(name);
+          const auto sik = ls.initStorageEk.find(name);
+          if (ls.fresh.count(name) && sik != ls.initStorageEk.end() &&
+              sik->second == ek)
+            invHdrLocal_[fn].insert(name);
         }
       }
     };
@@ -4592,7 +4651,10 @@ class MlirDialectEmitter {
       case ExprKind::Binary:
         return evalBinaryT(static_cast<const BinaryExpr&>(e));
       case ExprKind::Call: {
-        TypedVal tv = tryTypedCall(static_cast<const CallExpr&>(e));
+        const CallExpr& c = static_cast<const CallExpr&>(e);
+        TypedVal cf = tryScalarFloat(c);
+        if (!cf.kind.empty()) return cf;
+        TypedVal tv = tryTypedCall(c);
         if (!tv.kind.empty()) return tv;
         return {evalExprImpl(e), "aval"};
       }
@@ -4675,6 +4737,59 @@ class MlirDialectEmitter {
     // function, so header loads get !invariant.load and LLVM hoists them
     // out of loops. Clean-but-aliased names keep the per-access checks.
     return emitIndexGetElem(obj, it, ek, inv);
+  }
+
+  // `float(x)` / `f64(x)` over an unboxed scalar lowers to a plain sitofp
+  // (identity for an f64 argument) instead of boxing the operand and
+  // dispatching a_bi_call: index-fill loops call it once per element.
+  // Every bail-out precedes evaluation, so a rejected call emits nothing.
+  TypedVal tryScalarFloat(const CallExpr& c) {
+    const bool isFloatBuiltin =
+        c.builtinId == BuiltinId::F64 ||
+        (c.calleeIsBuiltin && (c.calleeBuiltin == "float" || c.calleeBuiltin == "f64"));
+    if (!isFloatBuiltin || !c.typeArgs.empty() || c.args.size() != 1 ||
+        !c.args[0].name.empty() || !c.args[0].value)
+      return {"", ""};
+    switch (c.args[0].value->kind) {
+      // scalar producers evalExprT types natively; anything else (string
+      // parsing, method calls, ...) keeps the generic builtin call.
+      case ExprKind::IntLit:
+      case ExprKind::FloatLit:
+      case ExprKind::Ident:
+      case ExprKind::Unary:
+      case ExprKind::Binary:
+      case ExprKind::Index:
+      case ExprKind::Call:
+        break;
+      default:
+        return {"", ""};
+    }
+    TypedVal at = evalExprT(*c.args[0].value);
+    if (failed_) return {"", "aval"};
+    if (at.kind == "f64") return at;
+    if (at.kind == "i64") {
+      if (at.isConst) return {"", "f64", true, 0, (double)at.iConst};
+      std::string r = nv();
+      fn_ << "  " << r << " = llvm.sitofp " << at.name << " : i64 to f64\n";
+      return {r, "f64"};
+    }
+    // A boxed but Sema-typed Int operand (loop variables, frame slots)
+    // unboxes with a_inline_int's sibling a_unboxint_fast — re-emitted as a
+    // definition below, so the tag check inlines — exactly what a_float
+    // does internally, minus the builtin dispatch.
+    if (at.kind == "aval" &&
+        elemScalarKindOf(c.args[0].value->inferredType) == "i64") {
+      std::string iv = callI64("a_unboxint_fast", {at.name});
+      std::string r = nv();
+      fn_ << "  " << r << " = llvm.sitofp " << iv << " : i64 to f64\n";
+      return {r, "f64"};
+    }
+    // bool/aval operand: keep the runtime builtin on the value already
+    // evaluated rather than re-emitting its expression.
+    int bid = builtinIdForBuiltin(c.builtinId != BuiltinId::None ? c.builtinId
+                                                               : BuiltinId::F64);
+    if (bid < 0) return {"", ""};
+    return {callBuiltin(bid, {boxToAval(at)}), "aval"};
   }
 
   // Attempt a typed-ABI direct call to a `__a_tc_<cname>` core. Every

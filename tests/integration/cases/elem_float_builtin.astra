@@ -1,0 +1,4 @@
+print(float(7), float(7.5), float(0), float("2.5"), float(1 == 1))
+x = 3
+print(float(x) * 2, type(float(x)))
+print(float(-1), float(2) / 4)

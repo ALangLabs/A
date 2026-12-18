@@ -339,6 +339,13 @@ bool Sema::unify(TypePtr a, TypePtr b) {
       if (x == y) return x;
       if (x == Constraint::Numeric) return y;
       if (y == Constraint::Numeric) return x;
+      // An int literal joined with a float literal is a float (the same
+      // promotion promotedNumeric applies inside a literal): `[1.5]`
+      // initialised or assigned through `xs[0] = 7` must stay a float
+      // array, not default to Int and mis-type every later read.
+      if ((x == Constraint::Integer && y == Constraint::Floating) ||
+          (x == Constraint::Floating && y == Constraint::Integer))
+        return Constraint::Floating;
       return Constraint::Numeric;
     };
     b->constraint = merge(a->constraint, b->constraint);
