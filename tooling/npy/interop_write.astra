@@ -1,8 +1,9 @@
-# Writes one .npy per supported dtype into $A_NPY_OUT so
+# Writes one .npy per supported dtype (plus an .npz pair) into $A_NPY_OUT so
 # tooling/npy/npy_interop.py check can open them with NumPy and compare the
 # dtype, shape and values. Run it through the interop script, not by hand.
 from "std/math/ndarray.astra" import NDArray
 import std:math.npy as npy
+import std:math.npz as npz
 import std:os
 
 entry main():
@@ -22,4 +23,9 @@ entry main():
     npy.save_npy(out + "/arr3d.npy", NDArray([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], [2, 2, 2]), "<f4")
     npy.save_npy(out + "/special_f8.npy",
                  NDArray([float("inf"), float("-inf"), float("nan"), 0.0 * -1.0, 5e-324], [5]), "<f8")
+    w: [f64] = []
+    for i in 0..24:
+        w.append(float(i))
+    npz.save_npz(out + "/pair_out.npz", ["w", "b"],
+                 [NDArray(w, [2, 3, 4]), NDArray([10.0, 20.0, 30.0], [3])], "<f8")
     print("wrote fixtures to " + out)

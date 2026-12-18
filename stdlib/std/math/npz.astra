@@ -1,0 +1,307 @@
+#
+# numpy.npz — binary `.npz` archive reader/writer (NumPy's zip of `.npy`
+# members), built on `npy.astra` for the members themselves.
+#
+# Reading goes through the zip central directory, so it handles archives
+# whose members are stored (method 0) or deflated (method 8); deflate is
+# decoded by the runtime's zlib (`net.inflate_bytes(bytes, -15)` — raw
+# deflate), the same implementation `std:http` uses, so there is no second
+# inflater in the tree. CRC-32 of every member is verified by default.
+#
+# Writing emits a stored (uncompressed) archive: A has an inflater but no
+# deflate compressor, so `save_npz_compressed` panics with that reason
+# instead of quietly writing a "compressed" file that is not. `numpy.load`
+# reads stored archives exactly like `numpy.savez_compressed` output.
+#
+# Not supported: zip64 (a >4 GiB member or >65535 members), encrypted and
+# multi-disk archives — each panics with the reason rather than misreading.
+
+from "npy.astra" import NDArray, npy_encode, npy_load_bytes, npy_load_str
+import std:core
+import std:net
+
+_ZIP_LOCAL_SIG = 67324752      # 0x04034b50
+_ZIP_CENTRAL_SIG = 33639248    # 0x02014b50
+_ZIP_EOCD_SIG = 101010256      # 0x06054b50
+
+# --- little-endian byte helpers ------------------------------------------------
+
+fn _zu16(b: Bytes, i: i64) -> i64:
+    return b[i] | (b[i + 1] << 8)
+
+fn _zu32(b: Bytes, i: i64) -> i64:
+    return b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)
+
+# --- CRC-32 --------------------------------------------------------------------
+
+_CRC_TABLE: [i64] = []
+
+fn _crc_table() -> [i64]:
+    if len(_CRC_TABLE) == 256:
+        return _CRC_TABLE
+    t: [i64] = []
+    for n in 0..256:
+        c = n
+        for k in 0..8:
+            if (c & 1) == 1:
+                c = 3988292384 ^ (c >> 1)
+            else:
+                c = c >> 1
+        t.append(c)
+    _CRC_TABLE = t
+    return t
+
+fn crc32_bytes(b: Bytes, off: i64, n: i64) -> i64:
+    """CRC-32 (the zip/PNG polynomial, reflected) of b[off .. off+n)."""
+    if off < 0 or n < 0 or off + n > len(b):
+        panic("crc32: range out of bounds")
+    t = _crc_table()
+    c = 4294967295
+    end = off + n
+    i = off
+    while i < end:
+        idx = (c ^ b[i]) & 255
+        c = t[idx] ^ (c >> 8)
+        i = i + 1
+    return (c ^ 4294967295) & 4294967295
+
+fn crc32(b: Bytes) -> i64:
+    return crc32_bytes(b, 0, len(b))
+
+# --- zip parsing ---------------------------------------------------------------
+
+class ZipEntry:
+    """One central-directory record: member name, compression method, CRC,
+    sizes and the offset of its local header."""
+    name: str
+    method: i64
+    crc: i64
+    comp_size: i64
+    size: i64
+    local_offset: i64
+
+fn _zip_find_eocd(b: Bytes) -> i64:
+    n = len(b)
+    if n < 22:
+        panic("npz: file is too short to be a zip archive (" + str(n) + " bytes)")
+    lo = n - 22 - 65535
+    if lo < 0:
+        lo = 0
+    i = n - 22
+    while i >= lo:
+        if _zu32(b, i) == _ZIP_EOCD_SIG:
+            return i
+        i = i - 1
+    panic("npz: no end-of-central-directory record (not a .npz/zip archive)")
+    return -1
+
+fn zip_entries(b: Bytes) -> [ZipEntry]:
+    """Central-directory entries of a zip buffer, in archive order."""
+    eocd = _zip_find_eocd(b)
+    if eocd + 22 > len(b):
+        panic("npz: truncated end-of-central-directory record")
+    total = _zu16(b, eocd + 10)
+    cd_size = _zu32(b, eocd + 12)
+    cd_off = _zu32(b, eocd + 16)
+    if total == 65535 or cd_off == 4294967295 or cd_size == 4294967295:
+        panic("npz: zip64 archives are not supported")
+    if cd_off + cd_size > len(b):
+        panic("npz: central directory runs past the end of the file (truncated archive)")
+    out: [ZipEntry] = []
+    p = cd_off
+    for k in 0..total:
+        if p + 46 > len(b):
+            panic("npz: truncated central directory entry " + str(k))
+        if _zu32(b, p) != _ZIP_CENTRAL_SIG:
+            panic("npz: bad central directory signature at offset " + str(p))
+        flags = _zu16(b, p + 8)
+        method = _zu16(b, p + 10)
+        crc = _zu32(b, p + 16)
+        csize = _zu32(b, p + 20)
+        usize = _zu32(b, p + 24)
+        nlen = _zu16(b, p + 28)
+        xlen = _zu16(b, p + 30)
+        clen = _zu16(b, p + 32)
+        loff = _zu32(b, p + 42)
+        if (flags & 1) == 1:
+            panic("npz: encrypted members are not supported")
+        if csize == 4294967295 or usize == 4294967295 or loff == 4294967295:
+            panic("npz: zip64 members are not supported")
+        name = str(b[p + 46..p + 46 + nlen])
+        out.append(ZipEntry(name, method, crc, csize, usize, loff))
+        p = p + 46 + nlen + xlen + clen
+    return out
+
+# Raw member bytes, inflating deflated members through the runtime's zlib.
+fn zip_read_member(b: Bytes, e: ZipEntry) -> Bytes:
+    p = e.local_offset
+    if p + 30 > len(b):
+        panic("npz: truncated local header for '" + e.name + "'")
+    if _zu32(b, p) != _ZIP_LOCAL_SIG:
+        panic("npz: bad local header signature for '" + e.name + "'")
+    nlen = _zu16(b, p + 26)
+    xlen = _zu16(b, p + 28)
+    start = p + 30 + nlen + xlen
+    end = start + e.comp_size
+    if end > len(b):
+        panic("npz: member '" + e.name + "' runs past the end of the file (truncated archive)")
+    raw = b[start..end]
+    if e.method == 0:
+        if len(raw) != e.size:
+            panic("npz: stored member '" + e.name + "' is " + str(len(raw)) + " bytes, header says " + str(e.size))
+        return raw
+    if e.method == 8:
+        if not net.inflate_available():
+            panic("npz: member '" + e.name + "' is deflated but this build has no zlib available")
+        plain = net.inflate_bytes(raw, -15)
+        if len(plain) != e.size:
+            panic("npz: inflated member '" + e.name + "' is " + str(len(plain)) + " bytes, header says " + str(e.size))
+        return plain
+    panic("npz: member '" + e.name + "' uses compression method " + str(e.method)
+          + " (only stored/deflate are supported)")
+    return raw
+
+# --- reading -------------------------------------------------------------------
+
+# A zip needs random access, so the archive is copied into a Bytes once
+# (read_file gives a binary-safe String; Bytes() is a single memcpy).
+fn _read_archive(path: str) -> Bytes:
+    return Bytes(read_file(path))
+
+fn npz_names(path: str) -> [str]:
+    """Member names of a `.npz` file (NumPy's array keys — the trailing
+    `.npy` is stripped)."""
+    out: [str] = []
+    for e in zip_entries(_read_archive(path)):
+        out.append(_member_key(e.name))
+    return out
+
+fn _member_key(name: str) -> str:
+    if name.endswith(".npy") and len(name) > 4:
+        return name[0..len(name) - 4]
+    return name
+
+fn load_npz_bytes(b: Bytes, verify: bool = true):
+    """Decode every `.npy` member of a `.npz` buffer into a dict of
+    name -> NDArray (keys without the `.npy` suffix)."""
+    out = {}
+    for e in zip_entries(b):
+        raw = zip_read_member(b, e)
+        if verify:
+            got = crc32_bytes(raw, 0, len(raw))
+            if got != e.crc:
+                panic("npz: CRC-32 mismatch in member '" + e.name + "' (stored " + str(e.crc)
+                      + ", computed " + str(got) + "); the archive is corrupt")
+        out[_member_key(e.name)] = npy_load_bytes(raw)
+    return out
+
+fn load_npz(path: str, verify: bool = true):
+    """Read a `.npz` archive into a dict of name -> NDArray."""
+    return load_npz_bytes(_read_archive(path), verify)
+
+fn load_npz_member(path: str, name: str, verify: bool = true) -> NDArray:
+    """Read one member (by key, with or without the `.npy` suffix)."""
+    want = _member_key(name)
+    b = _read_archive(path)
+    for e in zip_entries(b):
+        if _member_key(e.name) == want:
+            raw = zip_read_member(b, e)
+            if verify:
+                got = crc32_bytes(raw, 0, len(raw))
+                if got != e.crc:
+                    panic("npz: CRC-32 mismatch in member '" + e.name + "'")
+            return npy_load_bytes(raw)
+    panic("npz: no member named '" + want + "'")
+    return NDArray([], [0])
+
+# --- writing -------------------------------------------------------------------
+
+fn _zput_u16(dst: [i64], v: i64):
+    dst.append(v & 255)
+    dst.append((v >> 8) & 255)
+
+fn _zput_u32(dst: [i64], v: i64):
+    dst.append(v & 255)
+    dst.append((v >> 8) & 255)
+    dst.append((v >> 16) & 255)
+    dst.append((v >> 24) & 255)
+
+fn npz_encode(names: [str], arrays: [NDArray], descr: str = "<f8") -> Bytes:
+    """Build a `.npz` archive (stored members) in memory."""
+    k = len(names)
+    if len(arrays) < k:
+        k = len(arrays)
+    if k == 0:
+        panic("npz: no arrays to write")
+    members: [Bytes] = []
+    keys: [str] = []
+    for i in 0..k:
+        keys.append(names[i] + ".npy")
+        members.append(npy_encode(arrays[i], descr))
+    out = Bytes()
+    offsets: [i64] = []
+    for i in 0..k:
+        m = members[i]
+        offsets.append(len(out))
+        crc = crc32_bytes(m, 0, len(m))
+        hdr: [i64] = []
+        _zput_u32(hdr, _ZIP_LOCAL_SIG)
+        _zput_u16(hdr, 20)      # version needed
+        _zput_u16(hdr, 0)       # flags
+        _zput_u16(hdr, 0)       # method: stored
+        _zput_u16(hdr, 0)       # mod time
+        _zput_u16(hdr, 33)      # mod date: 1980-01-01 (reproducible output)
+        _zput_u32(hdr, crc)
+        _zput_u32(hdr, len(m))
+        _zput_u32(hdr, len(m))
+        _zput_u16(hdr, len(keys[i]))
+        _zput_u16(hdr, 0)       # extra length
+        core.bytes_append(out, hdr)
+        core.bytes_append(out, keys[i])
+        core.bytes_append(out, m)
+    cd_off = len(out)
+    for i in 0..k:
+        m = members[i]
+        crc = crc32_bytes(m, 0, len(m))
+        c: [i64] = []
+        _zput_u32(c, _ZIP_CENTRAL_SIG)
+        _zput_u16(c, 20)        # version made by
+        _zput_u16(c, 20)        # version needed
+        _zput_u16(c, 0)         # flags
+        _zput_u16(c, 0)         # method
+        _zput_u16(c, 0)         # time
+        _zput_u16(c, 33)        # date
+        _zput_u32(c, crc)
+        _zput_u32(c, len(m))
+        _zput_u32(c, len(m))
+        _zput_u16(c, len(keys[i]))
+        _zput_u16(c, 0)         # extra
+        _zput_u16(c, 0)         # comment
+        _zput_u16(c, 0)         # disk start
+        _zput_u16(c, 0)         # internal attrs
+        _zput_u32(c, 0)         # external attrs
+        _zput_u32(c, offsets[i])
+        core.bytes_append(out, c)
+        core.bytes_append(out, keys[i])
+    cd_size = len(out) - cd_off
+    e: [i64] = []
+    _zput_u32(e, _ZIP_EOCD_SIG)
+    _zput_u16(e, 0)
+    _zput_u16(e, 0)
+    _zput_u16(e, k)
+    _zput_u16(e, k)
+    _zput_u32(e, cd_size)
+    _zput_u32(e, cd_off)
+    _zput_u16(e, 0)
+    core.bytes_append(out, e)
+    return out
+
+fn save_npz(path: str, names: [str], arrays: [NDArray], descr: str = "<f8") -> i64:
+    """Write a NumPy `.npz` archive (stored members); returns the byte count."""
+    b = npz_encode(names, arrays, descr)
+    write_file(path, b)
+    return len(b)
+
+fn save_npz_compressed(path: str, names: [str], arrays: [NDArray], descr: str = "<f8") -> i64:
+    panic("npz: savez_compressed is not supported (A has a zlib inflater but no deflate compressor); use save_npz, whose stored archive numpy.load reads the same way")
+    return 0

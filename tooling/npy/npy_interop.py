@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""NumPy interop harness for A's `.npy` support (stdlib/std/math/npy.astra).
+"""NumPy interop harness for A's `.npy`/`.npz` support (stdlib/std/math/npy.astra,
+npz.astra).
 
 Two jobs:
 
@@ -7,7 +8,7 @@ Two jobs:
           tests/integration/cases/stdlib/npy_data/ with NumPy itself, so the
           golden suite reads files NumPy wrote without needing NumPy on CI.
 
-  check   run an A program that writes `.npy` files, then open every one
+  check   run an A program that writes `.npy`/`.npz` files, then open every one
           of them with NumPy and compare dtype/shape/values against this
           script's CASES table. This is the "NumPy can open what A writes"
           evidence; it needs NumPy, so it is not part of ctest.
@@ -76,7 +77,14 @@ def write_fixtures():
         f.truncate(40)
     # An unsupported but legal dtype (u64 values above 2^63 do not fit f64).
     np.save(os.path.join(FIXTURES, "bad_u8.npy"), np.array([1, 2], dtype="<u8"))
-    print("wrote %d .npy fixtures to %s" % (len(CASES) + 6, FIXTURES))
+    # npz: one stored (savez) and one deflated (savez_compressed) archive.
+    np.savez(os.path.join(FIXTURES, "pair_stored.npz"),
+             w=np.array([[1.0, 2.0], [3.0, 4.0]], dtype="<f4"),
+             b=np.array([0.5, -0.5], dtype="<f8"))
+    np.savez_compressed(os.path.join(FIXTURES, "pair_deflate.npz"),
+                        w=np.arange(24, dtype="<f8").reshape(2, 3, 4),
+                        b=np.array([10, 20, 30], dtype="<i4"))
+    print("wrote %d .npy fixtures and 2 .npz archives to %s" % (len(CASES) + 5, FIXTURES))
 
 
 def check(a_bin, outdir):
@@ -93,7 +101,16 @@ def check(a_bin, outdir):
         if not np.array_equal(got, want, equal_nan=True):
             raise SystemExit("FAIL %s: values %r, want %r" % (name, got, want))
         print("ok   %-12s dtype=%-4s shape=%s" % (name, got.dtype, got.shape))
-    print("ALL INTEROP CHECKS PASSED (%d .npy files opened by numpy %s)"
+    # npz read back by NumPy: stored members and the 3-D / int members.
+    z = np.load(os.path.join(outdir, "pair_out.npz"))
+    if sorted(z.files) != ["b", "w"]:
+        raise SystemExit("FAIL npz: members %r" % (z.files,))
+    if not np.array_equal(z["w"], np.arange(24, dtype="<f8").reshape(2, 3, 4)):
+        raise SystemExit("FAIL npz: member 'w' mismatch")
+    if not np.array_equal(z["b"], np.array([10, 20, 30], dtype="<f8")):
+        raise SystemExit("FAIL npz: member 'b' mismatch")
+    print("ok   pair_out.npz members=%r" % (z.files,))
+    print("ALL INTEROP CHECKS PASSED (%d npy + 1 npz opened by numpy %s)"
           % (len(CASES), np.__version__))
 
 
