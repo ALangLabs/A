@@ -121,10 +121,7 @@ void Sema::checkLet(LetStmt& stmt) {
       declared = typeError();
     }
     declaredTypeForCheck = declared;
-    if (coerceVectorInit(*stmt.init, declared)) {
-      // List literal / scalar broadcast adopted as vector[T, N].
-      variableType = declared;
-    } else if (isOpenDynamic(initType)) {
+    if (isOpenDynamic(initType)) {
       // A dynamic value fits any annotation without pinning its source type.
       variableType = declared;
     } else if (!unify(initType, declared)) {
@@ -206,8 +203,7 @@ void Sema::checkAssign(AssignStmt& stmt) {
       TypePtr declared = sym->declaredType ? resolveType(sym->declaredType) : nullptr;
       if (declared && declared->kind != TypeKind::Var &&
           declared->kind != TypeKind::Error && declared->kind != TypeKind::Void) {
-        if (!coerceVectorInit(*stmt.value, sym->declaredType) &&
-            !isOpenDynamic(valueType) &&
+        if (!isOpenDynamic(valueType) &&
             !unify(valueType, sym->declaredType)) {
           reportMismatch(valueType, sym->declaredType, stmt.value->span,
                          "in assignment to '" + ident->name + "'");
@@ -497,9 +493,6 @@ TypePtr Sema::iterableElementType(TypePtr iterableType, Span span, const std::st
       resolved->kind == TypeKind::Set) {
     return resolved->elem;
   }
-  // Vectors iterate their lanes; the boxed representation is a plain list,
-  // so the backend's normal iteration path handles them unchanged.
-  if (resolved->kind == TypeKind::Vector) return resolved->elem;
   if (resolved->kind == TypeKind::Map) return resolved->elem;  // keys
   if (resolved->kind == TypeKind::String) return typeChar();
   if (resolved->kind == TypeKind::Bytes) return typeInt(64, true);
@@ -567,8 +560,7 @@ void Sema::checkReturn(ReturnStmt& stmt) {
     if (isOpenDynamic(valueType) && isOpenDynamic(expected)) {
       // Returning an open dynamic value keeps the unannotated return open
       // (do not couple the function's return variable to a parameter's).
-    } else if (!coerceVectorInit(*stmt.value, expected) &&
-               !isOpenDynamic(valueType) && !unify(valueType, expected)) {
+    } else if (!isOpenDynamic(valueType) && !unify(valueType, expected)) {
       // A function with no declared return type has its return inferred (and is
       // dynamically typed in practice), so do not hard-fail later `return`s
       // that disagree with the first one; only enforce an explicit `-> T`.

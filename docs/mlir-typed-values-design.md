@@ -57,7 +57,7 @@ types that lower differently from their MLIR spelling.
 | `Float` fN | `fN` (native) | f32/f64; `float` default = f64. |
 | `Bool` | `i1` | MLIR has no bool; `!a.bool` exists but is redundant - prefer `i1` and delete/repurpose `!a.bool` in phase 2.2. |
 | `Char` | `i32` | Unicode scalar value; boxing to aval only at runtime boundary. |
-| `Vector` `vector[T,N]` / `simd[T,N]` | `vector<NxT'>` (native `vector` dialect type) | types.hpp:43-46 already promises "lowered to a native LLVM `<N x ty>` vector inside expressions". `T'` = mapped elem type; only numeric T allowed (Sema enforces). |
+| ~~`Vector` `vector[T,N]` / `simd[T,N]`~~ | — | Removed: the type-check-only surface never reached codegen and is not part of this design. A vector type belongs to a fresh design that lands its lowering in the same change. |
 | `String` | `!a.str` (new, = `!llvm.ptr` + i64 len pair is NOT expressible; keep `!a.str` opaque -> `!llvm.ptr` to a `{ptr,len}` header or aval) | **Decision: boxed** `!a.aval` initially. Strings are heap objects mutated by the runtime; a dedicated `!a.str` can come later. Map to `!a.aval` in step M1. |
 | `Bytes` | `!a.aval` | Growable heap buffer; runtime-owned. |
 | `Array` `list[T]` / `[T]` | `!a.list` (new opaque) -> `!a.aval` payload | Heap container with runtime invariants (GC, iteration protocol). Mojo keeps heap types as pointers too. |

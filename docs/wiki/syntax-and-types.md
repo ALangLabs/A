@@ -100,7 +100,7 @@ y = cast<list[int]>([1, 2])
 ```
 
 `Name[T, ...]` square brackets work anywhere `<T>` generic arguments do
-(`Box[int]` ≡ `Box<i64>`-style explicit args, `vector[float, 4]`). Bare
+(`Box[int]` ≡ `Box<i64>`-style explicit args). Bare
 container names (`list`, `dict`, `set`, `tuple`) annotate the container kind
 with `any` elements. `Literal[...]`, `Callable[...]`, `Type[T]`, and
 `issubclass` are not supported (`Callable` suggests `fn(T) -> R`; `isinstance`
