@@ -1,0 +1,21 @@
+# Integer array indexing: fill and reduce an i64 array by index.
+import std:time
+
+entry main():
+    N = 4000000
+    arr = [0] * N
+
+    t0 = time.now()
+    for i in range(N):
+        arr[i] = i * 3 - 7
+    t1 = time.now()
+
+    s = 0
+    t2 = time.now()
+    for i in range(N):
+        s += arr[i]
+    t3 = time.now()
+
+    print("RESULT iarr_fill {t1 - t0}")
+    print("RESULT iarr_read {t3 - t2}")
+    print("CHECK iarr {s}")

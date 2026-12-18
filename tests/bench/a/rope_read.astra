@@ -1,0 +1,36 @@
+# Read-heavy strings: build a 384 KB string once, then index, slice and
+# len() it. Two things this pins today:
+#   * a concat change cannot speed up building by making reads walk a rope
+#     (the first read pays one flatten, then the flat copy is cached);
+#   * string indexing is O(n): each s[i] rescans the buffer for the code-point
+#     count and to reach the byte offset, so 2000 reads of a 384 KB string
+#     cost ~0.4 s here against ~1 us in C.
+import std:time
+
+entry main():
+    N = 12000
+    best = 100000000000
+    total = 0
+    for rep in range(3):
+        s = ""
+        for i in range(N):
+            s = s + "0123456789abcdef0123456789abcdef"
+        zero = s[0]
+        t0 = time.now()
+        hits = 0
+        for i in range(2000):
+            idx = (i * 7919) % 4096
+            if s[idx] == zero:
+                hits = hits + 1
+        for i in range(20000):
+            hits = hits + len(s) % 3
+        for i in range(500):
+            j = (i * 37) % 4000
+            if s[j..j + 32] == "0123456789abcdef0123456789abcdef":
+                hits = hits + 1
+        t1 = time.now()
+        total = hits
+        if t1 - t0 < best:
+            best = t1 - t0
+    print("RESULT rope_read {best}")
+    print("CHECK rope_read {total}")

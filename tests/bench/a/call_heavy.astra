@@ -1,0 +1,39 @@
+# Call-heavy: recursive fib(30), no allocation in the hot path.
+import std:time
+
+fn fib(n: i64) -> i64:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn sum_to(n: i64) -> i64:
+    s = 0
+    for i in range(n):
+        s += i
+    return s
+
+entry main():
+    best = 100000000000
+    v = 0
+    for rep in range(3):
+        t0 = time.now()
+        v = fib(30)
+        t1 = time.now()
+        if t1 - t0 < best:
+            best = t1 - t0
+    print("RESULT call_heavy {best}")
+    print("CHECK call_heavy {v}")
+
+    NB = 3000000
+    best_b = 100000000000
+    w = 0
+    for rep in range(3):
+        t0 = time.now()
+        w = 0
+        for i in range(NB):
+            w += sum_to(4)
+        t1 = time.now()
+        if t1 - t0 < best_b:
+            best_b = t1 - t0
+    print("RESULT call_many {best_b}")
+    print("CHECK call_many {w}")

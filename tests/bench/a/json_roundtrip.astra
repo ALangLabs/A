@@ -1,0 +1,32 @@
+# JSON: parse a ~2.5 MB document 10 times, then stringify it once per round.
+# CHECK is a semantic checksum (records + score sum) so it matches the C side
+# even though float formatting differs between the two serializers.
+import std:json
+import std:time
+
+entry main():
+    text = read_file("tests/bench/data/doc.json")
+    best_parse = 100000000000
+    best_stringify = 100000000000
+    count = 0
+    acc = 0.0
+    first = None
+    for rep in range(10):
+        t0 = time.now()
+        doc = json.parse(text)
+        t1 = time.now()
+        _s = json.stringify(doc)
+        t2 = time.now()
+        if t1 - t0 < best_parse:
+            best_parse = t1 - t0
+        if t2 - t1 < best_stringify:
+            best_stringify = t2 - t1
+        if first == None:
+            first = doc
+    count = json.len(first)
+    for i in range(count):
+        rec = json.at(first, i)!
+        acc += json.as_float(json.get(rec, "score"))!
+    print("RESULT json_parse {best_parse}")
+    print("RESULT json_stringify {best_stringify}")
+    print("CHECK json {count} {acc}")

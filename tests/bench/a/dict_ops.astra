@@ -1,0 +1,26 @@
+# Dict insert + lookup: 500k int keys inserted, then 500k lookups.
+import std:time
+
+entry main():
+    N = 500000
+    best = 100000000000
+    acc_check = 0
+    for rep in range(3):
+        t0 = time.now()
+        m = {}
+        xk = 999
+        for i in range(N):
+            xk = (xk * 1103515245 + 12345) % 2147483648
+            m[xk % 1000000] = i
+        acc = 0
+        for i in range(N):
+            xk = (xk * 1103515245 + 12345) % 2147483648
+            hit = m.get(xk % 1000000)
+            if hit != None:
+                acc += 1
+        t1 = time.now()
+        acc_check = acc
+        if t1 - t0 < best:
+            best = t1 - t0
+    print("RESULT dict_ops {best}")
+    print("CHECK dict_ops {acc_check}")

@@ -1,0 +1,15 @@
+# Append-and-read: every iteration appends a chunk and then reads the whole
+# string's length, so each new value is touched before the next append.
+import std:time
+
+entry main():
+    N = 12000
+    t0 = time.now()
+    hits = 0
+    s = ""
+    for i in range(N):
+        s = s + "0123456789abcdef0123456789abcdef"
+        hits = hits + len(s) % 3
+    t1 = time.now()
+    print("RESULT rope_interleaved {t1 - t0}")
+    print("CHECK rope_interleaved {hits}")
