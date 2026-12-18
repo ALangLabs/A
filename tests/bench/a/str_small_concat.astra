@@ -1,0 +1,16 @@
+# Small-string concat: 400k iterations building a short string from a literal
+# and a formatted int, reading its length each time. Exercises the below
+# threshold (flat copy) path, so a rope-threshold change cannot silently make
+# small concatenations allocate.
+import std:time
+
+entry main():
+    N = 400000
+    t0 = time.now()
+    hits = 0
+    for i in range(N):
+        s = "ab" + str(i % 10)
+        hits = hits + len(s)
+    t1 = time.now()
+    print("RESULT str_small_concat {t1 - t0}")
+    print("CHECK str_small_concat {hits}")
