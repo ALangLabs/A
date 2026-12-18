@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -72,16 +73,6 @@ jobs:
           [ "$cmake_version" = "$package_version" ] || exit 1
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - name: Link context (temporary)
-        if: always()
-        run: |
-          for d in build build-asan; do
-            f="$d/src/astra/frontend/cli/CMakeFiles/a.dir/link.txt"
-            [ -f "$f" ] && { echo "== $f"; tr ' ' '\n' < "$f" | grep -nE 'libLLVM|LLVMCore|LLVMSupport|group|as-needed' || true; }
-          done
-          ls -l /usr/lib/llvm-18/lib/libLLVM* 2>/dev/null | head
-          dpkg -l | grep -E '^ii +(llvm|libllvm|libmlir|mlir)' | awk '{print $2, $3}'
-          gcc --version | head -1
 
 
   sanitizers:
@@ -130,13 +121,3 @@ jobs:
         run: cmake --build build-asan -j
       - name: Test
         run: tests/integration/run_tests.sh build-asan/a
-      - name: Link context (temporary)
-        if: always()
-        run: |
-          for d in build build-asan; do
-            f="$d/src/astra/frontend/cli/CMakeFiles/a.dir/link.txt"
-            [ -f "$f" ] && { echo "== $f"; tr ' ' '\n' < "$f" | grep -nE 'libLLVM|LLVMCore|LLVMSupport|group|as-needed' || true; }
-          done
-          ls -l /usr/lib/llvm-18/lib/libLLVM* 2>/dev/null | head
-          dpkg -l | grep -E '^ii +(llvm|libllvm|libmlir|mlir)' | awk '{print $2, $3}'
-          gcc --version | head -1
