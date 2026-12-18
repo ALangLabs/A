@@ -1,0 +1,18 @@
+# Reproduces `error: internal: not an integer` on ea314e8.
+# Reading a row through an alias panics when the row's elements were built from
+# a value expression that mixes an int subexpression (`(i + j) * 0.25`).
+# `float(i + j) * 0.25` or a plain literal works, so the unbox picks the int
+# kind for an f64 element (runtime/core_util.c:381 int_val_full).
+entry main():
+    a = []
+    for i in range(4):
+        ra = []
+        for j in range(4):
+            ra.append((i + j) * 0.25)
+        a.append(ra)
+    tot = 0.0
+    for i in range(4):
+        ai = a[i]
+        for k in range(4):
+            tot += ai[k]
+    print(tot)
