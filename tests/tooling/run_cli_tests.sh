@@ -155,6 +155,43 @@ if A_CODEGEN=c "$A_BIN" run "$LITTLE" >/dev/null 2>"$WORK_DIR/codegen.err"; then
 fi
 grep -q "A_CODEGEN=c is no longer supported" "$WORK_DIR/codegen.err"
 
+# Run cache: the key must follow everything that changes the produced
+# binary. Identical inputs reuse the entry; a codegen knob change and a
+# different link driver must both land a new entry (that is what keeps a
+# stale binary from being reused after a toolchain upgrade).
+CACHE_ROOT="$WORK_DIR/cache"
+mkdir -p "$CACHE_ROOT"
+CACHED="$WORK_DIR/cached.astra"
+printf 'print(7)\n' >"$CACHED"
+cache_snapshot() { ls -A "$CACHE_ROOT" | sort | tr '\n' ' '; }
+A_CACHE_DIR="$CACHE_ROOT" "$A_BIN" run "$CACHED" >"$WORK_DIR/cache1.out"
+grep -q "^7$" "$WORK_DIR/cache1.out"
+BASELINE="$(cache_snapshot)"
+A_CACHE_DIR="$CACHE_ROOT" "$A_BIN" run "$CACHED" >"$WORK_DIR/cache2.out"
+grep -q "^7$" "$WORK_DIR/cache2.out"
+[ "$(cache_snapshot)" = "$BASELINE" ] || {
+  echo "error: identical inputs did not reuse the cached binary" >&2; exit 1; }
+A_CACHE_DIR="$CACHE_ROOT" A_PARFOR=0 "$A_BIN" run "$CACHED" >"$WORK_DIR/cache3.out"
+grep -q "^7$" "$WORK_DIR/cache3.out"
+[ "$(cache_snapshot)" != "$BASELINE" ] || {
+  echo "error: A_PARFOR did not change the run-cache key" >&2; exit 1; }
+BASELINE="$(cache_snapshot)"
+# A_LLVM_CC is the one external tool left in codegen (the link driver), so a
+# different driver must invalidate the key.
+CC_ALT=""
+for cand in cc gcc clang clang-18 clang-17; do
+  path="$(command -v "$cand" 2>/dev/null || true)"
+  if [ -n "$path" ] && [ "$path" != "$(command -v clang 2>/dev/null || true)" ]; then
+    CC_ALT="$path"; break
+  fi
+done
+if [ -n "$CC_ALT" ]; then
+  A_CACHE_DIR="$CACHE_ROOT" A_LLVM_CC="$CC_ALT" "$A_BIN" run "$CACHED" >"$WORK_DIR/cache4.out"
+  grep -q "^7$" "$WORK_DIR/cache4.out"
+  [ "$(cache_snapshot)" != "$BASELINE" ] || {
+    echo "error: a different link driver did not change the run-cache key" >&2; exit 1; }
+fi
+
 BROKEN2="$WORK_DIR/broken2.astra"
 printf 'x = undefined_name\n' >"$BROKEN2"
 if "$A_BIN" check --parallel "$BROKEN2" >/dev/null 2>"$WORK_DIR/serial.err"; then
@@ -237,4 +274,4 @@ if "$A_BIN" test "$EMPTYSCAN" >"$WORK_DIR/scan_empty.out" 2>"$WORK_DIR/scan_empt
 fi
 grep -q "no test files found" "$WORK_DIR/scan_empty.err"
 
-echo "OK: fmt, doc, check (incl. parallel/async), and test CLI (incl. scan)"
+echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), and run cache"

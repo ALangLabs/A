@@ -1,0 +1,25 @@
+# Row aliases: `ai = a[i]` reads through the alias must see mutations made
+# through either name, and must survive the outer list reallocating.
+a = [[1.0, 2.0], [3.0, 4.0]]
+
+ai = a[0]
+ai[0] = 9.0
+print(a[0][0], ai[1])
+
+row = [10.0, 20.0]
+shared = [row, row]
+shared[0][0] = 55.0
+print(shared[1][0], row[0])
+
+grow = [[0.5, 1.5]]
+first = grow[0]
+n = 0
+while n < 200:
+    grow.append([float(n), float(n) * 2.0])
+    n += 1
+print(first[0], first[1], grow[200][1], len(grow))
+
+replaced = [[1.0], [2.0]]
+held = replaced[0]
+replaced[0] = [7.0]
+print(held[0], replaced[0][0])

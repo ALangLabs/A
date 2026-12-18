@@ -1,6 +1,6 @@
 #pragma once
-// Internal shared types/helpers for the MLIR emitters
-// (frontend/mlir/mlir_emit*.cpp). Not part of the public codegen.hpp
+// Internal shared types/helpers for the MLIR emitter
+// (frontend/mlir/mlir_emit_ad.cpp). Not part of the public codegen.hpp
 // interface.
 #include <cstdint>
 #include <cstdio>

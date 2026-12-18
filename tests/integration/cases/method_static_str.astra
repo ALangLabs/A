@@ -1,0 +1,4 @@
+s = "Hello, World"
+print(s.upper(), s.lower(), s.capitalize(), s.title())
+print(s.len(), len(s))
+print(s.upper().lower())

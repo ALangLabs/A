@@ -1,0 +1,22 @@
+# A row whose storage kind changes after creation must still read correctly
+# through both a direct and an aliased index.
+rows = []
+for i in range(3):
+    r = []
+    for j in range(3):
+        r.append((i + j) * 0.25)
+    rows.append(r)
+print(rows[2][1], rows[0][2])
+
+ints = []
+for i in range(2):
+    r = []
+    for j in range(2):
+        r.append(i * 2 + j)
+    ints.append(r)
+ints[0][0] = 9
+print(ints[0][0], ints[1][1])
+
+mixed = [[1, 2.5], [3, 4]]
+mixed[0][1] = 7
+print(mixed[0][1], mixed[1][0])

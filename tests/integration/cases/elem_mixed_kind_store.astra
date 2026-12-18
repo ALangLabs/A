@@ -1,0 +1,14 @@
+# A mixed int/float store converts the array's element storage; every later
+# read must follow the conversion instead of trusting the static element
+# kind (regression: the header-invariant fast read segfaulted here).
+xs = [1, 2, 3]
+xs[0] = 1.5
+print(xs[0])
+print(xs, xs[1])
+ys = [1.5, 2.5]
+ys[0] = 7
+print(ys[0], ys[1])
+print(ys)
+zs = [1, 2]
+zs[1] = 0.25
+print(zs[1], zs)

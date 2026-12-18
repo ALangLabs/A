@@ -1,13 +1,12 @@
 #pragma once
 // In-process bridge between the frontend's MLIR text output and the native
-// MLIR/LLVM backend (docs/mlir-architecture.md). This module replaces the
-// subprocess chain `mlir-translate --mlir-to-llvmir` + `opt`/`llc`/`clang` for
-// the front half: parse the emitter's llvm-dialect MLIR text, run a small
-// in-process canonicalize/CSE pass pipeline, and hand the ModuleOp to the
-// codegen backend (mlirModuleToObject, implemented in codegen.cpp).
+// MLIR/LLVM backend (docs/mlir-architecture.md), and the only codegen path:
+// parse the emitter's `a`-dialect MLIR text, run the canonicalize/CSE/lowering
+// pass pipeline, and hand the ModuleOp to the codegen backend
+// (mlirModuleToObject, implemented in codegen.cpp).
 //
-// Requires MLIR 18 / LLVM 18 dev files; only compiled when
-// find_package(MLIR) succeeds (see src/astra/mlir/CMakeLists.txt).
+// Requires MLIR 18 / LLVM 18 dev files; configuring without them is an error
+// (see src/astra/mlir/CMakeLists.txt).
 
 #include <iosfwd>
 #include <string>
@@ -43,8 +42,7 @@ mlir::OwningOpRef<mlir::ModuleOp> parseMlirText(mlir::MLIRContext& ctx,
 
 // Full in-process compile of emitter-produced MLIR text to an object file:
 // parse -> canonicalizer/CSE -> mlirModuleToObject. Returns 0 on success,
-// 1 on failure. Equivalent to the old `mlir-translate` + `opt` + `llc`
-// subprocess chain, minus the subprocesses.
+// 1 on failure.
 int nativeCompileMlirTextToObject(const std::string& mlirText,
                                   const std::string& arch, int optLevel,
                                   const std::string& objPath,
@@ -52,7 +50,7 @@ int nativeCompileMlirTextToObject(const std::string& mlirText,
 
 // Translates `module` to LLVM IR and returns the textual IR (equivalent of
 // `mlir-translate --mlir-to-llvmir`). Useful for `a ir` and debugging
-// parity with the subprocess path. On failure returns "" and fills `error`.
+// parity with the optimized path. On failure returns "" and fills `error`.
 std::string mlirModuleToLlvmIrText(mlir::ModuleOp module,
                                    std::string& error);
 

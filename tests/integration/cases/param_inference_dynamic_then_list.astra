@@ -1,0 +1,20 @@
+# An unannotated parameter takes its type from the call sites that reach it. A
+# call that passes a dynamically typed value, followed by one that passes a
+# concrete list, must not leave the parameter pinned to a single type: the
+# second call used to fix it after the first had learned an unknown shape, and
+# the body's comparison then failed.
+class Box:
+    ns
+
+fn assert_eq(a, b):
+    assert(a == b)
+
+fn split(s) -> [String]:
+    return [s]
+
+ns = {}
+ns["name"] = "A"
+box = Box(ns)
+assert_eq(box.ns["name"], "A")
+assert_eq(split("x"), ["x"])
+print("ok")

@@ -1,0 +1,8 @@
+# Sema-typed scalars live in unboxed slots; capturing one into a closure env
+# used to store the raw word, so the body read it back as a garbage aval.
+entry main():
+    k = 5
+    f = fn(x) => x + k
+    r = 0.5
+    g = fn(x) => x + r
+    print(f(3), g(1.0))

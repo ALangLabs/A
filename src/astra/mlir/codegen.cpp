@@ -1,6 +1,6 @@
 // In-process MLIR -> LLVM IR -> object codegen.
 //
-// Pipeline (replaces the subprocess chain in pipeline.cpp):
+// Pipeline (the only codegen path; pipeline.cpp calls it):
 //   mlir::ModuleOp (llvm dialect)
 //     -> mlir::translateModuleToLLVMIR            (mlir-translate --mlir-to-llvmir)
 //     -> llvm::PassBuilder::buildPerModuleDefaultPipeline  (opt -O<n>)
@@ -75,7 +75,7 @@ void doInitMLIR() {
 
 void doInitLLVM() {
   // Native target + asm printer/parser + MC for the host (the backend is
-  // host-only, like the llc subprocess it replaces).
+  // host-only, like the TargetMachine it drives).
   llvm::InitializeNativeTarget();
   llvm::InitializeNativeTargetAsmPrinter();
   llvm::InitializeNativeTargetAsmParser();
@@ -111,9 +111,9 @@ llvm::Triple resolveTriple(const std::string& arch) {
   return llvm::Triple(t);
 }
 
-// CPU + feature string, mirroring llc's defaults: -mcpu=native resolves to
-// the host CPU/features via TargetParser. Env overrides A_LLVM_CPU / A_LLVM_ATTRS
-// match the A_LLVM_* tool overrides used by the subprocess backend.
+// CPU + feature string: the host CPU/features via TargetParser (the same
+// target llc's -mcpu=native picks). A_LLVM_CPU / A_LLVM_ATTRS override them
+// (A/B comparison and CI without AVX2, and part of the run-cache key).
 std::string hostCPU() {
   if (const char* e = std::getenv("A_LLVM_CPU"); e && *e) return e;
   llvm::StringRef cpu = llvm::sys::getHostCPUName();
@@ -260,7 +260,7 @@ int mlirModuleToObject(mlir::ModuleOp module, const std::string& arch,
   // owned by the pass manager via the ModuleAnalysisManager parameter.
   if (level > 0) {
     // Give opt-time analyses (TTI, vectorization cost models) the host
-    // CPU/features, matching `opt -mcpu=native` on the subprocess path.
+    // CPU/features, matching the TargetMachine below.
     // Codegen already receives them via createTargetMachine below.
     {
       const std::string cpu = hostCPU();

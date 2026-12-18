@@ -1,0 +1,13 @@
+# A parfor inside a function, called twice: each activation captures its own
+# arguments, so the second call must not see the first one's values.
+fn fill(n: i64, off: i64):
+    out = [0] * n
+    for i in range(n):
+        sleep(0)
+        out[i] = i + off
+    return out
+
+entry main():
+    a = fill(1500, 0)
+    b = fill(1500, 7)
+    print(a[0], a[1499], b[0], b[1499])

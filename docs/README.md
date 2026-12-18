@@ -11,8 +11,6 @@ Design documents:
   `.ambc` bytecode packages, and implementation status.
 - [mlir-typed-values-design.md](mlir-typed-values-design.md) — typed-values
   (`!a.int`/`!a.float`/…) design for the `a` dialect.
-- [mlir-emitter-inventory.md](mlir-emitter-inventory.md) — inventory of what
-  the current MLIR emitter (`frontend/mlir/`) produces.
 - [runtime-typed-abi.md](runtime-typed-abi.md) — typed runtime ABI notes.
 - [mojo-kgen-notes.md](mojo-kgen-notes.md) / [mojo-gap-analysis.md](mojo-gap-analysis.md)
   — Mojo/KGEN reference notes and gap analysis motivating the MLIR work.

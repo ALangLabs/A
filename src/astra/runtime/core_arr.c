@@ -223,7 +223,17 @@ void arr_push(AArr *a, aval v) {
         arr_ensure_aval(a);
     }
     arr_reserve(a, (uint64_t)a->h.len + 1);
-    if ((a->flags & ARR_F_F64) && !a_is_double(v)) arr_f64_unmark(a);
+    /* Keep ARR_F_F64 exact as elements arrive instead of only marking
+       all-double literals up front: a T_LIST that has held nothing but plain
+       doubles stays marked, which is what lets the emitter's raw-double fast
+       paths (index read and store) fire on rows built with `.append` and on
+       lists grown by non-int pushes. The flag can only ever be added when the
+       list is empty, so an array that ever held a pointer keeps it clear. */
+    if (a_is_double(v)) {
+        if (a->h.len == 0 && a->h.type == T_LIST) a->flags |= ARR_F_F64;
+    } else if (a->flags & ARR_F_F64) {
+        arr_f64_unmark(a);
+    }
     a_region_store(a, v);   /* region write barrier */
     a->items[a->h.len++] = v;
 }

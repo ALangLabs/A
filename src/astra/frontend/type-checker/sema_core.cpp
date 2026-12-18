@@ -314,6 +314,18 @@ bool Sema::bindVar(TypePtr var, TypePtr type) {
   }
 
   if (occursIn(var, resolved)) return false;
+  // An unannotated parameter takes its type from its call sites. Once it has
+  // absorbed an unknown shape or a second, concrete one, there is no single
+  // type to pin, so it stays dynamic instead of being fixed by whichever call
+  // the checker happened to see last.
+  if (var->paramPlaceholder) {
+    TypePtr previous = resolveType(var->link);
+    if (var->allowUnresolved || (previous && previous->kind != TypeKind::Var)) {
+      var->allowUnresolved = true;
+      var->link = nullptr;
+      return true;
+    }
+  }
   var->link = resolved;
   return true;
 }
@@ -338,6 +350,13 @@ bool Sema::unify(TypePtr a, TypePtr b) {
       if (x == y) return x;
       if (x == Constraint::Numeric) return y;
       if (y == Constraint::Numeric) return x;
+      // An int literal joined with a float literal is a float (the same
+      // promotion promotedNumeric applies inside a literal): `[1.5]`
+      // initialised or assigned through `xs[0] = 7` must stay a float
+      // array, not default to Int and mis-type every later read.
+      if ((x == Constraint::Integer && y == Constraint::Floating) ||
+          (x == Constraint::Floating && y == Constraint::Integer))
+        return Constraint::Floating;
       return Constraint::Numeric;
     };
     b->constraint = merge(a->constraint, b->constraint);
@@ -347,6 +366,7 @@ bool Sema::unify(TypePtr a, TypePtr b) {
     // unresolved: it has been inferred.
     b->allowUnresolved = (a->allowUnresolved || b->allowUnresolved) &&
                          b->constraint == Constraint::None;
+    b->paramPlaceholder = a->paramPlaceholder || b->paramPlaceholder;
     a->link = b;
     return true;
   }
