@@ -17,7 +17,8 @@ jobs:
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18
+          # libpython3-dev: the `import python:` interop cases dlopen libpython.
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 libpython3-dev
           echo "--- cmake config locations ---"
           find /usr -name 'LLVMConfig.cmake' -o -name 'MLIRConfig.cmake' 2>/dev/null
           for c in llvm-config llvm-config-18 llvm-config-17 llvm-config-22; do
@@ -34,10 +35,13 @@ jobs:
             MLIR_CMAKE_DIR="$(dirname "$LLVM_CMAKE_DIR")/mlir"
           fi
           echo "LLVM_CMAKE_DIR=$LLVM_CMAKE_DIR MLIR_CMAKE_DIR=$MLIR_CMAKE_DIR" >> "$GITHUB_ENV"
+      # LTO is off here on purpose: linking Debian's static LLVM/MLIR
+      # archives as bitcode objects needs --start-group, so CI keeps the
+      # configuration the repo documents as the default.
       - name: Configure
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          -DA_WARNINGS_AS_ERRORS=ON -DA_ENABLE_LTO=ON
+          -DA_WARNINGS_AS_ERRORS=ON -DA_ENABLE_LTO=OFF
           ${MLIR_CMAKE_DIR:+-DMLIR_DIR="$MLIR_CMAKE_DIR"}
           ${LLVM_CMAKE_DIR:+-DLLVM_DIR="$LLVM_CMAKE_DIR"}
       - name: Build
@@ -67,7 +71,8 @@ jobs:
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18
+          # libpython3-dev: the `import python:` interop cases dlopen libpython.
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 libpython3-dev
           LLVM_CONFIG="$(command -v llvm-config-18 || command -v llvm-config || true)"
           LLVM_CMAKE_DIR=""
           [ -n "$LLVM_CONFIG" ] && LLVM_CMAKE_DIR="$("$LLVM_CONFIG" --cmakedir 2>/dev/null || true)"
