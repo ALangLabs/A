@@ -27,6 +27,15 @@ target_include_directories(a_vm_runtime PUBLIC
 target_compile_options(a_vm_runtime PRIVATE
   $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
   $<$<C_COMPILER_ID:MSVC>:/W0>)
+# Sanitizer-visible runtime (see cmake/aruntime.cmake): the CI `sanitizers` job
+# passes -fsanitize=… through CMAKE_CXX_FLAGS, which does not reach these C
+# translation units. Instrument this copy too, or the compiler's in-process
+# runtime stays invisible to ASan exactly like libaruntime.a used to be.
+if(ASTRA_RT_SAN_FLAGS)
+  target_compile_options(a_vm_runtime PRIVATE ${ASTRA_RT_SAN_FLAGS}
+    $<$<NOT:$<C_COMPILER_ID:MSVC>>:-DA_RUNTIME_SAN_PROBE=1>)
+  target_link_options(a_vm_runtime INTERFACE ${ASTRA_RT_SAN_FLAGS})
+endif()
 if(NOT WIN32)
   target_link_libraries(a_vm_runtime PUBLIC m dl pthread)
 endif()

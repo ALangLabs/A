@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <sstream>
 #include <string>
@@ -105,6 +106,25 @@ inline bool moldAvailable() {
   return false;
 }
 
+// Sanitizer flags recorded next to the runtime archive by
+// cmake/aruntime.cmake (`astralib/sanitize.flags`) when libaruntime.a itself
+// was compiled with -fsanitize=…: the program link must replay them or every
+// instrumented call is an undefined __asan_/*__ubsan_* symbol. No file means a
+// normal build, so Release links are byte-for-byte unchanged.
+inline std::vector<std::string> runtimeSanitizerFlags(
+    const std::string& runtimeLib) {
+  std::vector<std::string> flags;
+  if (runtimeLib.empty()) return flags;
+  std::error_code ec;
+  std::filesystem::path f =
+      std::filesystem::path(runtimeLib).parent_path() / "sanitize.flags";
+  if (!std::filesystem::exists(f, ec)) return flags;
+  std::ifstream in(f);
+  std::string tok;
+  while (in >> tok) flags.push_back(tok);
+  return flags;
+}
+
 // Argument vector for the final `clang obj.o libaruntime.a -o out` link
 // shared by llvmBuild (pipeline.cpp) and linkWithRuntime (codegen.cpp):
 // llc emits a non-PIC object so -no-pie keeps the link consistent, and
@@ -117,6 +137,8 @@ inline std::vector<std::string> runtimeLinkArgs(const std::string& objPath,
 #ifndef __APPLE__
   args.push_back("-ldl");
 #endif
+  for (const std::string& san : runtimeSanitizerFlags(runtimeLib))
+    args.push_back(san);
   return args;
 }
 

@@ -7,6 +7,10 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AOptions.cmake)
+# Shared by cmake/aruntime.cmake (libaruntime.a) and
+# src/astra/runtime/CMakeLists.txt (a_vm_runtime), so it must be resolved
+# before either subdirectory is added.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ARuntimeSanitizerFlags.cmake)
 enable_testing()
 # Keep `a` / `a-lsp` at the build root so tooling/build/build.sh, ./ac and
 # `tests/integration/run_tests.sh build/a` work unchanged.
