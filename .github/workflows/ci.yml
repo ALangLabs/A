@@ -17,8 +17,12 @@ jobs:
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          # libpython3-dev: the `import python:` interop cases dlopen libpython.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 libpython3-dev
+          # python3-dev: the `import python:` interop cases dlopen libpython.
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 python3-dev
+          # Point the runtime at whichever libpython the image provides; the
+          # interpreter probe may not find it on its own.
+          pylib="$(ls /usr/lib/*/libpython3.*.so 2>/dev/null | head -1)"
+          [ -n "$pylib" ] && echo "A_PYTHON_LIB=$pylib" >> "$GITHUB_ENV"
           echo "--- cmake config locations ---"
           find /usr -name 'LLVMConfig.cmake' -o -name 'MLIRConfig.cmake' 2>/dev/null
           for c in llvm-config llvm-config-18 llvm-config-17 llvm-config-22; do
@@ -71,8 +75,12 @@ jobs:
           sudo apt-get update
           # mlir-18-tools/llvm-18-tools carry the binaries MLIRTargets.cmake
           # references (mlir-pdll, mlir-tblgen); without them configure fails.
-          # libpython3-dev: the `import python:` interop cases dlopen libpython.
-          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 libpython3-dev
+          # python3-dev: the `import python:` interop cases dlopen libpython.
+          sudo apt-get install -y llvm-18-dev libmlir-18-dev mlir-18-tools llvm-18-tools clang-18 python3-dev
+          # Point the runtime at whichever libpython the image provides; the
+          # interpreter probe may not find it on its own.
+          pylib="$(ls /usr/lib/*/libpython3.*.so 2>/dev/null | head -1)"
+          [ -n "$pylib" ] && echo "A_PYTHON_LIB=$pylib" >> "$GITHUB_ENV"
           LLVM_CONFIG="$(command -v llvm-config-18 || command -v llvm-config || true)"
           LLVM_CMAKE_DIR=""
           [ -n "$LLVM_CONFIG" ] && LLVM_CMAKE_DIR="$("$LLVM_CONFIG" --cmakedir 2>/dev/null || true)"
