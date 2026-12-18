@@ -1,0 +1,6 @@
+dot parity: true
+matmul parity mismatches: 0
+matvec parity mismatches: 0
+softmax parity mismatches: 0
+attention parity mismatches: 0
+attention_scores mismatches: 0

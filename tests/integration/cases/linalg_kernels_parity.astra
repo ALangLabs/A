@@ -1,0 +1,77 @@
+# linalg_* vs kernel_ops.* parity: the two kernel families are adapters over
+# the same dense numeric cores (runtime/kernel_core.c), so the same operation
+# on the same numbers must return bit-identical results through both surfaces.
+# This case pins that: any drift in one adapter shows up as a mismatch count.
+import std:kernel_ops
+
+fn rl(n, seed):
+    out = []
+    st = seed
+    k = 0
+    while k < n:
+        st = (st * 16807) % 2147483647
+        out.append((st % 20001 - 10000) / 10000.0)
+        k = k + 1
+    return out
+
+fn rowsof(nr, nc, seed):
+    out = []
+    r = 0
+    while r < nr:
+        out.append(rl(nc, seed + r * 7919))
+        r = r + 1
+    return out
+
+fn flat(rows):
+    out = []
+    for row in rows:
+        for v in row:
+            out.append(v)
+    return out
+
+fn count_diffs(xs, rows):
+    d = 0
+    for r in range(len(rows)):
+        for c in range(len(rows[r])):
+            if xs[r * len(rows[r]) + c] != rows[r][c]:
+                d = d + 1
+    return d
+
+va = rl(101, 3)
+vb = rl(101, 5)
+print("dot parity:", dot(va, vb) == kernel_ops.dot(va, vb))
+
+A2 = rowsof(12, 7, 11)
+B2 = rowsof(7, 9, 13)
+print("matmul parity mismatches:", count_diffs(matmul(flat(A2), flat(B2), 12, 7, 9),
+                                              kernel_ops.matmul(A2, B2)))
+
+W2 = rowsof(8, 6, 17)
+v8 = rl(8, 19)
+print("matvec parity mismatches:", count_diffs(matvec(v8, flat(W2), None, 8, 6),
+                                              [kernel_ops.matvec(W2, v8)]))
+
+R2 = rowsof(5, 11, 23)
+rows_sm = []
+for row in R2:
+    rows_sm.append(softmax(row))
+print("softmax parity mismatches:", count_diffs(flat(rows_sm), kernel_ops.softmax_rows(R2)))
+
+q = rl(6, 29)
+K2 = rowsof(9, 6, 31)
+V2 = rowsof(9, 4, 37)
+print("attention parity mismatches:",
+      count_diffs(attention(q, flat(K2), flat(V2), 9, 6, 4),
+                  [kernel_ops.attention(q, K2, V2)]))
+# attention_scores is kernel_ops-only: check it against the same scaled dots
+# the `attention` builtin computes internally.
+scores = kernel_ops.attention_scores(q, K2)
+sd = 0
+for r in range(9):
+    row = K2[r]
+    acc = 0.0
+    for t in range(6):
+        acc = acc + q[t] * row[t]
+    if abs(acc / sqrt(6.0) - scores[r]) > 1e-12:
+        sd = sd + 1
+print("attention_scores mismatches:", sd)
