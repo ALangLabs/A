@@ -7,7 +7,9 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned rather than -latest: that image moved to GCC 15, whose libstdc++
+    # emits a <ciso646> #warning and changes the LLVM 18 static link.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM/MLIR
@@ -55,7 +57,9 @@ jobs:
 
 
   sanitizers:
-    runs-on: ubuntu-latest
+    # Pinned rather than -latest: that image moved to GCC 15, whose libstdc++
+    # emits a <ciso646> #warning and changes the LLVM 18 static link.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM/MLIR
