@@ -333,6 +333,8 @@ class MlirDialectEmitter {
   // another loop: the chunk worker assumes a top-level range and cannot see
   // the enclosing iteration state.
   int loopDepth_ = 0;
+  // Why the last pfStmtOk()/pfExprOk() walk rejected a body (A_SCHED_TRACE).
+  std::string pfReject_;
   // Adaptive chunk sizing: aim for ~kParforTargetFibers worker fibers,
   // never more than kParforChunkMax items per chunk list. kParforChunk is
   // the fixed fallback when a_range_len can't prove a count (-1).
@@ -5177,10 +5179,11 @@ class MlirDialectEmitter {
       case ExprKind::Call: {
         const auto& c = *static_cast<const CallExpr*>(e);
         if (c.callee->kind == ExprKind::Ident) {
-          if (pfDenyName(static_cast<const IdentExpr*>(c.callee.get())->name)) return false;
+          const std::string& n = static_cast<const IdentExpr*>(c.callee.get())->name;
+          if (pfDenyName(n)) { pfReject_ = "call '" + n + "' is order-sensitive"; return false; }
         } else if (c.callee->kind == ExprKind::Field) {
           const FieldExpr& f = *static_cast<const FieldExpr*>(c.callee.get());
-          if (pfDenyName(f.field)) return false;
+          if (pfDenyName(f.field)) { pfReject_ = "call to '" + f.field + "' is order-sensitive"; return false; }
           if (!pfExprOk(f.object.get())) return false;
         } else if (!pfExprOk(c.callee.get())) return false;
         for (const CallArg& a : c.args) if (!pfExprOk(a.value.get())) return false;
@@ -5244,16 +5247,26 @@ class MlirDialectEmitter {
         const auto& a = *static_cast<const AssignStmt*>(st);
         const Expr* t = a.target.get();
         if (t->kind == ExprKind::Ident) {
-          if (pfOuterBinding(static_cast<const IdentExpr*>(t)->name)) return false;
+          if (pfOuterBinding(static_cast<const IdentExpr*>(t)->name)) {
+            pfReject_ = "write to '" + static_cast<const IdentExpr*>(t)->name +
+                        "' escapes the iteration";
+            return false;
+          }
         } else if (t->kind == ExprKind::Index) {
           const auto& ix = *static_cast<const IndexExpr*>(t);
           bool disjoint = ix.index->kind == ExprKind::Ident &&
               static_cast<const IdentExpr*>(ix.index.get())->name == loopVar;
           bool localBase = ix.object->kind == ExprKind::Ident &&
               !pfOuterBinding(static_cast<const IdentExpr*>(ix.object.get())->name);
-          if (!disjoint && !localBase) return false;
+          if (!disjoint && !localBase) {
+            pfReject_ = "element write escapes the iteration";
+            return false;
+          }
           if (!pfExprOk(ix.object.get()) || !pfExprOk(ix.index.get())) return false;
-        } else return false;
+        } else {
+          pfReject_ = "unsupported assignment target in a parallel body";
+          return false;
+        }
         return pfExprOk(a.value.get());
       }
       case StmtKind::Expr:
@@ -5358,12 +5371,6 @@ class MlirDialectEmitter {
       d.reason = "not the builtin range()";
       return d;
     }
-    // Ownership: no write may escape the iteration that owns it.
-    for (const StmtPtr& b : s.body)
-      if (!pfStmtOk(b.get(), s.var)) {
-        d.reason = "a write escapes its own iteration";
-        return d;
-      }
     // Effects, from resolved symbols: shared writes, ordered I/O, and any
     // call the analysis cannot see through keep the loop serial.
     Effects e = effects().body(s.body, s.var);
@@ -5371,6 +5378,16 @@ class MlirDialectEmitter {
       d.reason = "effects: " + EffectAnalysis::describe(e);
       return d;
     }
+    // Ownership: no write may escape the iteration that owns it. Runs after
+    // the effect gate so the common causes report a precise reason, and still
+    // catches what the summary cannot see (a locally created array written
+    // from outside its own index).
+    pfReject_.clear();
+    for (const StmtPtr& b : s.body)
+      if (!pfStmtOk(b.get(), s.var)) {
+        d.reason = pfReject_.empty() ? "body is not parallel-safe" : pfReject_;
+        return d;
+      }
     if (!(e & kEffectMayYield)) {
       d.reason = "CPU-bound body (nothing can yield)";
       return d;

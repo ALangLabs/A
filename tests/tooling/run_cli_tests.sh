@@ -259,6 +259,8 @@ entry main():
         xs[i] = work(i, 10)
     for i in range(n):
         bump()
+    for i in range(n):
+        print("row", i)
     print("done", xs[n - 1], counter)
 EOF
 
@@ -275,5 +277,6 @@ diff -u "$WORK_DIR/sched_default.out" "$WORK_DIR/sched_trace.out"
 grep -q "\[sched\] parfor for-loop" "$WORK_DIR/sched_trace.err"
 grep -q "\[sched\] serial for-loop" "$WORK_DIR/sched_trace.err"
 grep -q "shared-write" "$WORK_DIR/sched_trace.err"
+grep -q "\[sched\] serial for-loop.*effects: io" "$WORK_DIR/sched_trace.err"
 
 echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), and run cache"
