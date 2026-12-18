@@ -23,4 +23,9 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_SOURCE_DIR}/tools/lsp/apm_smoke_test.py
       $<TARGET_FILE:a-lsp>)
+  # The hand-written MLIR fast-path mirror must stay in step with fastpath.c
+  # and with the NaN-box layout in a_runtime.h.
+  add_test(NAME fastpath-mirror
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/tooling/gen/gen_fastpath_mlir.py --check)
 endif()
