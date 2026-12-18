@@ -1,0 +1,12 @@
+# String concat: grow one string by appending a 32-byte chunk 12000 times.
+import std:time
+
+entry main():
+    N = 12000
+    t0 = time.now()
+    s = ""
+    for i in range(N):
+        s = s + "0123456789abcdef0123456789abcdef"
+    t1 = time.now()
+    print("RESULT str_concat {t1 - t0}")
+    print("CHECK str_concat {len(s)}")

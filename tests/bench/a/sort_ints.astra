@@ -1,0 +1,15 @@
+# Sort: 500k pseudorandom i64 values, builtin list sort (one timed sort).
+import std:time
+
+entry main():
+    N = 500000
+    xs = []
+    xk = 12345
+    for i in range(N):
+        xk = (xk * 1103515245 + 12345) % 2147483648
+        xs.append(xk)
+    t0 = time.now()
+    xs.sort()
+    t1 = time.now()
+    print("RESULT sort_ints {t1 - t0}")
+    print("CHECK sort_ints {xs[0]} {xs[N - 1]} {xs[N // 2]}")

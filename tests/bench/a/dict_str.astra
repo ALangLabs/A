@@ -1,0 +1,23 @@
+# Dict with string keys: 200k inserts, then 200k lookups.
+import std:time
+
+entry main():
+    N = 200000
+    best = 100000000000
+    acc_check = 0
+    for rep in range(3):
+        t0 = time.now()
+        m = {}
+        for i in range(N):
+            m["key_" + str(i)] = i
+        acc = 0
+        for i in range(N):
+            hit = m.get("key_" + str(i))
+            if hit != None:
+                acc += 1
+        t1 = time.now()
+        acc_check = acc
+        if t1 - t0 < best:
+            best = t1 - t0
+    print("RESULT dict_str {best}")
+    print("CHECK dict_str {acc_check}")

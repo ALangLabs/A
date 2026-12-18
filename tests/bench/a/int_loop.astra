@@ -1,0 +1,12 @@
+# Integer loop arithmetic: mul-add-mod chain (division-bound, like sumloop).
+import std:time
+
+entry main():
+    N = 30000000
+    s = 0
+    t0 = time.now()
+    for i in range(N):
+        s = (s * 31 + i) % 1000000007
+    t1 = time.now()
+    print("RESULT int_loop {t1 - t0}")
+    print("CHECK int_loop {s}")

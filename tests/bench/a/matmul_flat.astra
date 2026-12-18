@@ -1,0 +1,24 @@
+# Naive matmul over flat f64 arrays: C = A . B, n = 256 (16.7M FMA).
+import std:time
+
+entry main():
+    n = 256
+    nn = n * n
+    a = [0.0] * nn
+    b = [0.0] * nn
+    c = [0.0] * nn
+    for i in range(nn):
+        a[i] = float(i % 17) * 0.25
+        b[i] = float(i % 13) * 0.5
+
+    t0 = time.now()
+    for i in range(n):
+        ib = i * n
+        for j in range(n):
+            s = 0.0
+            for k in range(n):
+                s += a[ib + k] * b[k * n + j]
+            c[ib + j] = s
+    t1 = time.now()
+    print("RESULT matmul_flat {t1 - t0}")
+    print("CHECK matmul_flat {c[0]} {c[nn - 1]} {c[nn // 2]}")

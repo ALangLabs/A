@@ -1,0 +1,19 @@
+# String build: 200k formatted strings appended to a list and joined.
+import std:time
+
+entry main():
+    N = 200000
+    best = 100000000000
+    total = 0
+    for rep in range(3):
+        t0 = time.now()
+        parts = []
+        for i in range(N):
+            parts.append("item" + str(i))
+        out = join(parts, ",")
+        t1 = time.now()
+        total = len(out)
+        if t1 - t0 < best:
+            best = t1 - t0
+    print("RESULT str_build {best}")
+    print("CHECK str_build {total}")

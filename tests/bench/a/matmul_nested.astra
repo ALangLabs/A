@@ -1,0 +1,35 @@
+# Naive matmul over array-of-array f64 lists: C = A . B, n = 128 (2.1M FMA).
+# The row builders use float(...) casts: mixing an int subexpression into the
+# appended value currently mis-infers the row element kind and makes the read
+# path panic ("internal: not an integer") -- see the report's correctness note.
+import std:time
+
+entry main():
+    n = 128
+    a = []
+    b = []
+    c = []
+    for i in range(n):
+        ra = []
+        rb = []
+        rc = []
+        for j in range(n):
+            ra.append(float(i + j) * 0.25)
+            rb.append(float(i) * 0.5 + float(j) * 0.125)
+            rc.append(0.0)
+        a.append(ra)
+        b.append(rb)
+        c.append(rc)
+
+    t0 = time.now()
+    for i in range(n):
+        ai = a[i]
+        ci = c[i]
+        for j in range(n):
+            s = 0.0
+            for k in range(n):
+                s += ai[k] * b[k][j]
+            ci[j] = s
+    t1 = time.now()
+    print("RESULT matmul_nested {t1 - t0}")
+    print("CHECK matmul_nested {c[0][0]} {c[n - 1][n - 1]} {c[n // 2][n // 2]}")
