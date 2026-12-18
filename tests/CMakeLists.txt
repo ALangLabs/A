@@ -13,6 +13,12 @@ target_link_libraries(a-tooling-tests PRIVATE a_tooling)
 add_test(NAME tooling-tests COMMAND a-tooling-tests)
 add_test(NAME tooling-cli
   COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tooling/run_cli_tests.sh $<TARGET_FILE:a>)
+if(Python3_Interpreter_FOUND)
+  # No exported a_* runtime symbol may become dead weight.
+  add_test(NAME runtime-exports
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_SOURCE_DIR}/tooling/gen/find_unreferenced_runtime_exports.py --check)
+endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
   add_test(NAME language-server-smoke
@@ -23,8 +29,4 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_SOURCE_DIR}/tools/lsp/apm_smoke_test.py
       $<TARGET_FILE:a-lsp>)
-  # No exported a_* runtime symbol may become dead weight.
-  add_test(NAME runtime-exports
-    COMMAND ${Python3_EXECUTABLE}
-      ${CMAKE_SOURCE_DIR}/tooling/gen/find_unreferenced_runtime_exports.py --check)
 endif()
