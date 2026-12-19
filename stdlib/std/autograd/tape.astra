@@ -19,9 +19,10 @@
 #     real array store (refcount + version) this becomes an O(1) bump plus a
 #     version check.
 #
-# v1: add, multiply, divide, power (scalar exponent), matmul (2-D), sum, mean,
-# reshape, transpose, tanh. relu/gelu/softmax/layernorm/gather are the next
-# phase and are not here.
+# Rules: add, subtract, multiply, divide, power (scalar exponent), matmul (2-D),
+# sqrt, sum, mean, reshape, transpose, tanh, relu, gelu (exact erf), softmax,
+# gather (1-D). layernorm is a composition of those primitives rather than a
+# closed-form rule, so its gradient is the composition of checked rules.
 
 from "std/math/ndarray.astra" import NDArray
 import std:math.ufuncs
@@ -29,6 +30,9 @@ import std:math.reductions
 import std:math.shape_ops
 import std:math.linalg
 import std:math.creation
+import std:math.indexing
+import std:math.logic
+from "std/math/special.astra" import erf
 
 # node kinds (A has no module-level `const`, so these are module bindings)
 OP_LEAF = 0
@@ -42,6 +46,12 @@ OP_MEAN = 7
 OP_RESHAPE = 8
 OP_TRANSPOSE = 9
 OP_TANH = 10
+OP_SUB = 11
+OP_SQRT = 12
+OP_RELU = 13
+OP_GELU = 14
+OP_SOFTMAX = 15
+OP_GATHER = 16
 
 fn kind_name(k: i64) -> str:
     if k == OP_LEAF: return "leaf"
@@ -55,6 +65,12 @@ fn kind_name(k: i64) -> str:
     if k == OP_RESHAPE: return "reshape"
     if k == OP_TRANSPOSE: return "transpose"
     if k == OP_TANH: return "tanh"
+    if k == OP_SUB: return "subtract"
+    if k == OP_SQRT: return "sqrt"
+    if k == OP_RELU: return "relu"
+    if k == OP_GELU: return "gelu"
+    if k == OP_SOFTMAX: return "softmax"
+    if k == OP_GATHER: return "gather"
     return "unknown"
 
 fn _same_shape(a: [i64], b: [i64]) -> bool:
@@ -86,6 +102,31 @@ fn unbroadcast(g: NDArray, target: [i64]) -> NDArray:
         return r
     return r.reshape(target)
 
+# Phi(x) = 0.5*(1+erf(x/sqrt(2))): the standard normal CDF, elementwise. Used by
+# the GELU rule; erf is scalar-only in this stdlib, so map it by hand (the same
+# approximation statslib.gelu's forward uses).
+fn phi_cdf(a: NDArray) -> NDArray:
+    out = []
+    for v in a.data:
+        out.append(0.5 * (1.0 + erf(v * 0.7071067811865476)))
+    return NDArray(out, a.shape)
+
+# softmax along `ax`, numerically stable (subtract the axis max before exp).
+# Defined here rather than imported from statslib so this module keeps its
+# dependency set small — every `import std:autograd` program pays the module
+# compile, and statslib is 1400 lines of statistics the tape does not need.
+fn softmax_forward(a: NDArray, ax: i64) -> NDArray:
+    m = reductions.max(a, ax, true)
+    e = ufuncs.exp(ufuncs.subtract(a, m))
+    s = reductions.sum(e, ax, true)
+    return ufuncs.divide(e, s)
+
+# phi(x) = exp(-x^2/2)/sqrt(2*pi): the standard normal density, elementwise.
+fn phi_pdf(a: NDArray) -> NDArray:
+    sq = ufuncs.multiply(a, a)
+    half = ufuncs.multiply_scalar(sq, -0.5)
+    return ufuncs.multiply_scalar(ufuncs.exp(half), 0.3989422804014327)
+
 class Tape:
     op: [i64]
     a0: [i64]
@@ -95,6 +136,7 @@ class Tape:
     val
     sv0
     sv1
+    src
     grads
 
     # ---------------------------------------------------------------- nodes
@@ -107,6 +149,7 @@ class Tape:
         self.val.append(out)
         self.sv0.append(out)
         self.sv1.append(out)
+        self.src.append([])
         return len(self.op) - 1
 
     fn leaf(self, a: NDArray) -> i64:
@@ -206,6 +249,71 @@ class Tape:
         self.sv0[id] = y.copy()
         return id
 
+    fn subtract(self, x: i64, y: i64) -> i64:
+        return self._node(OP_SUB, x, y, 0, 0.0,
+                          ufuncs.subtract(self.value(x), self.value(y)))
+
+    fn sqrt(self, x: i64) -> i64:
+        y = ufuncs.sqrt(self.value(x))
+        id = self._node(OP_SQRT, x, -1, 0, 0.0, y)
+        self.sv0[id] = y.copy()
+        return id
+
+    # relu: forward max(x, 0); backward multiplies by the mask x > 0, so the
+    # subgradient at exactly 0 is 0 (PyTorch's convention, asserted by the
+    # selftest rather than left to fmax's tie-breaking).
+    fn relu(self, x: i64) -> i64:
+        a = self.value(x)
+        id = self._node(OP_RELU, x, -1, 0, 0.0, ufuncs.maximum_scalar(a, 0.0))
+        self.sv0[id] = logic.greater(a, 0.0)
+        return id
+
+    # gelu (exact erf form, torch.nn.GELU default). Saves x: the derivative is
+    # Phi(x) + x*phi(x), which needs x rather than the output.
+    fn gelu(self, x: i64) -> i64:
+        a = self.value(x)
+        out = ufuncs.multiply(a, phi_cdf(a))
+        id = self._node(OP_GELU, x, -1, 0, 0.0, out)
+        self.sv0[id] = a.copy()
+        return id
+
+    fn softmax(self, x: i64, axis: i64 = -1) -> i64:
+        a = self.value(x)
+        ax = _norm_axis(axis, len(a.shape))
+        y = softmax_forward(a, ax)
+        id = self._node(OP_SOFTMAX, x, -1, ax, 0.0, y)
+        self.sv0[id] = y.copy()
+        return id
+
+    # layernorm over the last axis, torch.nn.LayerNorm semantics (x is (..., D);
+    # each row is normalized). Built from taped primitives rather than as a
+    # closed-form rule, so its gradient is the composition of rules that are
+    # each checked on their own; the selftest still finite-differences it,
+    # including a zero-variance row.
+    fn layernorm(self, x: i64, gamma: i64, beta: i64, eps: f64 = 1e-5) -> i64:
+        a = self.value(x)
+        ax = len(a.shape) - 1
+        mu = self.mean(x, ax, true)
+        d = self.subtract(x, mu)
+        var = self.mean(self.multiply(d, d), ax, true)
+        eps_a = self.leaf(creation.full_like(self.value(var), eps))
+        inv = self.sqrt(self.add(var, eps_a))
+        xhat = self.divide(d, inv)
+        return self.add(self.multiply(xhat, gamma), beta)
+
+    # gather along a 1-D input (embedding lookup / fancy index). The backward is
+    # a scatter-ADD, so repeated indices accumulate instead of overwriting.
+    fn gather(self, x: i64, idx: [i64]) -> i64:
+        a = self.value(x)
+        if len(a.shape) != 1:
+            panic("autograd.gather: v2 supports a 1-D input only")
+        for j in idx:
+            if j < 0 or j >= a.shape[0]:
+                panic("autograd.gather: index out of range")
+        id = self._node(OP_GATHER, x, -1, 0, 0.0, indexing.take(a, idx, 0))
+        self.src[id] = idx
+        return id
+
     # ------------------------------------------------------------ backward
     fn _accum(self, id: i64, g: NDArray) -> void:
         old = self.grads.get(id)
@@ -268,6 +376,40 @@ class Tape:
                     self._accum(a, g.reshape(self.value(a).shape))
                 elif k == OP_TRANSPOSE:
                     self._accum(a, g.transpose())
+                elif k == OP_SUB:
+                    self._accum(a, unbroadcast(g, self.value(a).shape))
+                    self._accum(b, unbroadcast(ufuncs.negative(g),
+                                               self.value(b).shape))
+                elif k == OP_SQRT:
+                    two_y = ufuncs.multiply_scalar(self.sv0[i], 2.0)
+                    self._accum(a, unbroadcast(ufuncs.divide(g, two_y),
+                                               self.value(a).shape))
+                elif k == OP_RELU:
+                    self._accum(a, unbroadcast(ufuncs.multiply(g, self.sv0[i]),
+                                               self.value(a).shape))
+                elif k == OP_GELU:
+                    xv = self.sv0[i]
+                    cdf = phi_cdf(xv)
+                    pdfx = ufuncs.multiply(xv, phi_pdf(xv))
+                    d = ufuncs.add(cdf, pdfx)
+                    self._accum(a, unbroadcast(ufuncs.multiply(g, d),
+                                               self.value(a).shape))
+                elif k == OP_SOFTMAX:
+                    y = self.sv0[i]
+                    gy = ufuncs.multiply(g, y)
+                    s1 = reductions.sum(gy, self.aux[i], true)
+                    d = ufuncs.subtract(g, s1)
+                    self._accum(a, unbroadcast(ufuncs.multiply(y, d),
+                                               self.value(a).shape))
+                elif k == OP_GATHER:
+                    zeros = creation.zeros(self.value(a).shape)
+                    gd = g.data
+                    zd = zeros.data
+                    idx = self.src[i]
+                    for pos in 0..len(idx):
+                        j = idx[pos]
+                        zd[j] = zd[j] + gd[pos]
+                    self._accum(a, zeros)
                 elif k == OP_TANH:
                     y = self.sv0[i]
                     d = ufuncs.subtract_scalar(
@@ -302,9 +444,10 @@ class Tape:
         self.val = []
         self.sv0 = []
         self.sv1 = []
+        self.src = []
         self.grads = {}
 
 # new_tape: A classes take every field positionally and have no field defaults,
 # so the empty tape is built here once instead of at every call site.
 fn new_tape() -> Tape:
-    return Tape([], [], [], [], [], [], [], [], {})
+    return Tape([], [], [], [], [], [], [], [], [], {})

@@ -12,6 +12,7 @@ from "std/math/ndarray.astra" import NDArray
 import std:math.ufuncs
 import std:math.reductions
 import std:math.shape_ops
+import std:math.creation
 
 fn _approx(a: f64, b: f64, tol: f64) -> bool:
     d = abs(a - b)
@@ -295,6 +296,320 @@ fn _loss_shared(xs: [f64]) -> f64:
     l = t.sum(t.add(t.multiply(h, h), h), 0, true)
     return t.value_scalar(l)
 
+
+fn t_subtract():
+    x0 = [0.3, -1.2, 2.5]
+    y0 = [1.5, 0.7, -0.4]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    y = t.leaf(NDArray(y0, [3]))
+    l = t.sum(t.subtract(x, y), 0, true)
+    t.backward(l)
+    _check_grads("subtract/x", t.grad(x), x0, fn(xs) => _loss_sub(xs, y0), 1e-6)
+    _check_grads("subtract/y", t.grad(y), y0, fn(ys) => _loss_sub(x0, ys), 1e-6)
+
+fn _loss_sub(xs: [f64], ys: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    y = t.leaf(NDArray(ys, [len(ys)]))
+    l = t.sum(t.subtract(x, y), 0, true)
+    return t.value_scalar(l)
+
+fn t_sqrt():
+    x0 = [1.5, 0.7, 2.25]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    l = t.sum(t.sqrt(x), 0, true)
+    t.backward(l)
+    _check_grads("sqrt/x", t.grad(x), x0, fn(xs) => _loss_sqrt(xs), 1e-6)
+
+fn _loss_sqrt(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.sqrt(x), 0, true)
+    return t.value_scalar(l)
+
+fn t_relu():
+    # finite differences only where the function is differentiable: every input
+    # is at least 0.5 away from the kink, since FD across a kink is meaningless
+    x0 = [0.5, 1.7, 2.9]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    l = t.sum(t.relu(x), 0, true)
+    t.backward(l)
+    _check_grads("relu/x", t.grad(x), x0, fn(xs) => _loss_relu(xs), 1e-6)
+
+    # the kink itself: the rule asserts the subgradient 0 at x == 0 (PyTorch's
+    # convention), rather than inheriting whatever fmax's tie-breaking gives
+    t2 = new_tape()
+    y = t2.leaf(NDArray([-0.7, 0.0, 1.3], [3]))
+    l2 = t2.sum(t2.relu(y), 0, true)
+    t2.backward(l2)
+    gy = t2.grad(y)
+    if gy == None:
+        print("FAIL relu/kink: no gradient")
+        panic("autograd selftest failed")
+    if not _approx(gy.data[1], 0.0, 1e-12):
+        print("FAIL relu/kink: subgradient at 0 is " + str(gy.data[1]) +
+              ", expected 0")
+        panic("autograd selftest failed")
+    if not _approx(gy.data[0], 0.0, 1e-12) or not _approx(gy.data[2], 1.0, 1e-12):
+        print("FAIL relu/kink: mask is wrong")
+        panic("autograd selftest failed")
+
+fn _loss_relu(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.relu(x), 0, true)
+    return t.value_scalar(l)
+
+fn t_gelu():
+    # mid-range, and both tails where gelu saturates: at +3 the derivative is
+    # ~1, at -3 it is ~-0.004, and beyond +-8 the output is 0 or x to double
+    # precision, so the check there is "no NaN", not a ratio
+    x0 = [-3.0, 0.5, 3.0]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    l = t.sum(t.gelu(x), 0, true)
+    t.backward(l)
+    _check_grads("gelu/x", t.grad(x), x0, fn(xs) => _loss_gelu(xs), 1e-6)
+
+    t2 = new_tape()
+    y = t2.leaf(NDArray([-8.0, 8.0], [2]))
+    l2 = t2.sum(t2.gelu(y), 0, true)
+    t2.backward(l2)
+    gy = t2.grad(y)
+    if gy == None:
+        print("FAIL gelu/saturate: no gradient")
+        panic("autograd selftest failed")
+    if gy.data[0] != gy.data[0] or gy.data[1] != gy.data[1]:
+        print("FAIL gelu/saturate: NaN gradient")
+        panic("autograd selftest failed")
+
+fn _loss_gelu(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.gelu(x), 0, true)
+    return t.value_scalar(l)
+
+fn t_softmax():
+    # 2-D input, softmax over the last axis, weighted so a wrong axis cannot
+    # cancel out
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    l = t.sum(t.multiply(t.softmax(x, 1), w), 0, true)
+    t.backward(l)
+    _check_grads("softmax/x", t.grad(x), x0, fn(xs) => _loss_softmax(xs), 1e-6)
+
+    # magnitude 50: the forward must stay finite and normalized, and the
+    # gradient must not be NaN (a naive exp() would overflow here)
+    t2 = new_tape()
+    y = t2.leaf(NDArray([50.0, 0.0, -50.0], [3]))
+    l2 = t2.sum(t2.multiply(t2.softmax(y, 0), t2.leaf(NDArray([1.0, 2.0, 3.0], [3]))), 0, true)
+    t2.backward(l2)
+    sm = t2.softmax(y, 0)
+    tot = t2.value_scalar(t2.sum(sm, 0, true))
+    if not _approx(tot, 1.0, 1e-12):
+        print("FAIL softmax/large: sum is " + str(tot))
+        panic("autograd selftest failed")
+    gy = t2.grad(y)
+    if gy == None:
+        print("FAIL softmax/large: no gradient")
+        panic("autograd selftest failed")
+    for i in 0..3:
+        if gy.data[i] != gy.data[i]:
+            print("FAIL softmax/large: NaN gradient at " + str(i))
+            panic("autograd selftest failed")
+
+fn _loss_softmax(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    l = t.sum(t.multiply(t.softmax(x, 1), w), 0, true)
+    return t.value_scalar(l)
+
+fn t_layernorm():
+    x0 = [1.0, 2.0, 3.0, 4.0, 0.0, -1.0]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    ga = t.leaf(NDArray([1.0, 1.5, 0.5], [3]))
+    be = t.leaf(NDArray([0.1, -0.1, 0.0], [3]))
+    l = t.sum(t.layernorm(x, ga, be, 1e-5), 0, true)
+    t.backward(l)
+    _check_grads("layernorm/x", t.grad(x), x0, fn(xs) => _loss_layernorm(xs), 1e-6)
+    g0 = [1.0, 1.5, 0.5]
+    _check_grads("layernorm/gamma", t.grad(ga), g0, fn(gs) => _loss_layernorm_g(gs), 1e-6)
+
+    # zero-variance row: three identical values give var == 0 exactly, so the
+    # gradient must come from the eps inside the sqrt and stay finite
+    z0 = [2.0, 2.0, 2.0, 1.0, 3.0, 5.0]
+    tz = new_tape()
+    xz = tz.leaf(NDArray(z0, [2, 3]))
+    gz = tz.leaf(NDArray([1.0, 1.0, 1.0], [3]))
+    bz = tz.leaf(NDArray([0.0, 0.0, 0.0], [3]))
+    lz = tz.sum(tz.layernorm(xz, gz, bz, 1e-5), 0, true)
+    tz.backward(lz)
+    _check_grads("layernorm/zerovar", tz.grad(xz), z0,
+                 fn(xs) => _loss_layernorm_zerovar(xs), 1e-6)
+
+fn _ln_weights() -> [f64]:
+    return [1.0, 1.5, 0.5]
+
+fn _loss_layernorm(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    ga = t.leaf(NDArray(_ln_weights(), [3]))
+    be = t.leaf(NDArray([0.1, -0.1, 0.0], [3]))
+    l = t.sum(t.layernorm(x, ga, be, 1e-5), 0, true)
+    return t.value_scalar(l)
+
+fn _loss_layernorm_g(gs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray([1.0, 2.0, 3.0, 4.0, 0.0, -1.0], [2, 3]))
+    ga = t.leaf(NDArray(gs, [3]))
+    be = t.leaf(NDArray([0.1, -0.1, 0.0], [3]))
+    l = t.sum(t.layernorm(x, ga, be, 1e-5), 0, true)
+    return t.value_scalar(l)
+
+fn _loss_layernorm_zerovar(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    ga = t.leaf(NDArray([1.0, 1.0, 1.0], [3]))
+    be = t.leaf(NDArray([0.0, 0.0, 0.0], [3]))
+    l = t.sum(t.layernorm(x, ga, be, 1e-5), 0, true)
+    return t.value_scalar(l)
+
+fn t_gather():
+    # repeated indices: the scatter must ADD, not assign
+    x0 = [10.0, 20.0, 30.0, 40.0]
+    idx = [2, 0, 2, 3]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [4]))
+    l = t.sum(t.gather(x, idx), 0, true)
+    t.backward(l)
+    _check_grads("gather/x", t.grad(x), x0, fn(xs) => _loss_gather(xs, idx), 1e-6)
+    g = t.grad(x)
+    if not _approx(g.data[2], 2.0, 1e-12):
+        print("FAIL gather/repeat: expected 2.0 at a doubly-indexed position, got " +
+              str(g.data[2]))
+        panic("autograd selftest failed")
+    if not _approx(g.data[1], 0.0, 1e-12):
+        print("FAIL gather/repeat: untouched position has a gradient")
+        panic("autograd selftest failed")
+
+fn _loss_gather(xs: [f64], idx: [i64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.gather(x, idx), 0, true)
+    return t.value_scalar(l)
+
+# ------------------------------------------------------------ the training run
+
+# One deterministic SGD step of a 2-layer MLP on a fixed dataset. This is the
+# short form of the 200-step golden (tests/integration/cases/autograd_train);
+# it asserts only direction, the golden pins the curve.
+
+# --- the tiny model used by t_training and by the 200-step golden -----------
+# x (8,2) -> tanh(x@w1+b1) with 6 hidden -> @w2+b2 (8,1); loss = mean squared
+# error. Everything is generated from formulas, so no RNG can make it drift.
+TR_D = 2
+TR_H = 6
+TR_C = 1
+TR_B = 8
+
+fn _tr_x() -> [f64]:
+    out = []
+    for i in 0..(TR_B * TR_D):
+        out.append(0.5 * float(i % 5) - 1.0)
+    return out
+
+fn _tr_y() -> [f64]:
+    # target: a fixed non-linear function of the first input
+    out = []
+    for i in 0..TR_B:
+        xv = 0.5 * float((i * TR_D) % 5) - 1.0
+        out.append(0.8 * xv * xv - 0.3)
+    return out
+
+fn _train_theta() -> [f64]:
+    out = []
+    for i in 0..(_tr_n()) :
+        out.append(0.1 * float(i % 7) - 0.3)
+    return out
+
+fn _tr_n1() -> i64:
+    return TR_D * TR_H
+
+fn _tr_n2() -> i64:
+    return TR_H
+
+fn _tr_n3() -> i64:
+    return TR_H * TR_C
+
+fn _tr_n4() -> i64:
+    return TR_C
+
+fn _tr_n() -> i64:
+    return _tr_n1() + _tr_n2() + _tr_n3() + _tr_n4()
+
+fn _train_loss_node(t: Tape, theta: [f64]) -> i64:
+    xb = t.leaf(NDArray(_tr_x(), [TR_B, TR_D]))
+    yb = t.leaf(NDArray(_tr_y(), [TR_B, TR_C]))
+    w1 = t.leaf(_slice(theta, 0, _tr_n1(), [TR_D, TR_H]))
+    b1 = t.leaf(_slice(theta, _tr_n1(), _tr_n2(), [1, TR_H]))
+    w2 = t.leaf(_slice(theta, _tr_n1() + _tr_n2(), _tr_n3(), [TR_H, TR_C]))
+    b2 = t.leaf(_slice(theta, _tr_n1() + _tr_n2() + _tr_n3(), _tr_n4(), [1, TR_C]))
+    h = t.tanh(t.add(t.matmul(xb, w1), b1))
+    out = t.add(t.matmul(h, w2), b2)
+    d = t.subtract(out, yb)
+    return t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+
+fn _train_loss(theta: [f64]) -> f64:
+    t = new_tape()
+    l = _train_loss_node(t, theta)
+    return t.value_scalar(l)
+
+# one SGD step; the parameter writes happen AFTER backward, which is safe only
+# because the tape saved copies of every forward value it needed
+fn _train_step(theta: [f64], lr: f64) -> [f64]:
+    t = new_tape()
+    xb = t.leaf(NDArray(_tr_x(), [TR_B, TR_D]))
+    yb = t.leaf(NDArray(_tr_y(), [TR_B, TR_C]))
+    w1 = t.leaf(_slice(theta, 0, _tr_n1(), [TR_D, TR_H]))
+    b1 = t.leaf(_slice(theta, _tr_n1(), _tr_n2(), [1, TR_H]))
+    w2 = t.leaf(_slice(theta, _tr_n1() + _tr_n2(), _tr_n3(), [TR_H, TR_C]))
+    b2 = t.leaf(_slice(theta, _tr_n1() + _tr_n2() + _tr_n3(), _tr_n4(), [1, TR_C]))
+    h = t.tanh(t.add(t.matmul(xb, w1), b1))
+    out = t.add(t.matmul(h, w2), b2)
+    d = t.subtract(out, yb)
+    l = t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+    t.backward(l)
+    outv = []
+    off = 0
+    for seg in [w1, b1, w2, b2]:
+        g = t.grad(seg)
+        n = len(t.value(seg).data)
+        for i in 0..n:
+            outv.append(theta[off + i] - lr * g.data[i])
+        off = off + n
+    return outv
+
+fn t_training():
+    theta = _train_theta()
+    first = _train_loss(theta)
+    t = 0
+    while t < 40:
+        theta = _train_step(theta, 0.2)
+        t = t + 1
+    last = _train_loss(theta)
+    if not (last < first * 0.5):
+        print("FAIL train: loss " + str(first) + " -> " + str(last) +
+              " did not halve in 40 steps")
+        panic("autograd selftest failed")
+    print("train 40 steps: " + str(first) + " -> " + str(last))
+
 # ------------------------------------------------------------- the network
 
 # 2-layer MLP: h = tanh(x @ w1 + b1); logits = h @ w2 + b2; loss = mean((logits - y)^2)
@@ -427,5 +742,13 @@ entry main():
     t_tanh()
     t_fanout_same_node()
     t_shared_branch()
+    t_subtract()
+    t_sqrt()
+    t_relu()
+    t_gelu()
+    t_softmax()
+    t_layernorm()
+    t_gather()
+    t_training()
     t_mlp()
     print("autograd selftest ok")
