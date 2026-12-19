@@ -1,0 +1,35 @@
+# Dense matmul at shapes that exercise the kernel's output tiling: tiles that
+# divide evenly, tiles that do not, a single row, and a single column. The
+# fingerprints must be identical whether the pool runs the row worker with 8
+# threads, with 1 (A_PAR=1), or inline serially — the tiling changes only which
+# worker touches which output block, never the order each element accumulates
+# in k.
+fn fill(n: i64, mul: i64, add: i64, mod: i64) -> [f64]:
+    xs = []
+    i = 0
+    while i < n:
+        xs.append((float((i * mul + add) % mod) - 40.0) * 0.01)
+        i = i + 1
+    return xs
+
+fn fingerprint(c) -> str:
+    s = 0.0
+    i = 0
+    while i < len(c):
+        s = s + c[i] * float((i % 97) + 1)
+        i = i + 1
+    return str(s) + " first=" + str(c[0]) + " last=" + str(c[len(c) - 1])
+
+fn shape(m: i64, k: i64, n: i64):
+    a = fill(m * k, 7, 3, 97)
+    b = fill(k * n, 13, 5, 89)
+    c = matmul(f32list(a), f32list(b), m, k, n)
+    print(str(m) + "x" + str(k) + "x" + str(n) + "  " + fingerprint(c))
+
+entry main():
+    shape(33, 35, 37)
+    shape(64, 64, 64)
+    shape(1, 40, 40)
+    shape(40, 40, 1)
+    shape(17, 100, 33)
+    shape(128, 128, 128)
