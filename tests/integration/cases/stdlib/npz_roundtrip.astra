@@ -1,0 +1,48 @@
+# .npz round-trip in A: write with save_npz, read back through the zip
+# central directory, and check every member.
+import std:math.npz as npz
+from "std/math/ndarray.astra" import NDArray
+
+TMP = "/tmp/a_npz_roundtrip"
+
+fn join(a) -> str:
+    dims = []
+    for d in a.shape:
+        dims.append(str(d))
+    parts = []
+    for v in a.data:
+        parts.append(str(v))
+    return "shape=(" + ",".join(dims) + ") values=[" + ",".join(parts) + "]"
+
+fn same(a, b) -> bool:
+    if len(a.data) != len(b.data) or len(a.shape) != len(b.shape):
+        return false
+    for i in 0..len(a.shape):
+        if a.shape[i] != b.shape[i]:
+            return false
+    for i in 0..len(a.data):
+        if a.data[i] != b.data[i]:
+            return false
+    return true
+
+entry main():
+    all_ok = true
+    # two members, different shapes
+    w = NDArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3])
+    v = NDArray([0.5, -0.5], [2])
+    zp = TMP + "_pair.npz"
+    nz = npz.save_npz(zp, ["w", "v"], [w, v], "<f8")
+    back = npz.load_npz(zp)
+    okz = same(back["w"], w) and same(back["v"], v) and npz.npz_names(zp) == ["w", "v"]
+    print((okz ? "ok " : "FAIL ") + "npz bytes=" + str(nz) + " members=" + str(npz.npz_names(zp)))
+    all_ok = okz and all_ok
+    remove_file(zp)
+
+    # in-memory encode/decode of an npz buffer
+    zbytes = npz.npz_encode(["a"], [NDArray([7.0], [1])], "<f8")
+    zb = npz.load_npz_bytes(zbytes)
+    okb = len(zbytes) > 0 and same(zb["a"], NDArray([7.0], [1]))
+    print((okb ? "ok " : "FAIL ") + "npz in-memory bytes=" + str(len(zbytes)))
+    all_ok = okb and all_ok
+
+    print(all_ok ? "ALL OK" : "FAILURES")

@@ -1,0 +1,34 @@
+# Reading real NumPy .npz archives (fixtures written by numpy 2.5 through
+# tooling/npy/npy_interop.py): one stored (np.savez) and one deflated
+# (np.savez_compressed) archive, decoded through the runtime's zlib.
+import std:math.npz as npz
+
+fn fmt(v: f64) -> str:
+    if v != v:
+        return "nan"
+    if v > 1.7976931348623157e308:
+        return "inf"
+    if v < -1.7976931348623157e308:
+        return "-inf"
+    return "%.17g" % v
+
+fn describe(name: str, a) -> str:
+    dims = []
+    for d in a.shape:
+        dims.append(str(d))
+    parts = []
+    for v in a.data:
+        parts.append(fmt(v))
+    return name + " shape=(" + ",".join(dims) + ") values=[" + ",".join(parts) + "]"
+
+entry main():
+    print("npz names stored=" + str(npz.npz_names("npy_data/pair_stored.npz")))
+    z = npz.load_npz("npy_data/pair_stored.npz")
+    print(describe("pair_stored.w", z["w"]))
+    print(describe("pair_stored.b", z["b"]))
+
+    print("npz names deflate=" + str(npz.npz_names("npy_data/pair_deflate.npz")))
+    d = npz.load_npz("npy_data/pair_deflate.npz")
+    print(describe("pair_deflate.w", d["w"]))
+    print(describe("pair_deflate.b", d["b"]))
+    print(describe("pair_deflate.member", npz.load_npz_member("npy_data/pair_deflate.npz", "b")))

@@ -4,11 +4,12 @@
 # Scope notes / deviations from NumPy:
 #   * dtype is f64 only; there are no object arrays, structured dtypes,
 #     Fortran order, or memmap.
-#   * `.npy`/`.npz` binary format is NOT implemented (it is a binary
-#     header+payload format and A has no f64 bitcast builtin). `save` /
-#     `load` below use a documented *text* container instead — they are
-#     NOT np.save/np.load compatible. Use savetxt/loadtxt for plain
-#     delimited text and tofile/fromfile for flat dumps.
+#   * `save`/`load` and `savez`/`loadz` write real NumPy containers through
+#     `npy.astra` / `npz.astra` (`np.save` writes `.npy`, `np.savez` a stored
+#     `.npz` zip), and their readers still accept the old
+#     '# A-ndarray-text-v1' / '# A-npz-text-v1' files that A wrote before.
+#     Use savetxt/loadtxt for plain delimited text and tofile/fromfile for
+#     flat text dumps.
 #   * `tobytes` returns a canonical *text* serialization (str), not raw
 #     C-order bytes — there is no way to extract f64 bits in pure A.
 #     `ndarray_to_bytes` wraps it in a `Bytes` value (UTF-8 of that text).
@@ -24,6 +25,8 @@
 # Requires sibling `ndarray.astra` (same directory).
 
 from "ndarray.astra" import NDArray, array2string
+from "npy.astra" import load_npy, save_npy
+from "npz.astra" import load_npz, load_npz_member, npz_names, save_npz
 
 # --- small helpers ------------------------------------------------------------
 
@@ -331,19 +334,11 @@ fn ndarray_to_bytes(a: NDArray) -> Bytes:
     return Bytes(tobytes(a))
 
 fn save(fname: str, a: NDArray) -> str:
-    """Save `a` in the documented *text* container (NOT .npy):
-    line 1 '# A-ndarray-text-v1', line 2 '# shape=d0,d1,...', then one
-    '%.17g' value per line in C order. Preserves ndim unlike savetxt."""
-    dims = []
-    for d in a.shape:
-        dims.append(str(d))
-    header = "# A-ndarray-text-v1\n# shape=" + ",".join(dims) + "\n"
-    parts = []
-    for v in a.data:
-        parts.append("%.17g" % v)
-    text = header + "\n".join(parts) + "\n"
-    write_file(fname, text)
-    return text
+    """np.save: write `a` as a binary `.npy` container (see `npy.astra`;
+    format 1.0, C order, little-endian, '<f8'). Returns "" — NumPy returns
+    None, and the payload is no longer a string."""
+    save_npy(fname, a, "<f8")
+    return ""
 
 fn _parse_i64_list(s: str, sep: str) -> [i64]:
     toks = s.split(sep)
@@ -354,9 +349,30 @@ fn _parse_i64_list(s: str, sep: str) -> [i64]:
             out.append(int(tt))
     return out
 
+fn _is_npy(fname: str) -> bool:
+    b = read_bytes(fname)
+    if len(b) < 6:
+        return false
+    return b[0] == 147 and b[1] == 78 and b[2] == 85 and b[3] == 77 and b[4] == 80 and b[5] == 89
+
+fn _is_zip(fname: str) -> bool:
+    b = read_bytes(fname)
+    if len(b) < 4:
+        return false
+    return b[0] == 80 and b[1] == 75 and b[2] == 3 and b[3] == 4
+
 fn load(fname: str) -> NDArray:
-    """Inverse of save() — reads the text container. Panics if the file
-    is not in '# A-ndarray-text-v1' format (real .npy files unsupported)."""
+    """np.load for a single array: reads a real `.npy` file, a `.npz`
+    archive holding exactly one member, or the legacy A text container
+    ('# A-ndarray-text-v1') that this module wrote before."""
+    if _is_npy(fname):
+        return load_npy(fname)
+    if _is_zip(fname):
+        names = npz_names(fname)
+        if len(names) != 1:
+            panic("load: '" + fname + "' is an .npz archive with " + str(len(names))
+                  + " arrays; use loadz() or load_npz()")
+        return load_npz_member(fname, names[0])
     text = read_file(fname)
     lines = text.split("\n")
     if len(lines) < 2 or lines[0] != "# A-ndarray-text-v1":
@@ -385,42 +401,24 @@ fn load_text(fname: str) -> NDArray:
 # --- savez / savez_compressed -----------------------------------------------------
 
 fn savez(fname: str, names: [str], arrays: [NDArray]) -> str:
-    """np.savez equivalent in A's single-file *text* container:
-
-        # A-npz-text-v1
-        # n=<k>
-        # name=<name> shape=d0,d1,...
-        <one '%.17g' value per line, C order>
-        ... repeated per array
-
-    (NumPy writes a zip of .npy members; A keeps one readable text file.)
-    """
-    n = len(names)
-    if len(arrays) < n:
-        n = len(arrays)
-    parts = []
-    parts.append("# A-npz-text-v1")
-    parts.append("# n=" + str(n))
-    i = 0
-    while i < n:
-        dims = []
-        for d in arrays[i].shape:
-            dims.append(str(d))
-        parts.append("# name=" + names[i] + " shape=" + ",".join(dims))
-        for v in arrays[i].data:
-            parts.append("%.17g" % v)
-        i = i + 1
-    text = "\n".join(parts) + "\n"
-    write_file(fname, text)
-    return text
+    """np.savez: write a real `.npz` archive (a zip of `<name>.npy` members,
+    see `npz.astra`). Members are stored uncompressed — A has a zlib
+    inflater but no deflate compressor — and `numpy.load` reads the archive
+    exactly like `np.savez_compressed` output. Returns ""."""
+    save_npz(fname, names, arrays, "<f8")
+    return ""
 
 fn savez_compressed(fname: str, names: [str], arrays: [NDArray]) -> str:
-    """np.savez_compressed: A's container is plain text of a fixed size, so
-    this writes the same bytes as savez (documented deviation: no deflate)."""
+    """np.savez_compressed with stored members: identical to savez() because
+    A has no deflate compressor (documented deviation — the archive is a
+    valid .npz that NumPy reads, just not compressed)."""
     return savez(fname, names, arrays)
 
 fn loadz_names(fname: str) -> [str]:
-    """Member names of a savez() container, in file order."""
+    """Member names of a `.npz` archive (in archive order) or of a legacy
+    text container."""
+    if _is_zip(fname):
+        return npz_names(fname)
     text = read_file(fname)
     lines = text.split("\n")
     if len(lines) < 1 or lines[0] != "# A-npz-text-v1":
@@ -436,7 +434,13 @@ fn loadz_names(fname: str) -> [str]:
     return out
 
 fn loadz(fname: str) -> [NDArray]:
-    """Inverse of savez(): one NDArray per member, in the same order."""
+    """Inverse of savez(): one NDArray per member, in archive order. Reads a
+    real `.npz` or the legacy text container."""
+    if _is_zip(fname):
+        out = []
+        for name in npz_names(fname):
+            out.append(load_npz_member(fname, name))
+        return out
     text = read_file(fname)
     lines = text.split("\n")
     if len(lines) < 1 or lines[0] != "# A-npz-text-v1":

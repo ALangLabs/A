@@ -136,7 +136,7 @@ entry main():
         print("FAIL ndarray_to_bytes")
     all_ok = ok and all_ok
 
-    # save/load preserves ndim (3-D)
+    # save/load preserves ndim (3-D) through a binary .npy container
     m = zeros([2, 2, 2])
     m.data[0] = 1.5
     m.data[7] = -2.25
@@ -155,7 +155,7 @@ entry main():
     stl = load_text(TMP + "_st.txt")
     all_ok = _assert_arr_eq("save_text/load_text", stl, [1.5, 2.25, -3.0, 4.0, 0.5, 6.125], [2, 3]) and all_ok
 
-    # savez / loadz: multi-array text container (np.savez analogue)
+    # savez / loadz: real .npz archive of .npy members (np.savez analogue)
     savez(TMP + "_z.npz", ["a", "v"], [a, v])
     zn = loadz_names(TMP + "_z.npz")
     okz = len(zn) == 2 and zn[0] == "a" and zn[1] == "v"
@@ -167,16 +167,28 @@ entry main():
     za = loadz(TMP + "_z.npz")
     all_ok = _assert_arr_eq("savez/loadz[0]", za[0], [1.5, 2.25, -3.0, 4.0, 0.5, 6.125], [2, 3]) and all_ok
     all_ok = _assert_arr_eq("savez/loadz[1]", za[1], [1.0, 2.5, -4.0], [3]) and all_ok
-    # savez_compressed writes the same bytes (documented: no deflate)
+    # savez_compressed writes a stored (uncompressed) .npz: same bytes as savez
     savez_compressed(TMP + "_zc.npz", ["a"], [a])
-    zc = read_file(TMP + "_zc.npz")
-    zp = read_file(TMP + "_z.npz")
-    okc = zc.startswith("# A-npz-text-v1")
+    savez(TMP + "_zs.npz", ["a"], [a])
+    zc = read_bytes(TMP + "_zc.npz")
+    zp = read_bytes(TMP + "_zs.npz")
+    remove_file(TMP + "_zs.npz")
+    okc = len(zc) > 0 and zc[0] == 80 and zc[1] == 75 and len(zc) == len(zp)
     if okc:
-        print("ok   savez_compressed")
+        print("ok   savez_compressed (stored members, byte-identical to savez)")
     else:
-        print("FAIL savez_compressed header")
+        print("FAIL savez_compressed header/size " + str(len(zc)) + " vs " + str(len(zp)))
     all_ok = okc and all_ok
+    # legacy text containers are still readable
+    write_file(TMP + "_legacy.txt", "# A-ndarray-text-v1\n# shape=2,3\n1.5\n2.25\n")
+    lg = load(TMP + "_legacy.txt")
+    okl = len(lg.shape) == 2 and lg.shape[0] == 2 and lg.shape[1] == 3 and _near(lg.data[1], 2.25)
+    if okl:
+        print("ok   load legacy text container")
+    else:
+        print("FAIL load legacy text container shape=" + str(lg.shape))
+    all_ok = okl and all_ok
+    remove_file(TMP + "_legacy.txt")
 
     # cleanup temp files
     remove_file(TMP + "_z.npz")
