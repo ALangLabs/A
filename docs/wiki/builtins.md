@@ -3,6 +3,34 @@
 Core builtin functions are available without imports (verified against
 `src/astra/frontend/ast/builtins.hpp` and the runtime `A_BI_*` table).
 
+## Machine-readable index
+
+[`docs/builtins.json`](../builtins.json) is the same surface as data, for
+tools and agents: every native-module function and constant, every core
+builtin, and every exported `fn`/`class` under `stdlib/std/`, each with its
+module, arity, signature, summary and a doc anchor. It is generated, never
+hand-written:
+
+```sh
+python3 tooling/gen/gen_builtin_index.py             # rewrite docs/builtins.json
+python3 tooling/gen/gen_builtin_index.py --check     # fail if the file is stale
+python3 tooling/gen/gen_builtin_index.py --coverage  # docs-vs-code findings
+```
+
+The generator reads `native_modules.hpp`, the language server's
+`builtin_docs_*.hpp`, every `want_args("name", n, min, max)` in
+`src/astra/runtime/`, and `a doc --json` over the stdlib, so an entry cannot
+describe a function the compiler does not have. `ctest -R builtin-index` runs
+`--check` and `--coverage`: a builtin or stdlib export that appears without a
+docs entry fails the suite, as does a docs entry whose name no longer exists
+or whose documented arity contradicts the runtime.
+
+The known-undocumented backlog lives in
+`tooling/gen/builtin_docs_baseline.json`. It is a ratchet — new names fail,
+and a name that gains docs must be dropped from the baseline in the same
+commit — so `--coverage` keeps the docs from drifting further while the
+backlog is worked off.
+
 ## Core builtins
 
 | Category | Functions |

@@ -4,6 +4,10 @@
   architecture, compiler frontend, LLVM backend, runtime, stdlib, kernels,
   editor tooling, tests, examples, and benchmarks.
 
+- [builtins.json](builtins.json) — generated, machine-readable index of every
+  builtin and stdlib export (name, module, arity, signature, summary, doc
+  anchor). Regenerate with `tooling/gen/gen_builtin_index.py`.
+
 Design documents:
 
 - [mlir-architecture.md](mlir-architecture.md) — Mojo/KGEN-style in-process

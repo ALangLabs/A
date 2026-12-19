@@ -11,6 +11,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME fastpath-mirror
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_SOURCE_DIR}/tooling/gen/gen_fastpath_mlir.py --check)
+  # docs/builtins.json is generated from the builtin tables, the LSP doc table
+  # and `a doc --json` over stdlib/std; --check keeps it from going stale and
+  # --coverage fails when a builtin or stdlib export appears with no doc entry,
+  # when a doc entry names something gone, or when a documented arity
+  # contradicts the runtime. Both halves run in one entry.
+  add_test(NAME builtin-index
+    COMMAND ${CMAKE_SOURCE_DIR}/tests/tooling/run_builtin_index_tests.sh $<TARGET_FILE:a>)
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/run_selftests.sh")
   add_test(NAME stdlib-selftests
