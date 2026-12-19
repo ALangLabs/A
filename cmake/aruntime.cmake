@@ -61,7 +61,22 @@ else()
         list(APPEND ASTRA_RT_CC_FLAGS -march=native -mtune=native)
     endif()
 endif()
-file(MAKE_DIRECTORY "${ASTRA_OBJ_DIR}")
+# Sanitizer-visible runtime (flags resolved in cmake/ARuntimeSanitizerFlags.cmake).
+#
+# libaruntime.a is built by the explicit compiler invocations below, outside
+# any CMake target, so it never inherited the CI job's -fsanitize=… and the
+# whole runtime was invisible to ASan. Compile it with the same flags and
+# record them next to the archive: the per-program link in `runtimeLinkArgs`
+# replays them so instrumented calls resolve __asan_*.
+file(MAKE_DIRECTORY "${ASTRA_OBJ_DIR}" "${ASTRA_STAGE}")
+if(ASTRA_RT_SAN_FLAGS)
+    string(REPLACE ";" " " _san_flags_text "${ASTRA_RT_SAN_FLAGS}")
+    file(WRITE "${ASTRA_STAGE}/sanitize.flags" "${_san_flags_text}\n")
+else()
+    # A stale file from an earlier sanitizer configure would push -fsanitize
+    # onto a Release program link and fail with undefined __asan_* symbols.
+    file(REMOVE "${ASTRA_STAGE}/sanitize.flags")
+endif()
 foreach(rt_c IN LISTS ASTRA_RUNTIME_C_OUTPUTS)
     get_filename_component(rt_c_name "${rt_c}" NAME)
     set(rt_obj "${ASTRA_OBJ_DIR}/cc_rt_${rt_c_name}.o")
@@ -71,6 +86,11 @@ foreach(rt_c IN LISTS ASTRA_RUNTIME_C_OUTPUTS)
     set(rt_extra_flags "")
     if(rt_c_name STREQUAL "math_ew.c" AND NOT MSVC)
         list(APPEND rt_extra_flags -ffp-contract=off)
+    endif()
+    # Sanitizer builds instrument every runtime TU (`A_RUNTIME_SAN_PROBE`
+    # compiles the deliberate out-of-bounds probe the sanitizer job asserts on).
+    if(ASTRA_RT_SAN_FLAGS)
+        list(APPEND rt_extra_flags ${ASTRA_RT_SAN_FLAGS} -DA_RUNTIME_SAN_PROBE=1)
     endif()
     if(MSVC)
         set(rt_compile ${CMAKE_C_COMPILER} ${ASTRA_RT_CC_FLAGS} ${rt_extra_flags}

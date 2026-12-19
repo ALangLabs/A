@@ -121,3 +121,9 @@ jobs:
         run: cmake --build build-asan -j
       - name: Test
         run: tests/integration/run_tests.sh build-asan/a
+      # The runtime is instrumented in this configuration (see
+      # cmake/aruntime.cmake); this asserts it by tripping an out-of-bounds
+      # write inside libaruntime.a itself. It fails if the runtime ever stops
+      # being instrumented, which is what made this job cosmetic before.
+      - name: Runtime is sanitizer-instrumented
+        run: tests/integration/run_sanitizer_probe.sh build-asan

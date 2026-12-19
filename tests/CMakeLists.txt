@@ -21,6 +21,28 @@ target_link_libraries(a-tooling-tests PRIVATE a_tooling)
 add_test(NAME tooling-tests COMMAND a-tooling-tests)
 add_test(NAME tooling-cli
   COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tooling/run_cli_tests.sh $<TARGET_FILE:a>)
+
+# Runtime-mode coverage. The A runtime has three switches that select a
+# different allocator/reclaimer path (A_REGIONS=0 → pure mark-sweep, A_GC=0 →
+# no collector at all, A_PAR=1 → serial kernel pool), and no other test sets
+# any of them. One ctest entry per mode so a failure names the mode.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/integration/run_env_modes.sh")
+  foreach(_mode regions0 gc0 par1)
+    add_test(NAME env-modes-${_mode}
+      COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_env_modes.sh
+              $<TARGET_FILE:a> ${_mode})
+  endforeach()
+endif()
+
+# Sanitizer self-test, only in a configure whose runtime is instrumented
+# (ASTRA_RT_SAN_FLAGS comes from cmake/aruntime.cmake). It asserts that a
+# deliberate out-of-bounds write *inside* libaruntime.a is reported, which is
+# the only evidence that the runtime — not just the C++ frontend — is covered.
+if(ASTRA_RT_SAN_FLAGS)
+  add_test(NAME sanitizer-runtime-probe
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_sanitizer_probe.sh
+            ${CMAKE_BINARY_DIR})
+endif()
 if(Python3_Interpreter_FOUND)
   # No exported a_* runtime symbol may become dead weight.
   add_test(NAME runtime-exports
