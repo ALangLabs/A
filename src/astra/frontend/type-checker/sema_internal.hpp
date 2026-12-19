@@ -126,7 +126,7 @@ inline bool isKnownBuiltin(const std::string& name) {
       "linalg_bmm", "linalg_einsum2",
       "fib_spawn", "fib_join", "fib_done",
       "list_dir", "remove_file", "create_dir",
-      "remove_dir", "rename", "current_dir", "now", "sleep", "panic", "assert",
+      "remove_dir", "rename", "current_dir", "args", "now", "sleep", "panic", "assert",
       "open", "close",
       "assert_eq", "map",  "filter",   "reduce",   "any",
       "all",      "sum",      "join",      "random",   "random_int", "atan2",

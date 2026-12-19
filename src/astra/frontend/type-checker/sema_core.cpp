@@ -80,7 +80,7 @@ std::string Sema::suggestName(const std::string& name) const {
       "matmul", "softmax", "attention", "linalg_matmul", "linalg_softmax", "linalg_attention", "list_dir", "remove_file", "create_dir", "remove_dir",
       "linalg_bmm", "linalg_einsum2",
       "rename",
-      "current_dir", "repr", "type", "isinstance", "join", "sorted",
+      "current_dir", "args", "repr", "type", "isinstance", "join", "sorted",
       "reversed", "enumerate", "zip", "reduce", "flush", "env_get", "now",
       "sleep", "Some", "Ok", "Err", "None", "True", "False", "Bytes",
       "divmod",

@@ -341,8 +341,11 @@ std::string synthesizeTailText(const AmbcMeta& meta,
   //    emitTestMain): run module inits on a fiber, then register the entry
   //    module's `test_*` fns with the runtime harness.
   if (!testMode) {
-    t << "llvm.func @main(%argc: i32, %argv0: !llvm.ptr) -> i32 {\n";
+    // Three-parameter C main: the full argv vector is what `os.args()`
+    // reports, so the precompiled-package path matches whole-graph emitMain.
+    t << "llvm.func @main(%argc: i32, %argv: !llvm.ptr, %envp: !llvm.ptr) -> i32 {\n";
     t << "  llvm.call @a_runtime_init() : () -> ()\n";
+    t << "  llvm.call @a_runtime_set_args(%argc, %argv) : (i32, !llvm.ptr) -> ()\n";
     if (!rootSyms.empty()) {
       t << "  %gr0 = llvm.mlir.addressof @__a_gc_root_mark : !llvm.ptr\n";
       t << "  llvm.call @a_gc_add_root_cb(%gr0) : (!llvm.ptr) -> ()\n";
@@ -425,7 +428,7 @@ std::string synthesizeTailText(const AmbcMeta& meta,
       }
     }
 
-    t << "llvm.func @main(%argc: i32, %argv0: !llvm.ptr) -> i32 {\n";
+    t << "llvm.func @main(%argc: i32, %argv: !llvm.ptr, %envp: !llvm.ptr) -> i32 {\n";
     t << "  llvm.call @a_runtime_init() : () -> ()\n";
     // Module inits on a fiber — same as whole-graph emitTestMain. The
     // entry body is NOT run (emitMainBody skips it under test mode).

@@ -206,6 +206,14 @@ TypePtr Sema::checkBuiltinIo(const std::string& name, CallExpr& call) {
     return typeString();
   }
 
+  if (name == "args") {
+    if (!call.args.empty()) {
+      builtinArityError(name, call, 0);
+      inferCallArgTypes(call);
+    }
+    return typeArray(typeString());
+  }
+
   return nullptr;
 }
 

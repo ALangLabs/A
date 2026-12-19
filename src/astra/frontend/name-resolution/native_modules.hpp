@@ -64,6 +64,7 @@ inline const StringMap<NativeModuleSpec>& nativeModules() {
                        {"remove_dir", "remove_dir"},
                        {"rename", "rename"},
                        {"current_dir", "current_dir"},
+                       {"args", "os_argv"},
                        {"read_bytes", "read_bytes"},
                        {"write_bytes", "write_bytes"},
                        /* os primitives (runtime/os.c) */

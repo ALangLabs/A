@@ -28,7 +28,7 @@ from "constants.astra" import name, sep, pathsep, linesep, curdir, pardir, extse
 
 from "environment.astra" import getenv, getenv_default, getenvb, environ_get, environ_all, putenv, unsetenv, environ, Environ
 
-from "process.astra" import getcwd, getcwdb, chdir, getpid, getppid, getuid, geteuid, getgid, getegid, getlogin, cpu_count, system, uname, Uname, getloadavg, gethostname, umask, getpagesize, kill, _exit
+from "process.astra" import args, getcwd, getcwdb, chdir, getpid, getppid, getuid, geteuid, getgid, getegid, getlogin, cpu_count, system, uname, Uname, getloadavg, gethostname, umask, getpagesize, kill, _exit
 
 from "stat.astra" import StatResult, stat, lstat, try_stat, try_lstat, exists, lexists, isfile, isdir, islink, getsize, access, chmod, chown, utime, samefile, samestat, ismount, disk_usage
 

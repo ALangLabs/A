@@ -16,7 +16,19 @@ import std:math.io
 import std:time
 import std:os
 
-BASE = os.getenv("A_LLM_DIR", "examples/llm")
+"""_base_dir() -> the checkpoint directory: the first argument, or the repo one.
+
+    ./build/a run examples/llm/main.astra /path/to/weights-parent
+
+The default keeps the documented one-liner working when no argument is given.
+"""
+fn _base_dir():
+    a = os.args()
+    if len(a) > 0:
+        return a[0]
+    return "examples/llm"
+
+BASE = _base_dir()
 WEIGHTS = BASE + "/weights/tiny_gpt.npz"
 MERGES = BASE + "/weights/merges.txt"
 REF_LOGITS = BASE + "/weights/reference_logits.npy"

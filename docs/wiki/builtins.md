@@ -21,7 +21,7 @@ Boolean literals are the lowercase keywords `true` and `false` (not Python's
 | Option/Result | `Some(v)`, `Ok(v)`, `Err(e)` constructors; `None` literal |
 | Assertions | `assert(cond)`, `assert_eq(a, b)`, `panic(msg)` |
 | Debug | `ic(*values)` (prelude), `repr`, `__repr__`, `__debug_repr__`, `__ic_format__` |
-| Files | `read_file`, `write_file`, `append_file`, `read_bytes`, `write_bytes`, `file_exists`, `file_size`, `list_dir`, `remove_file`, `create_dir`, `remove_dir`, `rename`, `current_dir` |
+| Files | `read_file`, `write_file`, `append_file`, `read_bytes`, `write_bytes`, `file_exists`, `file_size`, `list_dir`, `remove_file`, `create_dir`, `remove_dir`, `rename`, `current_dir`, `args` |
 | Conversions | `i8 i16 i32 i64 u8 u16 u32 f32 f64` (there is no `u64` builtin) |
 | Intrinsics | `ctz clz popcount bswap rotl rotr fma fabs copysign smin smax umin umax` + `sadd_overflow ssub_overflow smul_overflow uadd_overflow usub_overflow umul_overflow` and `expect`/`likely`/`unlikely` |
 
@@ -52,6 +52,7 @@ runtime always takes the serial path.
 `io` (print/eprint/input/flush), `fs` (file ops + POSIX primitives: `read_file`,
 `write_file`, `append_file`, `file_exists`, `file_size`, `list_dir`,
 `remove_file`, `create_dir`, `remove_dir`, `rename`, `current_dir`,
+`args` (the program's arguments, `[String]`, without the program path),
 `read_bytes`, `write_bytes`, `chdir`, `getpid`/`getppid`, `getuid`/`geteuid`,
 `getgid`/`getegid`, `getlogin`, `cpu_count`, `uname` (5-tuple), `stat`/`lstat`
 (13-tuple: mode, ino, dev, nlink, uid, gid, size, atime, mtime, ctime,

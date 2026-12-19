@@ -45,8 +45,12 @@ compiler's own time and memory.
 
 ```
 ./build/a run examples/llm/main.astra          # tokenize, forward, compare, sample
-A_LLM_DIR=/somewhere/else ./build/a run examples/llm/main.astra
+./build/a run examples/llm/main.astra /somewhere/else   # weight directory as the first argument
 ```
+
+The optional first argument is the directory holding `weights/` (default:
+`examples/llm`); it arrives through `os.args()`, the same list a compiled
+binary sees, so `./llm /somewhere/else` works too.
 
 `main.astra` prints three checks and exits non-zero only if a check panics:
 
@@ -135,13 +139,14 @@ scores are built as an allocated `[float]` per query, and `std:nn.linear` is a
 row-at-a-time loop rather than a packed matmul. Head-major buffers and a packed
 GEMM are the next steps.
 
-Two things the language did make awkward, recorded here because they are
+One thing the language did make awkward, recorded here because it was
 roadmap input:
 
-- **A program cannot read its own argv.** `main` is emitted with
-  `(argc, argv0)`, but nothing in the language reaches them, so this example
-  takes its weight directory from `A_LLM_DIR` with a default instead of a
-  proper flag. A `--check` mode would have been the natural CLI.
+- ~~**A program cannot read its own argv.**~~ Fixed: `os.args()` returns the
+  program's arguments without the program path, and `a run prog.astra a b`
+  forwards the words after the file, so the weight directory is now a
+  positional argument instead of an `A_LLM_DIR` environment variable. A
+  `--check` flag is the natural next step and needs nothing new.
 - **`read_file` on a zero-size virtual file hangs.** Reading `/proc/self/status`
   for a peak-RSS report never returned, so RSS is measured with
   `/usr/bin/time` from outside instead of printed by the program.

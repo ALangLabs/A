@@ -16,6 +16,20 @@ fn uname():
     u = fs.uname()
     return Uname(u[0], u[1], u[2], u[3], u[4])
 
+"""args() -> [String] the program's arguments, without the program path.
+
+Exactly what a directly executed binary sees in `argv[1:]`. `a run
+prog.astra a b` forwards the words after the file, so a program reads the
+same list either way:
+
+    args = os.args()
+    path = args[0] if len(args) > 0 else "default"
+
+The list is empty when the program was started with no arguments.
+"""
+fn args():
+    return fs.args()
+
 """getcwd() -> current working directory."""
 fn getcwd():
     return fs.current_dir()

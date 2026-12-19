@@ -110,6 +110,7 @@ struct Options {
   std::string stdlibRoot;
   std::string target;
   std::string testFilter;
+  std::vector<std::string> programArgs;  // `a run prog.astra a b` -> the program's argv
   bool useColor = false;
   bool checkOnly = false;
   bool writeInPlace = false;
@@ -260,6 +261,8 @@ bool parseOptions(int argc, char** argv, Options& options, std::ostream& err) {
         if (positional.size() > 2 &&
             (options.command == "run" || options.command == "test" ||
              options.command == "repl")) {
+          if (options.command == "run")
+            options.programArgs.assign(positional.begin() + 2, positional.end());
           std::string joined;
           for (std::size_t i = 2; i < positional.size(); ++i) {
             if (i > 2) joined += ' ';
@@ -348,6 +351,7 @@ int main(int argc, char** argv) {
     config.jobs = hc ? static_cast<int>(hc) : 4;
   }
   config.modulePaths = options.modulePaths;
+  config.programArgs = options.programArgs;
   // apm packages are found automatically: for an `apm.json` project, add
   // `<root>/.apm/packages` to the module search paths for every file
   // command (run/build/check/test), so `import <pkg>` works without

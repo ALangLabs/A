@@ -269,6 +269,8 @@ enum {
     /* dtype-tagged bulk little-endian array decode into [f64] (appended) */
     A_BI_BULK_DECODE,
     A_BI_ARR_SHARES_MEMORY,
+    /* process argument list (appended so existing builtin ids stay stable) */
+    A_BI_OS_ARGV,
     A_BI_COUNT
 };
 
@@ -616,6 +618,10 @@ aval a_eprintv(uint64_t n, aval *argv);         /* eprint -> stderr */
 aval a_print_opts(uint64_t n, aval *argv, aval sep, aval end, aval file,
                   int is_stderr);
 void a_runtime_init(void);                      /* idempotent */
+/* Process argument list, stored by the emitted `main` so `os.args()` reports
+   the same argv a directly executed binary sees. argv is the CRT's char**;
+   the runtime only reads it. */
+void a_runtime_set_args(int argc, char **argv);
 
 /* object predicates used by codegen-free helpers */
 int a_obj_is_instance(aval v, const char *type_name); /* isinstance-ish */

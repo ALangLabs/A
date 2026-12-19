@@ -1,0 +1,10 @@
+# os.args() is the program's argument list without the program path. The
+# golden runner starts every case with no arguments, so this pins the empty
+# case and the [String] shape; run_cli_tests.sh covers the forwarding
+# (`a run prog.astra a b` and a compiled binary with its own argv).
+import std:os
+
+a = os.args()
+print("count:", len(a))
+print("args:", a)
+print("is list:", a == [])
