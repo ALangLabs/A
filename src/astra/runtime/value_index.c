@@ -776,8 +776,14 @@ aval a_slice(aval obj, aval lo, aval hi, aval step) {
         }
         return buf_take(&b);
     }
-    /* Lists/tuples/views: contiguous step (1 or -1? only 1) returns a view
-       that aliases the parent; stepped copies return a fresh list. */
+    /* Lists/tuples/views: a contiguous step returns a copy-on-write view over
+       the parent's element buffer; stepped slices copy.
+       The view is an `AArr` sharing a CoW store, the same object the NDArray
+       array path builds with `a_arr_view_of`, so one mechanism serves both:
+       reads alias the parent, the first write through either side detaches
+       (`arr_cow`), and `arr_shares_memory` answers honestly because it
+       compares stores. A `T_VIEW` parent (a tuple slice built before this
+       route, or a clone) keeps the old offset arithmetic. */
     if (st == 1 && o->type != T_STR) {
         int64_t cnt = stop - start;
         if (cnt < 0) cnt = 0;
@@ -786,7 +792,7 @@ aval a_slice(aval obj, aval lo, aval hi, aval step) {
             return view_new(vw->parent, vw->off + start, cnt, vw->is_tuple);
         }
         (void)v;
-        return view_new(obj, start, cnt, o->type == T_TUPLE ? 1 : 0);
+        return a_arr_view_of(obj, (uint64_t)start, (uint64_t)cnt);
     }
     if (o->type == T_VIEW) {
         AView *vw = (AView *)o;
