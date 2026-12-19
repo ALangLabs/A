@@ -1,0 +1,13 @@
+# read_file on files whose size cannot be trusted from fseek/ftell: an empty
+# regular file (size 0, no content) and a virtual file (reports 0 through
+# ftell while still holding content). Both used to take a zero-capacity growth
+# loop: the empty file read back fine by luck, while the virtual file spun
+# forever in fread(..., 0, ...) inside the fiber worker.
+path = "read_file_zero_size.tmp"
+write_file(path, "")
+print("empty:", read_file(path) == "", "size:", len(read_file(path)))
+
+body = "Name:\tvirtual\nVmRSS:\t  1234 kB\n"
+write_file(path, body)
+print("roundtrip:", read_file(path) == body, "size:", len(read_file(path)))
+remove_file(path)

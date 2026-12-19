@@ -10,6 +10,9 @@
 #   <path>/<name>.exit                  expected numeric exit code
 #   <path>/<name>.in                    stdin fed to the program
 #   <path>/<name>.flags                 command/flags, e.g. "check" or "test"
+#   <path>/<name>.timeout               seconds after which the case is killed
+#                                       (a case that hangs then fails instead of
+#                                       stalling the whole suite; needs `timeout`)
 #
 # Usage: tests/integration/run_tests.sh [path-to-a-binary] [name-filter]
 #   name-filter (or A_TEST_FILTER) keeps only cases whose "dir/name" contains
@@ -83,9 +86,20 @@ run_case() {
     stdin_file="/dev/null"
   fi
 
+  local timeout_args=()
+  local timeout_file="$case_dir/$base.timeout"
+  if [[ -f "$timeout_file" ]]; then
+    local secs
+    secs="$(tr -d '[:space:]' < "$timeout_file")"
+    # A hanging case must fail, not stall the suite; macOS ships no `timeout`.
+    if [[ "$secs" =~ ^[0-9]+$ ]] && command -v timeout >/dev/null 2>&1; then
+      timeout_args=(timeout "$secs")
+    fi
+  fi
+
   rc=0
   # shellcheck disable=SC2086
-  (cd "$case_dir" && "$A_BIN" $command "$source" <"$stdin_file") \
+  (cd "$case_dir" && ${timeout_args[@]+"${timeout_args[@]}"} "$A_BIN" $command "$source" <"$stdin_file") \
     >"$stdout_file" 2>"$stderr_file" || rc=$?
 
   expected_exit=0
