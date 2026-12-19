@@ -28,7 +28,7 @@ inline bool isMutatingMethod(const std::string& method) {
   static const char* names[] = {"append",  "extend",   "insert",    "pop",
                                 "remove",  "remove_at", "clear",   "sort",
                                 "reverse", "update",   "setdefault", "add",
-                                "discard"};
+                                "discard", "reserve"};
   for (const char* name : names) {
     if (method == name) return true;
   }

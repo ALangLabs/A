@@ -801,6 +801,7 @@ int64_t dict_find(ADict *d, aval k);
 void dict_put(ADict *d, aval k, aval v);
 void dict_remove_at(ADict *d, uint64_t i);
 void dict_clear(ADict *d);
+void dict_reserve_to(ADict *d, uint64_t n);
 int set_contains(AArr *s, aval v);
 /* Set-membership hash shared by set ops, bulk set construction and set
    equality. Open addressing over aval keys; probes compare with
