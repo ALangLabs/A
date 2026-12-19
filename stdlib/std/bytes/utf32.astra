@@ -5,15 +5,15 @@ from "common.astra" import chr, ord, _check_errors, _is_strict, _is_replace, _is
 """_u32_enc_le(cp, out)"""
 fn _u32_enc_le(cp, out):
     out.append(cp % 256)
-    out.append(cp / 256 % 256)
-    out.append(cp / 65536 % 256)
-    out.append(cp / 16777216 % 256)
+    out.append(cp // 256 % 256)
+    out.append(cp // 65536 % 256)
+    out.append(cp // 16777216 % 256)
 
 """_u32_enc_be(cp, out)"""
 fn _u32_enc_be(cp, out):
-    out.append(cp / 16777216 % 256)
-    out.append(cp / 65536 % 256)
-    out.append(cp / 256 % 256)
+    out.append(cp // 16777216 % 256)
+    out.append(cp // 65536 % 256)
+    out.append(cp // 256 % 256)
     out.append(cp % 256)
 
 """utf32le_encode(s, errors) -> [i64]"""

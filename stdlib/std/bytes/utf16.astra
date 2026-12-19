@@ -8,30 +8,30 @@ fn _u16_enc_le(cp, out):
         if cp >= 55296 and cp <= 57343:
             core.panic("utf-16: surrogate code point cannot be encoded")
         out.append(cp % 256)
-        out.append(cp / 256)
+        out.append(cp // 256)
     else:
         v = cp - 65536
-        hi = 55296 + v / 1024
+        hi = 55296 + v // 1024
         lo = 56320 + v % 1024
         out.append(hi % 256)
-        out.append(hi / 256)
+        out.append(hi // 256)
         out.append(lo % 256)
-        out.append(lo / 256)
+        out.append(lo // 256)
 
 """_u16_enc_be(cp, out)"""
 fn _u16_enc_be(cp, out):
     if cp <= 65535:
         if cp >= 55296 and cp <= 57343:
             core.panic("utf-16: surrogate code point cannot be encoded")
-        out.append(cp / 256)
+        out.append(cp // 256)
         out.append(cp % 256)
     else:
         v = cp - 65536
-        hi = 55296 + v / 1024
+        hi = 55296 + v // 1024
         lo = 56320 + v % 1024
-        out.append(hi / 256)
+        out.append(hi // 256)
         out.append(hi % 256)
-        out.append(lo / 256)
+        out.append(lo // 256)
         out.append(lo % 256)
 
 """utf16le_encode(s, errors) -> [i64]"""
