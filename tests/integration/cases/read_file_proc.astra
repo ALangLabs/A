@@ -1,0 +1,10 @@
+# A procfs file: fseek/ftell report size 0, but the file has content. Reading
+# it used to hang forever in the blocking worker's `while (!feof(f))` loop,
+# which never made progress because the buffer capacity was 0. The .timeout
+# sidecar turns a regression into a failed case instead of a stalled suite.
+p = "/proc/self/status"
+ok = true
+if file_exists(p):
+    s = read_file(p)
+    ok = len(s) > 100 and s.find("Name:") >= 0
+print("proc readable:", ok)

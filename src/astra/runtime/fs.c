@@ -11,7 +11,10 @@ static char *read_all_file(const char *path, size_t *out_len) {
     int done = 0;
     if (fseek(f, 0, SEEK_END) == 0) {
         long sz = ftell(f);
-        if (sz >= 0 && fseek(f, 0, SEEK_SET) == 0) {
+        /* Only a positive size is usable: procfs/sysfs files report 0 through
+           ftell while still holding content, and a zero capacity would leave
+           the growth loop below with nothing to grow from. */
+        if (sz > 0 && fseek(f, 0, SEEK_SET) == 0) {
             cap = (size_t)sz;
             buf = (char *)xmalloc(cap + 1);
             len = fread(buf, 1, cap, f);
@@ -91,7 +94,10 @@ aval bi_read_file(uint64_t n, aval *argv) {
     if (!f) panicf("cannot read file '%s'", path);
     if (fseek(f, 0, SEEK_END) == 0) {
         long sz = ftell(f);
-        if (sz >= 0 && (uint64_t)sz <= UINT32_MAX &&
+        /* sz == 0 means either an empty file or a virtual one that reports no
+           size; both are cheaper and safer through read_all_file, which does
+           not trust a non-positive size. */
+        if (sz > 0 && (uint64_t)sz <= UINT32_MAX &&
             fseek(f, 0, SEEK_SET) == 0) {
             aval s = a_str_new_uninit((uint64_t)sz);
             AStr *as = (AStr *)obj_of(s);
@@ -523,43 +529,40 @@ static void *fs_read_job(void *p) {
     size_t cap = 4096, len = 0;
     char *buf = (char *)malloc(cap + 1);
     if (!buf) { fclose(f); j->err = 1; return NULL; }
+    int done = 0;
     if (fseek(f, 0, SEEK_END) == 0) {
         long sz = ftell(f);
-        if (sz >= 0 && fseek(f, 0, SEEK_SET) == 0) {
+        /* Only a positive size is usable: procfs/sysfs files report 0 through
+           ftell while still holding content, and a zero capacity would leave
+           the growth loop below with nothing to grow from (it used to spin on
+           fread(..., 0, ...) forever). */
+        if (sz > 0 && fseek(f, 0, SEEK_SET) == 0) {
             free(buf);
             cap = (size_t)sz;
             buf = (char *)malloc(cap + 1);
             if (!buf) { fclose(f); j->err = 1; return NULL; }
             len = fread(buf, 1, cap, f);
-            if (len == cap) {
+            if (len < cap) {
+                done = 1;   /* fread only stops short at EOF or error */
+            } else {
                 int c = fgetc(f);
-                if (c != EOF) {
-                    /* grew past ftell: keep reading */
-                    while (!feof(f)) {
-                        if (len == cap) {
-                            cap *= 2;
-                            char *nb = (char *)realloc(buf, cap + 1);
-                            if (!nb) { free(buf); fclose(f); j->err = 1; return NULL; }
-                            buf = nb;
-                        }
-                        len += fread(buf + len, 1, cap - len, f);
-                    }
-                }
+                if (c == EOF) done = 1;
+                else ungetc(c, f);   /* grew past ftell: keep reading */
             }
         }
-    } else {
-        /* non-seekable: doubling reads */
-        for (;;) {
-            if (len == cap) {
-                cap *= 2;
-                char *nb = (char *)realloc(buf, cap + 1);
-                if (!nb) { free(buf); fclose(f); j->err = 1; return NULL; }
-                buf = nb;
-            }
-            size_t r = fread(buf + len, 1, cap - len, f);
-            len += r;
-            if (r == 0) break;
+    }
+    /* Unknown size (non-seekable, or a virtual file reporting 0): doubling
+       reads. A zero-length fread is EOF (or an error caught below). */
+    while (!done) {
+        if (len == cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap + 1);
+            if (!nb) { free(buf); fclose(f); j->err = 1; return NULL; }
+            buf = nb;
         }
+        size_t r = fread(buf + len, 1, cap - len, f);
+        len += r;
+        if (r == 0) break;
     }
     int ferr = ferror(f);
     fclose(f);
