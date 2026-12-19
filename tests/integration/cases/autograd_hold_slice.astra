@@ -1,0 +1,49 @@
+# A saved forward value is a copy-on-write hold, not a copy: mutating the array
+# it came from after the forward pass must not change the backward result.
+#
+# y = sum(x*x) with x = [1,2,3,4], so dy/dx = 2x = [2,4,6,8]. The same graph is
+# built twice: once clean, once with x mutated through an NDArray slice and
+# through its own data list after the multiply recorded the hold. Both must
+# report the same gradient, and the second must show the mutation in x.
+import std:autograd
+from "std/autograd/tape.astra" import Tape
+from "std/math/ndarray.astra" import NDArray, set
+
+fn _micro(x: f64) -> i64:
+    return int(x * 1000000.0 + 0.5)
+
+fn _run(mutate: bool) -> [i64]:
+    t = autograd.new_tape()
+    xa = NDArray([1.0, 2.0, 3.0, 4.0], [4])
+    x = t.leaf(xa)
+    y = t.multiply(x, x)
+    z = t.sum(y, 0)
+    if mutate:
+        sl = xa[0..2]
+        sl[0] = 10.0
+        xa.data[1] = 20.0
+        set(xa, [2], 30.0)
+    t.backward(z)
+    g = t.grad(x)
+    out = [_micro(g.data[0]), _micro(g.data[1]), _micro(g.data[2]), _micro(g.data[3])]
+    out.append(_micro(xa.data[0]))
+    out.append(_micro(xa.data[1]))
+    out.append(_micro(xa.data[2]))
+    out.append(t.copies_taken())
+    out.append(t.holds_taken())
+    return out
+
+entry main():
+    clean = _run(false)
+    dirty = _run(true)
+    print("clean grad " + str(clean[0]) + " " + str(clean[1]) + " " + str(clean[2]) + " " + str(clean[3]))
+    print("mutated grad " + str(dirty[0]) + " " + str(dirty[1]) + " " + str(dirty[2]) + " " + str(dirty[3]))
+    print("mutated values " + str(dirty[4]) + " " + str(dirty[5]) + " " + str(dirty[6]))
+    same = 0
+    if clean[0] == dirty[0]:
+        if clean[1] == dirty[1]:
+            if clean[2] == dirty[2]:
+                if clean[3] == dirty[3]:
+                    same = 1
+    print("grads_same " + str(same))
+    print("copies " + str(clean[7]) + " holds " + str(clean[8]))

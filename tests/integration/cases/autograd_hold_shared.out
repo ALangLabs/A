@@ -1,0 +1,4 @@
+grad 2000000 4000000
+copies 0 holds 2
+held_bytes_positive 0 true
+residency_after_reset 0
