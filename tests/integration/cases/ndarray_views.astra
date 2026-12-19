@@ -1,0 +1,65 @@
+import std:math
+
+# NDArray slices are copy-on-write views: reads share the parent's element
+# buffer, writes detach. Nothing here may observe the sharing - every write
+# below has to leave the other arrays untouched, exactly as the copy-only
+# behaviour did.
+
+# 1. write through a slice leaves the source alone
+x = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+v = x[0..1, :]
+v[0, 0] = 99.0
+print("src=" + str(x.data))
+print("view=" + str(v.data))
+
+# 2. two views of one storage are independent of each other and of the source
+w = math.array([[1.0, 2.0], [3.0, 4.0]])
+a = w[0..1, :]
+b = w[0..1, :]
+a[0, 1] = 7.0
+print("a=" + str(a.data))
+print("b=" + str(b.data))
+print("w=" + str(w.data))
+
+# 3. a view outlives the binding it was sliced from
+p = math.array([[1.0, 2.0], [3.0, 4.0]])
+q = p[1..2, :]
+p = math.array([[9.0, 9.0], [9.0, 9.0]])
+print("survivor=" + str(q.data))
+
+# 4. a view stored in a container and mutated later
+held = []
+m = math.array([[1.0, 2.0], [3.0, 4.0]])
+held.append(m[0..1, :])
+g = held[0]
+g[0, 1] = 5.0
+print("held=" + str(g.data))
+print("m=" + str(m.data))
+
+# 5. a view re-sliced twice
+r = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+r2 = r[0..2, :]
+r3 = r2[1..2, :]
+r3[0, 2] = 8.0
+print("r3=" + str(r3.data))
+print("r2=" + str(r2.data))
+print("r=" + str(r.data))
+
+# 6. empty slice
+e = r[1..1, :]
+print("empty len=" + str(len(e.data)) + " shape=" + str(e.shape))
+
+# 7. a strided selection still copies, and is also independent
+s = r[0..2, 0..3..2]
+s[0, 0] = -1.0
+print("strided=" + str(s.data))
+print("r_after_strided=" + str(r.data))
+
+# 8. a view of f32 storage stays f32 and rounds to binary32 on write
+f = math.array([[1.0, 2.0], [3.0, 4.0]]).astype("f32")
+fv = f[0..1, :]
+print("f32 view dtype=" + fv.dtype())
+print("f32 source dtype=" + f.dtype())
+fv[0, 0] = 0.1
+print("f32 view=" + str(fv.data))
+print("f32 source=" + str(f.data))

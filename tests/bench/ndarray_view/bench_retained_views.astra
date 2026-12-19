@@ -1,0 +1,17 @@
+import std:math
+
+ROWS = 8192
+COLS = 4096
+HEADS = 8
+RPH = 1024
+
+w = math.zeros([ROWS, COLS]).astype("f32")
+kept = []
+total = 0
+h = 0
+while h < HEADS:
+    head = w[h * RPH..(h + 1) * RPH, :]
+    kept.append(head)
+    total = total + len(head.data)
+    h = h + 1
+print("retained=" + str(len(kept)) + " elems=" + str(total) + " dtype=" + kept[0].dtype())

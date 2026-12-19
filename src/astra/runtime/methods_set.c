@@ -50,6 +50,7 @@ aval method_set(aval obj, const char *name, uint64_t n, aval *argv) {
             if (!strcmp(name, "copy")) {
                 want_args(name, n, 0, 0);
                 AArr *out = (AArr *)xmalloc(sizeof(AArr));
+                out->store = NULL;   /* not sharing a CoW store */
                 out->h.type = T_SET;
                 out->h.len = s->h.len;
                 out->h.cap = s->h.len;

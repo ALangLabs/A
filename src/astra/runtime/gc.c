@@ -1115,6 +1115,16 @@ static void gc_free_obj_interior(void *obj) {
     switch (o->type) {
         case T_LIST: case T_TUPLE: case T_SET: {
             AArr *a = (AArr *)o;
+            if (a->store) {
+                /* Shared element buffer (NDArray views): this header owns no
+                   buffer of its own. Drop its reference and let the last
+                   header out free the store and its data. */
+                if (a->store->rc > 0 && --a->store->rc == 0) {
+                    gc_release_child(a->store->data);
+                    gc_release_child(a->store);
+                }
+                break;
+            }
             gc_release_child(a->items);
             gc_release_child(a->iitems);
             break;

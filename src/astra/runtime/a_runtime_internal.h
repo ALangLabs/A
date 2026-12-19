@@ -160,6 +160,13 @@ typedef struct AObj {
                             Storage kinds PACKED/BOOLB/F32 are mutually
                             exclusive and all live in iitems. */
 
+#define ARR_F_STORE 64u /* element buffer is owned by a shared AStore (see
+                           AStore below). `store` is non-NULL; the array must
+                           never realloc or free the buffer itself. Every
+                           mutating path calls arr_cow() first, which hands
+                           the writer an exclusive copy whenever more than
+                           one header references the store. */
+
 enum {
     T_STR = 1, T_LIST, T_TUPLE, T_DICT, T_SET, T_RANGE, T_ITER,
     T_FNON, T_ENV, T_RESULT, T_INT64, T_CHAR, T_VIEW, T_ARENA, T_PYOBJ,
@@ -206,7 +213,41 @@ static inline void astr_cp_uncache(AStr *s) { s->h.cap &= ~ASTR_CP_MASK; }
 /* First-class bytes: h.len is the byte count, h.cap the allocation size,
    `data` is NUL-terminated for C interop (length is authoritative). */
 typedef struct { AObj h; char *data; } ABytes;
-typedef struct { AObj h; aval *items; int64_t *iitems; uint32_t flags; } AArr;
+
+/* Shared element buffer for copy-on-write NDArray views.
+ *
+ * An NDArray slice does not copy elements: the sliced value is a second AArr
+ * header whose items/iitems point into the parent's buffer at the slice
+ * offset, and both headers reference one AStore. `rc` counts the headers
+ * pointing at it, so `rc > 1` means the buffer is shared and any writer must
+ * copy first (arr_cow). No A program can observe the sharing: a write on
+ * either side detaches that side, exactly like the pre-view behaviour where
+ * every slice was a copy.
+ *
+ * Accounting is exact and driven by ownership transitions only:
+ *   +1 when a header starts referencing the store (slicing, or wrapping a
+ *      plain array's buffer at the first slice),
+ *   -1 when a header detaches (arr_cow), and
+ *   -1 when a header is swept (gc.c), which is what frees the buffer.
+ * The store block itself is GC-tracked and holds the only pointer to `data`,
+ * so marking a live view marks the store and through it the buffer - which
+ * is also how aval elements stay reachable when only a view survives.
+ */
+typedef struct {
+    uint32_t rc;     /* AArr headers referencing this store */
+    uint32_t kind;   /* ASTORE_* element interpretation of `data` */
+    uint64_t len;    /* elements in `data` */
+    void *data;      /* xmalloc'd element buffer */
+} AStore;
+
+/* Element interpretation of an AStore buffer; mirrors the ARR_F_* storage
+   flag a header uses to read it. */
+enum {
+    ASTORE_AVAL = 0, ASTORE_I64, ASTORE_BOOLB, ASTORE_F64, ASTORE_F32
+};
+
+typedef struct { AObj h; aval *items; int64_t *iitems; uint32_t flags;
+                 AStore *store; } AArr;
 typedef struct { aval k, v; } APair;
 /* pairs keeps insertion order; slots is an open-addressed index (power-of-two
    scap, 0 = empty) mapping hash -> pair index for O(1) dict_find. Each slot
@@ -385,6 +426,17 @@ void arr_push_int(AArr *a, aval v);
 aval arr_elem(const AArr *a, uint64_t i);
 void arr_shrink(AArr *a);
 void arr_note_view(aval parent);
+/* Copy-on-write detachment (core_arr.c). Returns 1 when the array was given
+   a private buffer. A no-op (return 0) for the ordinary case of an array that
+   owns its storage. */
+int arr_cow(AArr *a);
+/* New T_LIST header sharing `parent`'s element buffer from element `off` for
+   `len` elements (core_arr.c). `parent` must be a T_LIST/T_TUPLE; the caller
+   owns no copy. Mutating either header detaches it (arr_cow). */
+aval a_arr_view_of(aval parent, uint64_t off, uint64_t len);
+static inline int arr_shared(const AArr *a) {
+    return a->store && a->store->rc > 1;
+}
 void a_gc_set_noscan(void *p, int on);   /* gc.c: exempt a raw-data block
                                            (no pointers inside) from the
                                            conservative mark scan */
@@ -712,6 +764,7 @@ static inline const float *a_arr_f32_ptr(AArr *a) {
 /* New T_LIST (ARR_F_F32-marked) from a float buffer. */
 static inline aval a_f32_list(uint64_t n, const float *src) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->store = NULL;   /* not sharing a CoW store */
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
@@ -726,6 +779,7 @@ static inline aval a_f32_list(uint64_t n, const float *src) {
 /* New T_LIST (ARR_F_F64-marked) from a double buffer. */
 static inline aval a_f64_list(uint64_t n, const double *src) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->store = NULL;   /* not sharing a CoW store */
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;

@@ -71,6 +71,7 @@ aval bi_unsafe_set(uint64_t n, aval *argv) {
     if (o && (o->type == T_LIST || o->type == T_TUPLE)) {
         AArr *a = (AArr *)o;
         if (i < 0 || (uint64_t)i >= a->h.len) panicf("unsafe.set: index out of bounds");
+        arr_cow(a);   /* a shared element buffer is never written in place */
         if (arr_boolb(a)) {
             if (argv[2] == A_TRUE || argv[2] == A_FALSE) {
                 ((uint8_t *)a->iitems)[i] = (argv[2] == A_TRUE) ? 1 : 0;

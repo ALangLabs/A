@@ -1,0 +1,30 @@
+import std:math
+
+ROWS = 8192
+COLS = 4096
+HEADS = 8
+RPH = 1024
+
+w = math.zeros([ROWS, COLS]).astype("f32")
+d = math.zeros([COLS, 64]).astype("f32")
+
+t0 = now()
+total = 0
+h = 0
+while h < HEADS:
+    head = w[h * RPH..(h + 1) * RPH, :]
+    total = total + len(head.data)
+    h = h + 1
+t1 = now()
+print("slice8_ms=" + str(t1 - t0) + " elems=" + str(total))
+
+t2 = now()
+a = w[0..RPH, :]
+c = math.matmul(a, d)
+t3 = now()
+print("slice_matmul_ms=" + str(t3 - t2) + " out_len=" + str(len(c.data)))
+
+t4 = now()
+e = w[0..RPH, 0..256]
+t5 = now()
+print("strided_slice_ms=" + str(t5 - t4) + " elems=" + str(len(e.data)))
