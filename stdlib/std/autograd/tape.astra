@@ -57,6 +57,7 @@ OP_GATHER = 16
 OP_CONV1D = 17
 OP_ATTN = 18
 
+"""kind_name(k) -> str: the op name of a node kind ("add", "matmul", ...), for diagnostics; "leaf" for OP_LEAF."""
 fn kind_name(k: i64) -> str:
     if k == OP_LEAF: return "leaf"
     if k == OP_ADD: return "add"
@@ -97,6 +98,7 @@ fn _norm_axis(axis: i64, ndim: i64) -> i64:
 # had at size 1. Every binary rule goes through this one helper, and the selftest
 # checks each broadcast direction, because a missing reduction here is the
 # classic silent wrong-gradient.
+"""unbroadcast(g, target) -> NDArray: reduce a broadcast gradient back to `target`'s shape by summing away leading axes and summing, keeping dims, every axis where target is 1."""
 fn unbroadcast(g: NDArray, target: [i64]) -> NDArray:
     r = g
     while len(r.shape) > len(target):
@@ -111,6 +113,7 @@ fn unbroadcast(g: NDArray, target: [i64]) -> NDArray:
 # Phi(x) = 0.5*(1+erf(x/sqrt(2))): the standard normal CDF, elementwise. Used by
 # the GELU rule; erf is scalar-only in this stdlib, so map it by hand (the same
 # approximation statslib.gelu's forward uses).
+"""phi_cdf(a) -> NDArray: standard normal CDF 0.5*(1+erf(x/sqrt(2))) elementwise, same shape as `a`; the GELU backward rule's helper."""
 fn phi_cdf(a: NDArray) -> NDArray:
     out = []
     for v in a.data:
@@ -121,6 +124,7 @@ fn phi_cdf(a: NDArray) -> NDArray:
 # Defined here rather than imported from statslib so this module keeps its
 # dependency set small — every `import std:autograd` program pays the module
 # compile, and statslib is 1400 lines of statistics the tape does not need.
+"""softmax_forward(a, ax) -> NDArray: numerically stable softmax along axis `ax` (the axis max is subtracted before exp), same shape as `a`."""
 fn softmax_forward(a: NDArray, ax: i64) -> NDArray:
     m = reductions.max(a, ax, true)
     e = ufuncs.exp(ufuncs.subtract(a, m))
@@ -145,11 +149,13 @@ fn _attn_weights(qa: NDArray, ka: NDArray, causal: bool, sc: f64) -> NDArray:
     return softmax_forward(s, 1)
 
 # phi(x) = exp(-x^2/2)/sqrt(2*pi): the standard normal density, elementwise.
+"""phi_pdf(a) -> NDArray: standard normal PDF exp(-x^2/2)/sqrt(2*pi) elementwise, same shape as `a`."""
 fn phi_pdf(a: NDArray) -> NDArray:
     sq = ufuncs.multiply(a, a)
     half = ufuncs.multiply_scalar(sq, -0.5)
     return ufuncs.multiply_scalar(ufuncs.exp(half), 0.3989422804014327)
 
+"""Tape: one reverse-mode tape, held as parallel presized lists (node kinds, operands, saved values, gradients) so a node costs a slot instead of an object. Build it with new_tape(), mark inputs with leaf()/param(), record ops through its methods, then backward(loss) and grad(id); node ids are forward-order i64s and saved values are copies, so mutating an input after the forward pass cannot change the backward result."""
 class Tape:
     op: [i64]
     a0: [i64]
@@ -608,5 +614,6 @@ class Tape:
 
 # new_tape: A classes take every field positionally and have no field defaults,
 # so the empty tape is built here once instead of at every call site.
+"""new_tape() -> Tape: an empty tape. One per optimisation step is the cheap option; reset() reuses an existing one."""
 fn new_tape() -> Tape:
     return Tape([], [], [], [], [], [], [], [], [], [], {})

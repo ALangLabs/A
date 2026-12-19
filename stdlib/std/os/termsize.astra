@@ -2,6 +2,7 @@
 
 import std:terminal
 
+"""TerminalSize: the (columns, lines) pair returned by get_terminal_size()."""
 class TerminalSize:
     columns: int
     lines: int

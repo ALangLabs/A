@@ -65,6 +65,7 @@ fn crc32_bytes(b: Bytes, off: i64, n: i64) -> i64:
         i = i + 1
     return (c ^ 4294967295) & 4294967295
 
+"""crc32(b) -> i64: CRC-32 (the zip/PNG reflected polynomial) of the whole Byte buffer."""
 fn crc32(b: Bytes) -> i64:
     return crc32_bytes(b, 0, len(b))
 
@@ -133,6 +134,7 @@ fn zip_entries(b: Bytes) -> [ZipEntry]:
     return out
 
 # Raw member bytes, inflating deflated members through the runtime's zlib.
+"""zip_read_member(b, e) -> Bytes: the decompressed bytes of one central-directory entry (stored or deflated); panics on a truncated archive or a malformed local header."""
 fn zip_read_member(b: Bytes, e: ZipEntry) -> Bytes:
     p = e.local_offset
     if p + 30 > len(b):
@@ -302,6 +304,7 @@ fn save_npz(path: str, names: [str], arrays: [NDArray], descr: str = "<f8") -> i
     write_file(path, b)
     return len(b)
 
+"""save_npz_compressed(path, names, arrays, descr="<f8") -> i64: always panics — A ships a zlib inflater but no deflate compressor; use save_npz, whose stored archive numpy.load reads the same way."""
 fn save_npz_compressed(path: str, names: [str], arrays: [NDArray], descr: str = "<f8") -> i64:
     panic("npz: savez_compressed is not supported (A has a zlib inflater but no deflate compressor); use save_npz, whose stored archive numpy.load reads the same way")
     return 0

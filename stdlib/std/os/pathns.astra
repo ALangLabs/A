@@ -7,6 +7,7 @@
 import std:path as _path
 import "stat.astra" as osstat
 
+"""PathNamespace: the `os.path` namespace object (join/join2/split/dirname/basename/splitext/splitdrive/normpath/abspath/expanduser plus the constants sep, curdir, pardir, extsep, pathsep, devnull); the methods forward to std:path."""
 class PathNamespace:
     sep: String
     curdir: String

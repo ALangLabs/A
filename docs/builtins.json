@@ -4343,8 +4343,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "Tape: one reverse-mode tape, held as parallel presized lists (node kinds, operands, saved values, gradients) so a node costs a slot instead of an object. Build it with new_tape(), mark inputs with leaf()/param(), record ops through its methods, then backward(loss) and grad(id); node ids are forward-order i64s and saved values are copies, so mutating an input after the forward pass cannot change the backward result.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#Tape"
   },
   {
@@ -4363,8 +4363,8 @@
     1
    ],
    "returns": "str",
-   "summary": "",
-   "documented": false,
+   "summary": "kind_name(k) -> str: the op name of a node kind (\"add\", \"matmul\", ...), for diagnostics; \"leaf\" for OP_LEAF.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#kind_name"
   },
   {
@@ -4378,8 +4378,8 @@
     0
    ],
    "returns": "Tape",
-   "summary": "",
-   "documented": false,
+   "summary": "new_tape() -> Tape: an empty tape. One per optimisation step is the cheap option; reset() reuses an existing one.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#new_tape"
   },
   {
@@ -4398,8 +4398,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "phi_cdf(a) -> NDArray: standard normal CDF 0.5*(1+erf(x/sqrt(2))) elementwise, same shape as `a`; the GELU backward rule's helper.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#phi_cdf"
   },
   {
@@ -4418,8 +4418,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "phi_pdf(a) -> NDArray: standard normal PDF exp(-x^2/2)/sqrt(2*pi) elementwise, same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#phi_pdf"
   },
   {
@@ -4442,8 +4442,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "softmax_forward(a, ax) -> NDArray: numerically stable softmax along axis `ax` (the axis max is subtracted before exp), same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#softmax_forward"
   },
   {
@@ -4466,8 +4466,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "unbroadcast(g, target) -> NDArray: reduce a broadcast gradient back to `target`'s shape by summing away leading axes and summing, keeping dims, every axis where target is 1.",
+   "documented": true,
    "anchor": "stdlib/std/autograd/tape.astra#unbroadcast"
   },
   {
@@ -15213,8 +15213,8 @@
     1
    ],
    "returns": "str",
-   "summary": "",
-   "documented": false,
+   "summary": "decode_dtype_name(descr) -> str: the spelling bulk_decode takes ('<i4' -> 'i4'), mapping 'b1' to 'u1' and '<V2'/bf16 to 'bf16'.",
+   "documented": true,
    "anchor": "stdlib/std/math/npy.astra#decode_dtype_name"
   },
   {
@@ -15233,8 +15233,8 @@
     1
    ],
    "returns": "str",
-   "summary": "",
-   "documented": false,
+   "summary": "kernel_dtype_name(descr) -> str: the spelling kernel_ops.dt_bits_arr takes ('<f4' -> 'f32', '<f2' -> 'f16', bfloat16 -> 'bf16', anything else 'f64').",
+   "documented": true,
    "anchor": "stdlib/std/math/npy.astra#kernel_dtype_name"
   },
   {
@@ -15273,8 +15273,8 @@
     1
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "npy_count(shape) -> i64: product of the dimensions (1 for []), the element count the .npy payload must hold.",
+   "documented": true,
    "anchor": "stdlib/std/math/npy.astra#npy_count"
   },
   {
@@ -15325,8 +15325,8 @@
     1
    ],
    "returns": "[i64]",
-   "summary": "",
-   "documented": false,
+   "summary": "npy_dtype_info(descr) -> [i64]: [item size, kind] for a .npy dtype descriptor, kind 0 float / 1 signed / 2 unsigned / 3 bfloat16. Panics on big-endian, structured, u64 and unknown descriptors instead of guessing.",
+   "documented": true,
    "anchor": "stdlib/std/math/npy.astra#npy_dtype_info"
   },
   {
@@ -15540,8 +15540,8 @@
     0
    ],
    "returns": "[str]",
-   "summary": "",
-   "documented": false,
+   "summary": "npy_supported_dtypes() -> [str]: the dtype descriptors load_npy accepts (<f2 <f4 <f8 <V2 |i1 <i2 <i4 <i8 |u1 <u2 <u4).",
+   "documented": true,
    "anchor": "stdlib/std/math/npy.astra#npy_supported_dtypes"
   },
   {
@@ -15603,8 +15603,8 @@
     1
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "crc32(b) -> i64: CRC-32 (the zip/PNG reflected polynomial) of the whole Byte buffer.",
+   "documented": true,
    "anchor": "stdlib/std/math/npz.astra#crc32"
   },
   {
@@ -15819,8 +15819,8 @@
     4
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "save_npz_compressed(path, names, arrays, descr=\"<f8\") -> i64: always panics — A ships a zlib inflater but no deflate compressor; use save_npz, whose stored archive numpy.load reads the same way.",
+   "documented": true,
    "anchor": "stdlib/std/math/npz.astra#save_npz_compressed"
   },
   {
@@ -15863,8 +15863,8 @@
     2
    ],
    "returns": "Bytes",
-   "summary": "",
-   "documented": false,
+   "summary": "zip_read_member(b, e) -> Bytes: the decompressed bytes of one central-directory entry (stored or deflated); panics on a truncated archive or a malformed local header.",
+   "documented": true,
    "anchor": "stdlib/std/math/npz.astra#zip_read_member"
   },
   {
@@ -19137,8 +19137,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn append(arr: NDArray, values: NDArray, axis: i64): np.append: `values` concatenated onto `arr` along `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#append"
   },
   {
@@ -19165,8 +19165,8 @@
     3
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn array_split(a: NDArray, indices: [i64], axis: i64): split `a` at the given indices along `axis` (the same pieces as `split`).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#array_split"
   },
   {
@@ -19193,8 +19193,8 @@
     3
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn array_split_n(a: NDArray, n: i64, axis: i64): split `a` into `n` near-equal pieces along `axis`, the first `dim % n` pieces one element longer.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#array_split_n"
   },
   {
@@ -19213,8 +19213,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn atleast_1d(a: NDArray): the array with at least one axis (a 0-D value becomes shape [1]).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#atleast_1d"
   },
   {
@@ -19233,8 +19233,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn atleast_2d(a: NDArray): the array with at least two axes.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#atleast_2d"
   },
   {
@@ -19253,8 +19253,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn atleast_3d(a: NDArray): the array with at least three axes.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#atleast_3d"
   },
   {
@@ -19273,8 +19273,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn block(arrays: [[NDArray]]): assemble a rectangular grid of 2-D blocks, concatenating each row along axis 1 and the rows along axis 0.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#block"
   },
   {
@@ -19293,8 +19293,8 @@
     1
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn broadcast_arrays(arrays: [NDArray]): every array in the list expanded to the shape they all broadcast to, returned as a list.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#broadcast_arrays"
   },
   {
@@ -19313,8 +19313,8 @@
     1
    ],
    "returns": "[i64]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn broadcast_shapes(shapes: [[i64]]): the shape a list of shapes broadcasts to (broadcast_shapes_list's entry point for a list of shape lists).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#broadcast_shapes"
   },
   {
@@ -19337,8 +19337,8 @@
     2
    ],
    "returns": "[i64]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn broadcast_shapes2(a: [i64], b: [i64]): the shape that shapes `a` and `b` broadcast to, or a panic when they cannot.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#broadcast_shapes2"
   },
   {
@@ -19357,8 +19357,8 @@
     1
    ],
    "returns": "[i64]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn broadcast_shapes_list(shapes: [[i64]]): the shape a whole list of shapes broadcasts to, or a panic when they cannot.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#broadcast_shapes_list"
   },
   {
@@ -19381,8 +19381,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn broadcast_to(a: NDArray, shape: [i64]): `a` expanded to `shape`, repeating along new and size-1 axes; the elements are copied, so the result never aliases `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#broadcast_to"
   },
   {
@@ -19401,8 +19401,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn column_stack(arrays: [NDArray]): stack 1-D arrays as the columns of a 2-D array.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#column_stack"
   },
   {
@@ -19425,8 +19425,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn column_stack2(a: NDArray, b: NDArray): stack two arrays as the columns of a 2-D array.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#column_stack2"
   },
   {
@@ -19449,8 +19449,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn concatenate(arrays: [NDArray], axis: i64): join the arrays along the EXISTING axis `axis`; every dimension except that one must match.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#concatenate"
   },
   {
@@ -19477,8 +19477,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn concatenate2(a: NDArray, b: NDArray, axis: i64): join two arrays along the existing axis `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#concatenate2"
   },
   {
@@ -19505,8 +19505,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn delete(a: NDArray, indices: [i64], axis: i64): drop the positions in `indices` along `axis`, in one pass.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#delete"
   },
   {
@@ -19537,8 +19537,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn delete_slice(a: NDArray, start: i64, end: i64, axis: i64): drop the positions start .. end-1 along `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#delete_slice"
   },
   {
@@ -19561,8 +19561,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn dsplit(a: NDArray, n: i64): split along axis 2, clamped to the last axis for arrays with fewer than three.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#dsplit"
   },
   {
@@ -19585,8 +19585,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn dsplit_idx(a: NDArray, indices: [i64]): split along axis 2 at the given indices, clamped to the last axis for arrays with fewer than three.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#dsplit_idx"
   },
   {
@@ -19605,8 +19605,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn dstack(arrays: [NDArray]): stack arrays along the third axis, giving 1-D inputs a leading axis first.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#dstack"
   },
   {
@@ -19629,8 +19629,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn dstack2(a: NDArray, b: NDArray): stack two arrays along the third axis.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#dstack2"
   },
   {
@@ -19653,8 +19653,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn expand_dims(a: NDArray, axis: i64): a copy with a new length-1 axis inserted at `axis` (a negative axis counts from the end).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#expand_dims"
   },
   {
@@ -19677,8 +19677,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fill_diagonal(a: NDArray, val: f64): the array with its main diagonal set to `val` (a copy; `a` is unchanged).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#fill_diagonal"
   },
   {
@@ -19701,8 +19701,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn flip(a: NDArray, axis: i64): reverse the order along `axis`; `axis == -99` reverses every axis at once (this library's spelling for np.flip with no axis).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#flip"
   },
   {
@@ -19721,8 +19721,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fliplr(a: NDArray): reverse the second axis, or the first axis of a 1-D array (np.fliplr).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#fliplr"
   },
   {
@@ -19741,8 +19741,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn flipud(a: NDArray): reverse the first axis (np.flipud).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#flipud"
   },
   {
@@ -19765,8 +19765,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn hsplit(a: NDArray, n: i64): split along axis 1 (axis 0 for a 1-D array) into `n` equal pieces.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#hsplit"
   },
   {
@@ -19789,8 +19789,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn hsplit_idx(a: NDArray, indices: [i64]): split along axis 1 (axis 0 for a 1-D array) at the given indices.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#hsplit_idx"
   },
   {
@@ -19809,8 +19809,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn hstack(arrays: [NDArray]): concatenate arrays along axis 1, or along axis 0 for 1-D inputs.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#hstack"
   },
   {
@@ -19841,8 +19841,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn insert(a: NDArray, pos: i64, values: NDArray, axis: i64): insert `values` before position `pos` along `axis`, shifting the rest right.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#insert"
   },
   {
@@ -19869,8 +19869,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn moveaxis(a: NDArray, src: i64, dst: i64): move axis `src` to position `dst`, leaving the other axes in order.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#moveaxis"
   },
   {
@@ -19897,8 +19897,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn pad(a: NDArray, pad_width: i64, value: f64 = 0.0): symmetrically zero-pad every axis by `pad_width`; 1-D and 2-D only (panics on a higher rank) and `pad_width` must be >= 0.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#pad"
   },
   {
@@ -19929,8 +19929,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn pad_axis(a: NDArray, before: [i64], after: [i64], value: f64 = 0.0): pad axis i by `before[i]` in front and `after[i]` behind; 1-D and 2-D only.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#pad_axis"
   },
   {
@@ -19957,8 +19957,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn repeat(a: NDArray, repeats: i64, axis: i64): repeat every element `repeats` times along `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#repeat"
   },
   {
@@ -19985,8 +19985,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn repeat_list(a: NDArray, repeats: [i64], axis: i64): repeat each position along `axis` by its own count from `repeats`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#repeat_list"
   },
   {
@@ -20009,8 +20009,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn resize(a: NDArray, newshape: [i64]): np.resize: the data repeats cyclically when growing and truncates when shrinking (np.resize, not the zero-filling ndarray.resize).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#resize"
   },
   {
@@ -20037,8 +20037,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn roll(a: NDArray, shift: i64, axis: i64): cyclic shift by `shift` along `axis`, elements falling off one end reappearing at the other.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#roll"
   },
   {
@@ -20065,8 +20065,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rollaxis(a: NDArray, axis: i64, start: i64): roll axis `axis` back until it sits at position `start`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#rollaxis"
   },
   {
@@ -20089,8 +20089,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rollaxis0(a: NDArray, axis: i64): roll axis `axis` to the front (rollaxis with start 0).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#rollaxis0"
   },
   {
@@ -20113,8 +20113,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rot90(a: NDArray, k: i64): rotate counter-clockwise by `k * 90` degrees in the first two axes; `k` is taken modulo 4.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#rot90"
   },
   {
@@ -20133,8 +20133,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn row_stack(arrays: [NDArray]): stack arrays as rows (the same operation as vstack).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#row_stack"
   },
   {
@@ -20157,8 +20157,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn row_stack2(a: NDArray, b: NDArray): stack two arrays as rows (the same operation as vstack).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#row_stack2"
   },
   {
@@ -20177,8 +20177,8 @@
     1
    ],
    "returns": "[i64]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn shape(a: NDArray): the shape as a list of i64.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#shape"
   },
   {
@@ -20197,8 +20197,8 @@
     1
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "fn size(a: NDArray): the element count (the product of the shape).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#size"
   },
   {
@@ -20225,8 +20225,8 @@
     3
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn split(a: NDArray, indices: [i64], axis: i64): split `a` at the given indices along `axis`, returning the pieces in order.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#split"
   },
   {
@@ -20253,8 +20253,8 @@
     3
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn split_n(a: NDArray, n: i64, axis: i64): split `a` into `n` equal pieces along `axis` (n <= 1 returns the array unchanged).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#split_n"
   },
   {
@@ -20277,8 +20277,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn squeeze(a: NDArray, axis: i64): drop the length-1 axis `axis` (the one-axis form; squeeze_all drops them all).",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#squeeze"
   },
   {
@@ -20297,8 +20297,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn squeeze_all(a: NDArray): drop every length-1 axis.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#squeeze_all"
   },
   {
@@ -20321,8 +20321,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn squeeze_axis(a: NDArray, axis: i64): drop the length-1 axis `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#squeeze_axis"
   },
   {
@@ -20345,8 +20345,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn stack(arrays: [NDArray], axis: i64 = 0): join the arrays along a NEW axis at `axis` (default 0); every input must share one shape.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#stack"
   },
   {
@@ -20373,8 +20373,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn stack2(a: NDArray, b: NDArray, axis: i64): join two arrays along a NEW axis at `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#stack2"
   },
   {
@@ -20397,8 +20397,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn stack_list(arrays: [NDArray], axis: i64): join the arrays along a NEW axis at `axis`; every input must share one shape.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#stack_list"
   },
   {
@@ -20425,8 +20425,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn swapaxes(a: NDArray, a1: i64, a2: i64): swap axes `a1` and `a2`.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#swapaxes"
   },
   {
@@ -20449,8 +20449,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn tile(a: NDArray, reps: [i64]): np.tile: repeat `a` `reps[i]` times along axis i, left-padding `reps` with 1s when it is shorter than the rank.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#tile"
   },
   {
@@ -20473,8 +20473,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn tril(a: NDArray, k: i64): zero everything above the `k`-th diagonal of the last two axes.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#tril"
   },
   {
@@ -20497,8 +20497,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn triu(a: NDArray, k: i64): zero everything below the `k`-th diagonal of the last two axes.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#triu"
   },
   {
@@ -20517,8 +20517,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn unique_sorted(a: NDArray): the distinct values in ascending order, as a 1-D array.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#unique_sorted"
   },
   {
@@ -20541,8 +20541,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn vsplit(a: NDArray, n: i64): split along axis 0 into `n` equal pieces.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#vsplit"
   },
   {
@@ -20565,8 +20565,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "fn vsplit_idx(a: NDArray, indices: [i64]): split along axis 0 at the given indices.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#vsplit_idx"
   },
   {
@@ -20585,8 +20585,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn vstack(arrays: [NDArray]): concatenate arrays along axis 0, giving 1-D inputs a row axis first.",
+   "documented": true,
    "anchor": "stdlib/std/math/shape_ops.astra#vstack"
   },
   {
@@ -20789,8 +20789,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "argsort(a: NDArray, axis: i64 = -1) -> NDArray: the indices that sort `a` along `axis`, as an array of the same shape.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#argsort"
   },
   {
@@ -20809,8 +20809,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "bartlett(M: i64) -> NDArray: the length-M Bartlett (triangular) window.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#bartlett"
   },
   {
@@ -20837,8 +20837,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "bincount(x: NDArray, weights: NDArray? = None,\nminlength: i64 = 0) -> NDArray: np.bincount over the flattened non-negative integers: the counts, or the summed `weights` when they are given; the result is max(max(x)+1, minlength) long.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#bincount"
   },
   {
@@ -20857,8 +20857,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "blackman(M: i64) -> NDArray: the length-M Blackman window.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#blackman"
   },
   {
@@ -20881,8 +20881,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "corrcoef(x: NDArray, y: NDArray? = None) -> NDArray: np.corrcoef: the correlation matrix derived from cov (passing `y` adds a second variable).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#corrcoef"
   },
   {
@@ -20909,8 +20909,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "cov(a: NDArray, y: NDArray? = None, ddof: i64 = 1) -> NDArray: np.cov: the covariance matrix with `ddof` (1 by default, the sample convention); passing `y` adds a second variable.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#cov"
   },
   {
@@ -20933,8 +20933,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "diag_indices(n: i64, ndim: i64 = 2) -> [NDArray]: np.diag_indices: one index array per axis, together selecting the main diagonal of an `ndim`-dimensional array of side `n`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#diag_indices"
   },
   {
@@ -20961,8 +20961,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "diff(a: NDArray, n: i64 = 1, axis: i64 = -1) -> NDArray: np.diff: the n-th forward difference along `axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#diff"
   },
   {
@@ -20989,8 +20989,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "digitize(x: NDArray, bins: NDArray, right: bool = false) -> NDArray: np.digitize: the bin index of each element, with `right` choosing which edge of a bin is closed.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#digitize"
   },
   {
@@ -21017,8 +21017,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "ediff1d(ary: NDArray, to_end: [f64]? = None,\nto_begin: [f64]? = None) -> NDArray: np.ediff1d: the consecutive differences of the flattened array, with `to_begin`/`to_end` values prepended/appended.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#ediff1d"
   },
   {
@@ -21037,8 +21037,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu(x: NDArray) -> NDArray: GELU with the exact erf form.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#gelu"
   },
   {
@@ -21057,8 +21057,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu_tanh(x: NDArray) -> NDArray: GELU with the tanh approximation 0.5x(1+tanh(sqrt(2/pi)(x+0.044715x^3))).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#gelu_tanh"
   },
   {
@@ -21077,8 +21077,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "gradient(f: NDArray) -> NDArray: np.gradient of a 1-D array with unit spacing.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#gradient"
   },
   {
@@ -21105,8 +21105,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "gradient_axis(a: NDArray, axis: i64, dx: f64 = 1.0) -> NDArray: np.gradient along one axis with central differences inside and one-sided differences at the ends, `dx` as the spacing.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#gradient_axis"
   },
   {
@@ -21125,8 +21125,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "hamming(M: i64) -> NDArray: the length-M Hamming window.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#hamming"
   },
   {
@@ -21145,8 +21145,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "hann(M: i64) -> NDArray: the length-M Hann window.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#hann"
   },
   {
@@ -21165,8 +21165,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "hanning(M: i64) -> NDArray: the length-M Hann window (NumPy's `hanning` alias).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#hanning"
   },
   {
@@ -21193,8 +21193,8 @@
     3
    ],
    "returns": "(NDArray, NDArray)",
-   "summary": "",
-   "documented": false,
+   "summary": "histogram(a: NDArray, bins,\nrange: [f64]? = None) -> (NDArray, NDArray): np.histogram: the counts per bin and the bin edges; `bins` is an int (equal-width over the data's [min, max], or over `range`) or a [f64] of explicit edges.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#histogram"
   },
   {
@@ -21225,8 +21225,8 @@
     4
    ],
    "returns": "(NDArray, NDArray, NDArray)",
-   "summary": "",
-   "documented": false,
+   "summary": "histogram2d(x: NDArray, y: NDArray, bins,\nrange: [f64]? = None) -> (NDArray, NDArray, NDArray): np.histogram2d: (H, xedges, yedges), with `bins` one count for both axes or [nx, ny] and `range` given as [xmin, xmax, ymin, ymax].",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#histogram2d"
   },
   {
@@ -21257,8 +21257,8 @@
     4
    ],
    "returns": "(NDArray, NDArray, NDArray)",
-   "summary": "",
-   "documented": false,
+   "summary": "histogram2d_edges(x: NDArray, y: NDArray,\nxedges: [f64], yedges: [f64]) -> (NDArray, NDArray, NDArray): np.histogram2d with explicit edges: (H, xedges, yedges) with H shaped [nx][ny], H[i][j] counting the points whose x falls in bin i and y in bin j.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#histogram2d_edges"
   },
   {
@@ -21277,8 +21277,8 @@
     1
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "i0(x: f64) -> f64: the modified Bessel function of order zero at one point (np.i0).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#i0"
   },
   {
@@ -21297,8 +21297,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "i0_arr(a: NDArray) -> NDArray: np.i0 applied elementwise.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#i0_arr"
   },
   {
@@ -21325,8 +21325,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "interp(x: NDArray, xp: NDArray, fp: NDArray) -> NDArray: np.interp over an array, the same shape as `x`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#interp"
   },
   {
@@ -21353,8 +21353,8 @@
     3
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "interp_scalar(x: f64, xp: NDArray, fp: NDArray) -> f64: np.interp for one x: linear between the `xp` sample points with `fp` values, clamped to fp[0]/fp[-1] outside that range.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#interp_scalar"
   },
   {
@@ -21377,8 +21377,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "kaiser(M: i64, beta: f64) -> NDArray: the length-M Kaiser window with shape parameter `beta`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#kaiser"
   },
   {
@@ -21409,8 +21409,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "layernorm(x: NDArray, g: NDArray, b: NDArray, eps: f64 = 0.00001) -> NDArray: layer normalisation over the last axis with gain `g` and bias `b`, `eps` added inside the square root.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#layernorm"
   },
   {
@@ -21429,8 +21429,8 @@
     1
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "median(a: NDArray) -> f64: the median of the flattened array, the mean of the two middle values for an even count; panics on an empty array.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#median"
   },
   {
@@ -21453,8 +21453,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "median_axis(a: NDArray, axis: i64) -> NDArray: the median along `axis` (1-D or 2-D input).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#median_axis"
   },
   {
@@ -21477,8 +21477,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "meshgrid(x: NDArray, y: NDArray) -> [NDArray]: np.meshgrid with 'xy' indexing: the [X, Y] coordinate arrays.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#meshgrid"
   },
   {
@@ -21501,8 +21501,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "meshgrid_ij(x: NDArray, y: NDArray) -> [NDArray]: np.meshgrid with 'ij' indexing: the [X, Y] coordinate arrays.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#meshgrid_ij"
   },
   {
@@ -21525,8 +21525,8 @@
     2
    ],
    "returns": "[NDArray]",
-   "summary": "",
-   "documented": false,
+   "summary": "meshgrid_list(xs: [f64], ys: [f64]) -> [NDArray]: np.meshgrid from two plain f64 lists, 'xy' indexing.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#meshgrid_list"
   },
   {
@@ -21545,8 +21545,8 @@
     1
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "nanargmax(a: NDArray) -> i64: the flat index of the largest element, ignoring NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#nanargmax"
   },
   {
@@ -21565,8 +21565,8 @@
     1
    ],
    "returns": "i64",
-   "summary": "",
-   "documented": false,
+   "summary": "nanargmin(a: NDArray) -> i64: the flat index of the smallest element, ignoring NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#nanargmin"
   },
   {
@@ -21585,8 +21585,8 @@
     1
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "nanmedian(a: NDArray) -> f64: the median of the elements that are not NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#nanmedian"
   },
   {
@@ -21609,8 +21609,8 @@
     2
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "percentile(a: NDArray, q: f64) -> f64: the q-th percentile of the flattened array by numpy's linear interpolation, `q` in [0, 100].",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#percentile"
   },
   {
@@ -21637,8 +21637,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "percentile_axis(a: NDArray, q: f64, axis: i64) -> NDArray: the q-th percentile along `axis` (1-D or 2-D input), with the reduced axis dropped from the result shape.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#percentile_axis"
   },
   {
@@ -21665,8 +21665,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "percentile_axis_list(a: NDArray, q: [f64], axis: i64) -> NDArray: the percentiles along `axis` for each q in the list, `q` becoming the leading axis of the result.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#percentile_axis_list"
   },
   {
@@ -21689,8 +21689,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "percentile_list(a: NDArray, q: [f64]) -> NDArray: the percentiles of the flattened array for each q in the list, shaped [len(q)].",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#percentile_list"
   },
   {
@@ -21713,8 +21713,8 @@
     2
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "quantile(a: NDArray, q: f64) -> f64: the q-th quantile of the flattened array (linear interpolation), `q` in [0, 1] — percentile(q * 100).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#quantile"
   },
   {
@@ -21741,8 +21741,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "quantile_axis(a: NDArray, q: f64, axis: i64) -> NDArray: the q-th quantile along `axis`, with the reduced axis dropped.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#quantile_axis"
   },
   {
@@ -21765,8 +21765,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "quantile_list(a: NDArray, q: [f64]) -> NDArray: the quantiles of the flattened array for each q in [0, 1], shaped [len(q)].",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#quantile_list"
   },
   {
@@ -21793,8 +21793,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "searchsorted(a: NDArray, v: [f64], side: str = \"left\") -> NDArray: np.searchsorted: for each value in `v`, the index in the sorted `a` where it would be inserted, `side` choosing left or right of a run of equal values.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#searchsorted"
   },
   {
@@ -21817,8 +21817,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "softmax(a: NDArray, axis: i64 = -1) -> NDArray: a numerically stable softmax along `axis` (the axis max is subtracted before exp).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#softmax"
   },
   {
@@ -21841,8 +21841,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "sort(a: NDArray, axis: i64 = -1) -> NDArray: `a` sorted along `axis` (the values only; argsort gives the indices).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#sort"
   },
   {
@@ -21869,8 +21869,8 @@
     3
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "trapezoid(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64: np.trapezoid, the NumPy 2 name for the same trapezoidal integral as `trapz`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#trapezoid"
   },
   {
@@ -21901,8 +21901,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "trapezoid_axis(y: NDArray, axis: i64 = -1,\nx: NDArray? = None, dx: f64 = 1.0) -> NDArray: np.trapezoid along `axis`, the NumPy 2 name for `trapz_axis`.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#trapezoid_axis"
   },
   {
@@ -21929,8 +21929,8 @@
     3
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "trapz(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64: the trapezoidal integral of the 1-D `y` over the sample points in `x`, or over uniform spacing `dx` when `x` is omitted.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#trapz"
   },
   {
@@ -21961,8 +21961,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "trapz_axis(y: NDArray, axis: i64 = -1,\nx: NDArray? = None, dx: f64 = 1.0) -> NDArray: the trapezoidal integral along `axis` (1-D or 2-D input), with `x` an optional 1-D array of sample points along that axis.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#trapz_axis"
   },
   {
@@ -21989,8 +21989,8 @@
     3
    ],
    "returns": "(NDArray, NDArray)",
-   "summary": "",
-   "documented": false,
+   "summary": "tril_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray): np.tril_indices: the (rows, cols) index arrays of the lower triangle, `k` diagonals below the main one, over an n-by-m grid.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#tril_indices"
   },
   {
@@ -22017,8 +22017,8 @@
     3
    ],
    "returns": "(NDArray, NDArray)",
-   "summary": "",
-   "documented": false,
+   "summary": "triu_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray): np.triu_indices: the (rows, cols) index arrays of the upper triangle, `k` diagonals above the main one, over an n-by-m grid.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#triu_indices"
   },
   {
@@ -22037,8 +22037,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "unique(a: NDArray) -> NDArray: the distinct values in ascending order.",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#unique"
   },
   {
@@ -22069,8 +22069,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "unwrap(p: NDArray, discont: f64 = 0.0,\nperiod: f64 = 6.283185307179586, axis: i64 = -1) -> NDArray: np.unwrap: remove the phase jumps larger than `discont` along `axis` (a `discont` below period/2 behaves like period/2, the NumPy rule).",
+   "documented": true,
    "anchor": "stdlib/std/math/statslib.astra#unwrap"
   },
   {
@@ -22089,8 +22089,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn absolute(a: NDArray) -> NDArray: elementwise |a|, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#absolute"
   },
   {
@@ -22113,8 +22113,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn add(a: NDArray, b: NDArray) -> NDArray: elementwise a + b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#add"
   },
   {
@@ -22137,8 +22137,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn add_scalar(a: NDArray, s: f64) -> NDArray: elementwise a + s, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#add_scalar"
   },
   {
@@ -22157,8 +22157,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arccos(a: NDArray) -> NDArray: elementwise the arccosine; |a| > 1 gives NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arccos"
   },
   {
@@ -22177,8 +22177,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arccosh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic cosine; a < 1 gives NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arccosh"
   },
   {
@@ -22197,8 +22197,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arcsin(a: NDArray) -> NDArray: elementwise the arcsine; |a| > 1 gives NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arcsin"
   },
   {
@@ -22217,8 +22217,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arcsinh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic sine, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arcsinh"
   },
   {
@@ -22237,8 +22237,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arctan(a: NDArray) -> NDArray: elementwise the arctangent, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arctan"
   },
   {
@@ -22261,8 +22261,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arctan2(y: NDArray, x: NDArray) -> NDArray: elementwise the arctangent of y/x using both signs to pick the quadrant, with NumPy broadcasting; shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arctan2"
   },
   {
@@ -22285,8 +22285,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arctan2_scalar(y: NDArray, x: f64) -> NDArray: elementwise arctan2(y, x) with a scalar x, the same shape as `y`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arctan2_scalar"
   },
   {
@@ -22305,8 +22305,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn arctanh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic tangent; |a| > 1 gives NaN and |a| == 1 ±inf, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#arctanh"
   },
   {
@@ -22325,8 +22325,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn ceil(a: NDArray) -> NDArray: elementwise the smallest integer >= a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#ceil"
   },
   {
@@ -22353,8 +22353,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn clip(a: NDArray, lo: f64, hi: f64) -> NDArray: elementwise clamp to the scalar range [lo, hi]; a NaN element stays NaN (comparisons are false), and a shape mismatch is impossible because the bounds are scalars.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#clip"
   },
   {
@@ -22381,8 +22381,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn clip_arr(a: NDArray, lo: NDArray, hi: NDArray) -> NDArray: elementwise clamp between the array bounds `lo` and `hi`, broadcast against `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#clip_arr"
   },
   {
@@ -22405,8 +22405,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn clip_max(a: NDArray, hi: f64) -> NDArray: elementwise min(a, hi): a one-sided clamp from above.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#clip_max"
   },
   {
@@ -22429,8 +22429,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn clip_min(a: NDArray, lo: f64) -> NDArray: elementwise max(a, lo): a one-sided clamp from below.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#clip_min"
   },
   {
@@ -22453,8 +22453,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn copysign(a: NDArray, b: NDArray) -> NDArray: elementwise |a| with the sign of b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#copysign"
   },
   {
@@ -22477,8 +22477,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn copysign_scalar(a: NDArray, s: f64) -> NDArray: elementwise |a| with the sign of s, the same shape as `a`. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#copysign_scalar"
   },
   {
@@ -22497,8 +22497,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn cos(a: NDArray) -> NDArray: elementwise cos(a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#cos"
   },
   {
@@ -22517,8 +22517,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn cosh(a: NDArray) -> NDArray: elementwise the hyperbolic cosine, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#cosh"
   },
   {
@@ -22537,8 +22537,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn deg2rad(a: NDArray) -> NDArray: elementwise degrees to radians (a * pi / 180), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#deg2rad"
   },
   {
@@ -22561,8 +22561,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn divide(a: NDArray, b: NDArray) -> NDArray: elementwise a / b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Division by zero yields ±inf or NaN per IEEE and never panics.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#divide"
   },
   {
@@ -22585,8 +22585,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise a / s, the same shape as `a`. Division by zero yields ±inf or NaN per IEEE and never panics.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#divide_scalar"
   },
   {
@@ -22605,8 +22605,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn exp(a: NDArray) -> NDArray: elementwise e ** a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#exp"
   },
   {
@@ -22625,8 +22625,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn exp2(a: NDArray) -> NDArray: elementwise 2 ** a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#exp2"
   },
   {
@@ -22645,8 +22645,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn expm1(a: NDArray) -> NDArray: elementwise e ** a - 1, with a series for |a| < 0.001 so small values keep their precision, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#expm1"
   },
   {
@@ -22665,8 +22665,8 @@
     1
    ],
    "returns": "any",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fabs(x: any) -> NDArray: np.fabs: |x| for a real value. Dispatch is dual — an NDArray goes through `absolute`, an f64 comes back as f64 — because this module's own scalar helpers call the prelude `fabs`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fabs"
   },
   {
@@ -22685,8 +22685,8 @@
     1
    ],
    "returns": "f64",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fabs_scalar(x: f64) -> NDArray: |x| for a single f64 (the scalar form `fabs` routes to).",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fabs_scalar"
   },
   {
@@ -22705,8 +22705,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fix(a: NDArray) -> NDArray: elementwise a rounded toward zero (np.fix, the same operation as `trunc`), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fix"
   },
   {
@@ -22729,8 +22729,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn float_power(a: NDArray, b: NDArray) -> NDArray: elementwise a ** b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here).",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#float_power"
   },
   {
@@ -22753,8 +22753,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn float_power_scalar(a: NDArray, s: f64) -> NDArray: elementwise a ** s, the same shape as `a`. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here).",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#float_power_scalar"
   },
   {
@@ -22773,8 +22773,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn floor(a: NDArray) -> NDArray: elementwise the largest integer <= a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#floor"
   },
   {
@@ -22797,8 +22797,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn floor_divide(a: NDArray, b: NDArray) -> NDArray: elementwise floor(a / b) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields ±inf or NaN per IEEE, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#floor_divide"
   },
   {
@@ -22821,8 +22821,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn floor_divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise floor(a / s), the same shape as `a`. A zero divisor yields ±inf or NaN per IEEE, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#floor_divide_scalar"
   },
   {
@@ -22845,8 +22845,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmax(a: NDArray, b: NDArray) -> NDArray: elementwise max(a, b) where NaN is ignored when the other operand is a number (NumPy's `fmax`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmax"
   },
   {
@@ -22869,8 +22869,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmax_scalar(a: NDArray, s: f64) -> NDArray: elementwise max(a, s), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmax_scalar"
   },
   {
@@ -22893,8 +22893,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmin(a: NDArray, b: NDArray) -> NDArray: elementwise min(a, b) where NaN is ignored when the other operand is a number (NumPy's `fmin`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmin"
   },
   {
@@ -22917,8 +22917,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmin_scalar(a: NDArray, s: f64) -> NDArray: elementwise min(a, s), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmin_scalar"
   },
   {
@@ -22941,8 +22941,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmod(a: NDArray, b: NDArray) -> NDArray: elementwise C fmod, i.e. a - trunc(a / b) * b (the sign follows the dividend) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmod"
   },
   {
@@ -22965,8 +22965,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn fmod_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - trunc(a / s) * s, the same shape as `a`. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#fmod_scalar"
   },
   {
@@ -22989,8 +22989,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn hypot(a: NDArray, b: NDArray) -> NDArray: elementwise sqrt(a^2 + b^2) computed without intermediate overflow across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#hypot"
   },
   {
@@ -23013,8 +23013,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn hypot_scalar(a: NDArray, s: f64) -> NDArray: elementwise sqrt(a^2 + s^2), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#hypot_scalar"
   },
   {
@@ -23033,8 +23033,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn isfinite(a: NDArray) -> NDArray: 1.0 where an element is finite and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#isfinite"
   },
   {
@@ -23053,8 +23053,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn isinf(a: NDArray) -> NDArray: 1.0 where an element is ±inf and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#isinf"
   },
   {
@@ -23073,8 +23073,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn isnan(a: NDArray) -> NDArray: 1.0 where an element is NaN and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#isnan"
   },
   {
@@ -23093,8 +23093,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn log(a: NDArray) -> NDArray: elementwise the natural log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#log"
   },
   {
@@ -23113,8 +23113,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn log10(a: NDArray) -> NDArray: elementwise the base-10 log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#log10"
   },
   {
@@ -23133,8 +23133,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn log1p(a: NDArray) -> NDArray: elementwise log(1 + a), with a series for |a| < 0.001, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#log1p"
   },
   {
@@ -23153,8 +23153,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn log2(a: NDArray) -> NDArray: elementwise the base-2 log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#log2"
   },
   {
@@ -23177,8 +23177,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn maximum(a: NDArray, b: NDArray) -> NDArray: elementwise max(a, b), propagating NaN (NumPy's `maximum`, not `fmax`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#maximum"
   },
   {
@@ -23201,8 +23201,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn maximum_scalar(a: NDArray, s: f64) -> NDArray: elementwise max(a, s), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#maximum_scalar"
   },
   {
@@ -23225,8 +23225,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn minimum(a: NDArray, b: NDArray) -> NDArray: elementwise min(a, b), propagating NaN (NumPy's `minimum`, not `fmin`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#minimum"
   },
   {
@@ -23249,8 +23249,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn minimum_scalar(a: NDArray, s: f64) -> NDArray: elementwise min(a, s), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#minimum_scalar"
   },
   {
@@ -23273,8 +23273,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn mod(a: NDArray, b: NDArray) -> NDArray: elementwise NumPy's remainder (the sign follows the divisor), the same function as `remainder` across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#mod"
   },
   {
@@ -23297,8 +23297,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn mod_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - floor(a / s) * s, the same shape as `a`. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#mod_scalar"
   },
   {
@@ -23321,8 +23321,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn multiply(a: NDArray, b: NDArray) -> NDArray: elementwise a * b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#multiply"
   },
   {
@@ -23345,8 +23345,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn multiply_scalar(a: NDArray, s: f64) -> NDArray: elementwise a * s, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#multiply_scalar"
   },
   {
@@ -23365,8 +23365,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn nan_to_num(a: NDArray) -> NDArray: the NumPy defaults: NaN becomes 0.0, +inf becomes DBL_MAX and -inf -DBL_MAX.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#nan_to_num"
   },
   {
@@ -23397,8 +23397,8 @@
     4
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn nan_to_num_full(a: NDArray, nanv: f64, posinf: f64, neginf: f64) -> NDArray: np.nan_to_num with explicit replacements for NaN, +inf and -inf.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#nan_to_num_full"
   },
   {
@@ -23417,8 +23417,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn negative(a: NDArray) -> NDArray: elementwise -a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#negative"
   },
   {
@@ -23437,8 +23437,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn positive(a: NDArray) -> NDArray: elementwise +a (a copy, values unchanged), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#positive"
   },
   {
@@ -23461,8 +23461,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn power(a: NDArray, b: NDArray) -> NDArray: elementwise a ** b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#power"
   },
   {
@@ -23485,8 +23485,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn power_scalar(a: NDArray, s: f64) -> NDArray: elementwise a ** s, the same shape as `a`. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#power_scalar"
   },
   {
@@ -23505,8 +23505,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rad2deg(a: NDArray) -> NDArray: elementwise radians to degrees (a * 180 / pi), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rad2deg"
   },
   {
@@ -23529,8 +23529,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn radd_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s + a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#radd_scalar"
   },
   {
@@ -23553,8 +23553,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rarctan2_scalar(y: f64, x: NDArray) -> NDArray: the reflected form: elementwise arctan2(y, x) with a scalar y, the same shape as `x`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rarctan2_scalar"
   },
   {
@@ -23577,8 +23577,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rcopysign_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise |s| with the sign of a, the same shape as `a`. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rcopysign_scalar"
   },
   {
@@ -23601,8 +23601,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rdivide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s / a, the same shape as `a`. Division by zero yields ±inf or NaN per IEEE and never panics.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rdivide_scalar"
   },
   {
@@ -23621,8 +23621,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn reciprocal(a: NDArray) -> NDArray: elementwise 1 / a; a zero element gives ±inf and never panics, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#reciprocal"
   },
   {
@@ -23645,8 +23645,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn remainder(a: NDArray, b: NDArray) -> NDArray: elementwise NumPy's remainder, i.e. a - floor(a / b) * b (the sign follows the divisor) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#remainder"
   },
   {
@@ -23669,8 +23669,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn remainder_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - floor(a / s) * s, the same shape as `a`. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#remainder_scalar"
   },
   {
@@ -23693,8 +23693,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rfloat_power_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s ** a, the same shape as `a`. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here).",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rfloat_power_scalar"
   },
   {
@@ -23717,8 +23717,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rfloor_divide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise floor(s / a), the same shape as `a`. A zero divisor yields ±inf or NaN per IEEE, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rfloor_divide_scalar"
   },
   {
@@ -23741,8 +23741,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rfmax_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise max(s, a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rfmax_scalar"
   },
   {
@@ -23765,8 +23765,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rfmin_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise min(s, a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rfmin_scalar"
   },
   {
@@ -23789,8 +23789,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rfmod_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - trunc(s / a) * a, the same shape as `a`. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rfmod_scalar"
   },
   {
@@ -23813,8 +23813,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rhypot_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise sqrt(s^2 + a^2), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rhypot_scalar"
   },
   {
@@ -23833,8 +23833,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rint(a: NDArray) -> NDArray: elementwise a rounded to the nearest integer, half to even (np.rint), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rint"
   },
   {
@@ -23857,8 +23857,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rmaximum_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise max(s, a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rmaximum_scalar"
   },
   {
@@ -23881,8 +23881,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rminimum_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise min(s, a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rminimum_scalar"
   },
   {
@@ -23905,8 +23905,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rmod_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - floor(s / a) * a, the same shape as `a`. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rmod_scalar"
   },
   {
@@ -23929,8 +23929,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rmultiply_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s * a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rmultiply_scalar"
   },
   {
@@ -23949,8 +23949,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn round(a: NDArray) -> NDArray: elementwise a rounded half to even, which is what np.round does for the integer decimals this f64 dtype supports, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#round"
   },
   {
@@ -23973,8 +23973,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rpower_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s ** a, the same shape as `a`. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rpower_scalar"
   },
   {
@@ -23997,8 +23997,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rremainder_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - floor(s / a) * a, the same shape as `a`. A zero divisor yields NaN, never a panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rremainder_scalar"
   },
   {
@@ -24021,8 +24021,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rsubtract_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rsubtract_scalar"
   },
   {
@@ -24045,8 +24045,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn rtrue_divide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s / a, the same shape as `a`. This is the same function as `divide`: A's only division is the f64 one.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#rtrue_divide_scalar"
   },
   {
@@ -24065,8 +24065,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn sign(a: NDArray) -> NDArray: elementwise -1.0, 0.0 or 1.0 per element (NaN maps to NaN), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#sign"
   },
   {
@@ -24085,8 +24085,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn signbit(a: NDArray) -> NDArray: 1.0 where an element's sign bit is set (including -0.0) and 0.0 elsewhere, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#signbit"
   },
   {
@@ -24105,8 +24105,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn sin(a: NDArray) -> NDArray: elementwise sin(a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#sin"
   },
   {
@@ -24125,8 +24125,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn sinc(a: NDArray) -> NDArray: elementwise sin(pi a) / (pi a), the normalised sinc, 1.0 at a == 0, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#sinc"
   },
   {
@@ -24145,8 +24145,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn sinh(a: NDArray) -> NDArray: elementwise the hyperbolic sine, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#sinh"
   },
   {
@@ -24165,8 +24165,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn sqrt(a: NDArray) -> NDArray: elementwise sqrt(a); a negative element gives NaN and never panics, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#sqrt"
   },
   {
@@ -24185,8 +24185,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn square(a: NDArray) -> NDArray: elementwise a * a, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#square"
   },
   {
@@ -24209,8 +24209,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn subtract(a: NDArray, b: NDArray) -> NDArray: elementwise a - b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#subtract"
   },
   {
@@ -24233,8 +24233,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn subtract_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - s, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#subtract_scalar"
   },
   {
@@ -24253,8 +24253,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn tan(a: NDArray) -> NDArray: elementwise tan(a), the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#tan"
   },
   {
@@ -24273,8 +24273,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn tanh(a: NDArray) -> NDArray: elementwise the hyperbolic tangent, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#tanh"
   },
   {
@@ -24297,8 +24297,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn true_divide(a: NDArray, b: NDArray) -> NDArray: elementwise a / b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. This is the same function as `divide`: A's only division is the f64 one.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#true_divide"
   },
   {
@@ -24321,8 +24321,8 @@
     2
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn true_divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise a / s, the same shape as `a`. This is the same function as `divide`: A's only division is the f64 one.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#true_divide_scalar"
   },
   {
@@ -24341,8 +24341,8 @@
     1
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn trunc(a: NDArray) -> NDArray: elementwise a rounded toward zero, the same shape as `a`.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#trunc"
   },
   {
@@ -24369,8 +24369,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn where_(cond: NDArray, x: NDArray, y: NDArray) -> NDArray: np.where over three arrays: the element of `x` where `cond` is non-zero and of `y` elsewhere, all three NumPy-broadcast; named with a trailing underscore because `where` is an A keyword.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#where_"
   },
   {
@@ -24397,8 +24397,8 @@
     3
    ],
    "returns": "NDArray",
-   "summary": "",
-   "documented": false,
+   "summary": "fn where_scalar(cond: NDArray, xs: f64, ys: f64) -> NDArray: np.where with two scalar branches, broadcast to `cond`'s shape.",
+   "documented": true,
    "anchor": "stdlib/std/math/ufuncs.astra#where_scalar"
   },
   {
@@ -24425,8 +24425,8 @@
     3
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "attention_scores(query, keys, scale=-1.0) -> [float]: softmax over `keys` of scale * dot(query, key), with `scale` defaulting to 1/sqrt(len(query)); `query` and every key must be at least as long as the shorter of the two, unread positions are ignored.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#attention_scores"
   },
   {
@@ -24461,8 +24461,8 @@
     5
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "conv1d(x, w, bias=0.0, stride=1, pad=0) -> [float]: 1-D convolution with zero padding; the output length is (len(x) + 2*pad - len(w)) // stride + 1, clamped to `[]` when the window does not fit.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#conv1d"
   },
   {
@@ -24485,8 +24485,8 @@
     2
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "elu(xs, alpha=1.0) -> [float]: elementwise ELU, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#elu"
   },
   {
@@ -24509,8 +24509,8 @@
     2
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "elu_scalar(x, alpha=1.0) -> float: `x` when x >= 0, `alpha*(exp(x)-1)` otherwise.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#elu_scalar"
   },
   {
@@ -24529,8 +24529,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu(xs) -> [float]: elementwise GELU (tanh form), same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#gelu"
   },
   {
@@ -24549,8 +24549,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu_erf(xs) -> [float]: elementwise GELU, exact erf form.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#gelu_erf"
   },
   {
@@ -24569,8 +24569,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu_erf_scalar(x) -> float: GELU with the exact erf form; use it when the last ulp matters.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#gelu_erf_scalar"
   },
   {
@@ -24589,8 +24589,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "gelu_scalar(x) -> float: GELU tanh approximation 0.5x(1+tanh(sqrt(2/pi)(x+0.044715x^3))).",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#gelu_scalar"
   },
   {
@@ -24609,8 +24609,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "hardtanh(xs) -> [float]: elementwise clamp to [-1, 1].",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#hardtanh"
   },
   {
@@ -24629,8 +24629,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "hardtanh_scalar(x) -> float: `x` clamped to [-1, 1].",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#hardtanh_scalar"
   },
   {
@@ -24661,8 +24661,8 @@
     4
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "layer_norm(xs, eps=1e-5, gamma=[], beta=[]) -> [float]: mean/variance normalisation; `gamma` and `beta` are applied only when their length equals len(xs), so a wrong-length vector is ignored rather than rejected.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#layer_norm"
   },
   {
@@ -24685,8 +24685,8 @@
     2
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "leaky_relu(xs, alpha=0.01) -> [float]: elementwise leaky ReLU, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#leaky_relu"
   },
   {
@@ -24709,8 +24709,8 @@
     2
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "leaky_relu_scalar(x, alpha=0.01) -> float: `x` when x >= 0, `alpha * x` otherwise.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#leaky_relu_scalar"
   },
   {
@@ -24737,8 +24737,8 @@
     3
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "linear(w, x, b=[]) -> [float]: y = W x + b with `w` row-major [out][in], `x` [in], `b` [out] or []. A row shorter than len(x) contributes only its own terms and `b` is added only when len(b) == out, so ragged weights are tolerated rather than rejected.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#linear"
   },
   {
@@ -24757,8 +24757,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "log_softmax(xs) -> [float]: log(softmax(xs)) via logsumexp, stable for large logits; `[]` for an empty vector.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#log_softmax"
   },
   {
@@ -24781,8 +24781,8 @@
     2
    ],
    "returns": "[[float]]",
-   "summary": "",
-   "documented": false,
+   "summary": "matmul(a, b) -> [[float]]: dense [m][k] @ [k][n] -> [m][n] over nested lists (`k` is len(a[0]), `n` is len(b[0])); `[]` for an empty `a`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#matmul"
   },
   {
@@ -24801,8 +24801,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "mish(xs) -> [float]: elementwise mish, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#mish"
   },
   {
@@ -24821,8 +24821,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "mish_scalar(x) -> float: x * tanh(softplus(x)), computed without overflow.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#mish_scalar"
   },
   {
@@ -24841,8 +24841,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "relu(xs) -> [float]: elementwise max(x, 0.0), same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#relu"
   },
   {
@@ -24861,8 +24861,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "relu6(xs) -> [float]: elementwise clamp to [0, 6].",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#relu6"
   },
   {
@@ -24881,8 +24881,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "relu6_scalar(x) -> float: `x` clamped to [0, 6].",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#relu6_scalar"
   },
   {
@@ -24901,8 +24901,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "relu_scalar(x) -> float: max(x, 0.0).",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#relu_scalar"
   },
   {
@@ -24929,8 +24929,8 @@
     3
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "rms_norm(xs, eps=1e-5, gamma=[]) -> [float]: xs / sqrt(mean(xs^2) + eps), scaled by `gamma` when len(gamma) == len(xs).",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#rms_norm"
   },
   {
@@ -24949,8 +24949,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "sigmoid(xs) -> [float]: elementwise sigmoid, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#sigmoid"
   },
   {
@@ -24969,8 +24969,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "sigmoid_scalar(x) -> float: 1/(1+exp(-x)), evaluated branchwise so a large |x| cannot overflow.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#sigmoid_scalar"
   },
   {
@@ -24989,8 +24989,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "silu(xs) -> [float]: elementwise SiLU, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#silu"
   },
   {
@@ -25009,8 +25009,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "silu_scalar(x) -> float: x * sigmoid(x) (SiLU, swish with beta = 1).",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#silu_scalar"
   },
   {
@@ -25029,8 +25029,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "softmax(xs) -> [float]: numerically stable softmax (the max is subtracted before exp), same length as `xs`; `[]` for an empty vector.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#softmax"
   },
   {
@@ -25053,8 +25053,8 @@
     2
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "softmax_t(xs, temperature=1.0) -> [float]: softmax of `xs / temperature` (a smaller temperature sharpens); a temperature of 0 is read as 1e-9 so the result is still normalised.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#softmax_t"
   },
   {
@@ -25073,8 +25073,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "softplus(xs) -> [float]: elementwise softplus, same length as `xs`.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#softplus"
   },
   {
@@ -25093,8 +25093,8 @@
     1
    ],
    "returns": "float",
-   "summary": "",
-   "documented": false,
+   "summary": "softplus_scalar(x) -> float: log(1+exp(x)) without overflow for |x| > 20.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#softplus_scalar"
   },
   {
@@ -25113,8 +25113,8 @@
     1
    ],
    "returns": "[float]",
-   "summary": "",
-   "documented": false,
+   "summary": "swish(xs) -> [float]: alias of `silu` (beta = 1), elementwise.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#swish"
   },
   {
@@ -25133,8 +25133,8 @@
     1
    ],
    "returns": "[[float]]",
-   "summary": "",
-   "documented": false,
+   "summary": "transpose(a) -> [[float]]: [m][n] -> [n][m], taking n from len(a[0]), so a ragged matrix transposes to the first row's width.",
+   "documented": true,
    "anchor": "stdlib/std/nn.astra#transpose"
   },
   {
@@ -26639,8 +26639,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "Environ: mapping-style facade over the environment — get/set/unset/contains/all/keys/values/items/copy. The module-level `os.environ` is one instance.",
+   "documented": true,
    "anchor": "stdlib/std/os/environment.astra#Environ"
   },
   {
@@ -26698,8 +26698,8 @@
     2
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getenv(key, default=None) -> str|None: the variable's value, or `default` when the key is unset. A variable set to the empty string returns \"\", not `default`.",
+   "documented": true,
    "anchor": "stdlib/std/os/environment.astra#getenv"
   },
   {
@@ -27057,8 +27057,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "PathNamespace: the `os.path` namespace object (join/join2/split/dirname/basename/splitext/splitdrive/normpath/abspath/expanduser plus the constants sep, curdir, pardir, extsep, pathsep, devnull); the methods forward to std:path.",
+   "documented": true,
    "anchor": "stdlib/std/os/pathns.astra#PathNamespace"
   },
   {
@@ -27167,8 +27167,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getegid() -> i64: effective group id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getegid"
   },
   {
@@ -27182,8 +27182,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "geteuid() -> i64: effective user id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#geteuid"
   },
   {
@@ -27197,8 +27197,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getgid() -> i64: real group id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getgid"
   },
   {
@@ -27242,8 +27242,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getlogin() -> str: the login name, falling back to $USER then $LOGNAME (and USERNAME on Windows); \"\" when none is available.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getlogin"
   },
   {
@@ -27272,8 +27272,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getpid() -> i64: this process's id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getpid"
   },
   {
@@ -27287,8 +27287,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getppid() -> i64: the parent process's id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getppid"
   },
   {
@@ -27302,8 +27302,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "getuid() -> i64: real user id.",
+   "documented": true,
    "anchor": "stdlib/std/os/process.astra#getuid"
   },
   {
@@ -28064,8 +28064,8 @@
     0
    ],
    "returns": null,
-   "summary": "",
-   "documented": false,
+   "summary": "TerminalSize: the (columns, lines) pair returned by get_terminal_size().",
+   "documented": true,
    "anchor": "stdlib/std/os/termsize.astra#TerminalSize"
   },
   {
