@@ -1,0 +1,99 @@
+# The A-level shapes the map-read routes were judged on: a plain `m[k]` loop
+# against the cheapest ways to consume a batched read that returns a list.
+#
+# Route C (`m.get_many(keys)` -> a list of the values) was prototyped and
+# dropped on these numbers. Producing the list cannot pay for itself from A:
+# `m.values()` + `for` is the *floor* for any API that hands back a list of
+# values (it copies, it never hashes), and it already loses to the plain loop,
+# so a shape that has to hash each key loses by more. The measurements that
+# settled it are in docs/dict-read-floor.md.
+#
+# The absolute numbers are load-relative on a shared machine (a load-24 box
+# inflated every shape by ~2x in one session); what holds in every run is the
+# order — the `m[k]` loop is the cheapest shape, and any shape that hands back
+# a list of the values costs more than the reads it saves.
+#
+# Run: ./build/a run benchmarks/collections/dict_batch_shapes.astra
+import std:time
+
+N = 1024
+ROUNDS = 8000
+
+fn build_map():
+    m = {0: 1}
+    j = 1
+    while j < N + 1:
+        m[j] = j + 1
+        j = j + 1
+    return m
+
+fn report(label, st, n_gets):
+    ms = time.now() - st
+    print(label, ms * 1000000.0 / n_gets, "ns/get")
+
+entry main():
+    m = build_map()
+    vals = list(range(0, N))
+    n_gets = ROUNDS * N
+    s = 0
+
+    # two passes: the first warms the map and the code, the second is reported
+    for rep in range(0, 2):
+        st = time.now()
+        s = 0
+        r = 0
+        while r < ROUNDS:
+            j = 0
+            while j < N:
+                s = s + m[j]
+                j = j + 1
+            r = r + 1
+        if rep == 1:
+            report("m[k] loop            ", st, n_gets)
+
+        st = time.now()
+        s = 0
+        r = 0
+        while r < ROUNDS:
+            for v in m.values():
+                s = s + v
+            r = r + 1
+        if rep == 1:
+            report("m.values() + for     ", st, n_gets)
+
+        st = time.now()
+        s = 0
+        r = 0
+        while r < ROUNDS:
+            vs = m.values()
+            i = 0
+            while i < N:
+                s = s + vs[i]
+                i = i + 1
+            r = r + 1
+        if rep == 1:
+            report("m.values() + vs[i]   ", st, n_gets)
+
+        st = time.now()
+        s = 0
+        r = 0
+        while r < ROUNDS:
+            i = 0
+            while i < N:
+                s = s + vals[i]
+                i = i + 1
+            r = r + 1
+        if rep == 1:
+            report("prebuilt list vs[i]  ", st, n_gets)
+
+        st = time.now()
+        s = 0
+        r = 0
+        while r < ROUNDS:
+            s = s + sum(m.values())
+            r = r + 1
+        if rep == 1:
+            report("sum(m.values())      ", st, n_gets)
+
+    if s == 42:
+        print("unreachable")
