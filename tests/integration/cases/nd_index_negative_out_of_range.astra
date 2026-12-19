@@ -1,0 +1,3 @@
+from "std/math/ndarray.astra" import NDArray
+x = NDArray([1.0, 2.0], [2])
+print(x[-3])
