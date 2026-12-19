@@ -170,6 +170,12 @@ struct FnDecl : Stmt {
   std::vector<StmtPtr> body;
   int moduleId = -1;  // module owning the function, filled in by Sema
   bool isEntry = false;  // `entry name():` — program entry point
+  // `extern fn name(params) -> T = "c_symbol"`: declares a C function with a
+  // flat scalar ABI instead of defining an A one. No body; calls lower to a
+  // direct llvm.call with unboxed arguments. `externName` is the C symbol and
+  // defaults to the A name.
+  bool isExtern = false;
+  std::string externName;
   // Mojo-style inlining control. Contextual keyword before `fn`:
   //   always_inline fn ...   -> LLVM `alwaysinline`
   //   noinline fn ...        -> LLVM `noinline`

@@ -28,6 +28,34 @@ fn greet(name: String) -> String:
   `fn same(a: Point, b: Point) -> bool where Equatable:`.
 - Lambdas: `double = fn(n) => n * 2`; `(fn(x, y) => x + y)(20, 22)`.
 
+### C functions (`extern fn`)
+
+An `extern fn` declares a C function and calls it directly; there is no body.
+
+```python
+extern fn cabi_add(a: int, b: int) -> int = "cabi_add"
+extern fn cabi_scale(x: float) -> float = "cabi_scale"
+extern fn cabi_bump(by: int) -> void = "cabi_bump"
+```
+
+- The optional `= "symbol"` clause names the C symbol; without it the A name
+  is used.
+- Only a **flat scalar** signature is supported: `int`/`i64` (→ C `i64`),
+  `float`/`f64` (→ C `double`), `bool` (→ C `i1`/`_Bool`), and `void` as the
+  return type. Strings, lists, structs, function values, generics, default
+  arguments, and variadics are rejected at `a check` time with guidance —
+  they need the pointer type, which is designed but not implemented.
+- No pointer ever crosses the boundary, so the call cannot expose or pin A
+  memory: a value handed to C is unboxed, and the result is boxed back
+  (`int`, `float`, `bool`, or `None` for `void`).
+- A `void` call evaluates to `None`, and an extern call is an ordinary
+  expression — it composes with A control flow and locals.
+- The object file has to be linked into the program; `a build` links only
+  the A runtime, so a C companion is added by folding its object into the
+  runtime archive (see `tests/integration/c_abi/run_cabi_test.sh`).
+
+Design and planned pointer/ownership rules: [docs/c-abi-design.md](../../c-abi-design.md).
+
 ## Classes
 
 ```python

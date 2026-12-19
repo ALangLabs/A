@@ -1,0 +1,39 @@
+# `extern fn` (C ABI, scalar step 1)
+
+# Calls a real C function compiled alongside this file (companion.c). Each
+# declaration lowers to a plain llvm.func with a flat scalar ABI: int is i64,
+# float is f64, bool is i1, and no pointer crosses the boundary, so nothing A
+# owns can be observed or collected by C.
+extern fn cabi_add(a: int, b: int) -> int = "cabi_add"
+extern fn cabi_scale_int(x: int, factor: int) -> int = "cabi_scale_int"
+extern fn cabi_scale(x: float) -> float = "cabi_scale"
+extern fn cabi_mix(x: int, y: float) -> float = "cabi_mix"
+extern fn cabi_is_positive(x: int) -> bool = "cabi_is_positive"
+extern fn cabi_bump(by: int) -> void = "cabi_bump"
+extern fn cabi_read_bumps() -> int = "cabi_read_bumps"
+
+print(cabi_add(2, 3))
+print(cabi_scale_int(7, 6))
+print(cabi_scale(4.0))
+print(cabi_mix(3, 0.5))
+print(cabi_is_positive(9))
+print(cabi_is_positive(-9))
+
+# A void extern mutates C state; the next call reads it back.
+cabi_bump(5)
+cabi_bump(37)
+print(cabi_read_bumps())
+
+# Extern calls compose with A control flow and locals.
+total = 0
+i = 0
+while i < 4:
+    total = cabi_add(total, cabi_scale_int(i, 10))
+    i = i + 1
+print(total)
+
+# A C bool feeds an A condition.
+if cabi_is_positive(cabi_add(-2, 3)):
+    print("positive")
+else:
+    print("not positive")

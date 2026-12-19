@@ -123,7 +123,8 @@ std::string typeParamsText(const std::vector<std::string>& typeParams) {
 }
 
 std::string signatureText(const FnDecl& decl, const ExprTextFn& expr) {
-  std::string text = "fn " + decl.name + typeParamsText(decl.typeParams);
+  std::string text = (decl.isExtern ? "extern fn " : "fn ") + decl.name +
+                     typeParamsText(decl.typeParams);
   text += "(";
   bool first = true;
   for (const ComptimeParam& param : decl.comptimeParams) {
@@ -145,6 +146,9 @@ std::string signatureText(const FnDecl& decl, const ExprTextFn& expr) {
       if (i) text += ", ";
       text += decl.whereClause[i];
     }
+  }
+  if (decl.isExtern && !decl.externName.empty()) {
+    text += " = \"" + decl.externName + "\"";
   }
   return text;
 }

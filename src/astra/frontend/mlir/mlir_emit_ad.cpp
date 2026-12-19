@@ -160,6 +160,7 @@ class MlirDialectEmitter {
     resolveInheritance();
     emitModuleOpen();
     emitDecls();
+    emitExternDecls();
     emitGlobals();
     resolveImpls();
     collectGlobalWrites();
@@ -208,6 +209,7 @@ class MlirDialectEmitter {
     // re-declares kRuntimeSigs, not the kAdExtraSigs intrinsics. Duplicate
     // decls are removed by dedupLlvmFuncOps at merge time.
     emitDecls();
+    emitExternDecls();
     resolveImpls();
     collectGlobalWrites();
     collectCleanElemArrays();
@@ -1378,8 +1380,14 @@ class MlirDialectEmitter {
             if (entry_) { fail("multiple entry points"); return; }
             entry_ = fn;
           } else if (fn->comptimeParams.empty()) {
-            std::string cn = "__a_f_m" + std::to_string(mod.id) + "_" +
-                             fn->name + "_" + std::to_string(fnDecls_.size());
+            // An `extern fn` is a C symbol, not an A-body: it keeps the
+            // declared C name (or the A name) as its callee, so the call site
+            // can emit a direct llvm.call and the declaration can be emitted
+            // with the flat scalar signature.
+            std::string cn = fn->isExtern
+                ? (fn->externName.empty() ? fn->name : fn->externName)
+                : "__a_f_m" + std::to_string(mod.id) + "_" + fn->name + "_" +
+                      std::to_string(fnDecls_.size());
             fnCnames_[fn->name] = cn;
             fnDeclCnames_[fn] = cn;
             fnByCname_[cn] = fn;
@@ -3361,6 +3369,113 @@ class MlirDialectEmitter {
     body_ << body;
   }
 
+  // C scalar spelling for an `extern fn` parameter/return type expression:
+  // "i64", "f64", "i1", "void", or "" when the type is outside the flat scalar
+  // ABI that step 1 lowers (sema rejects those first).
+  static std::string cScalarOf(const TypeExprPtr& te) {
+    const auto* nt = dynamic_cast<const NamedTypeExpr*>(te.get());
+    if (!nt) return "";
+    const std::string& n = nt->name;
+    if (n == "int" || n == "i64" || n == "i32" || n == "i16" || n == "i8" ||
+        n == "u8" || n == "u16" || n == "u32")
+      return "i64";
+    if (n == "float" || n == "f64" || n == "f32") return "f64";
+    if (n == "bool") return "i1";
+    if (n == "void") return "void";
+    return "";
+  }
+
+  // `extern fn` declarations: one llvm.func declaration each, no body. Emitted
+  // next to the runtime decls so per-module units carry them too.
+  void emitExternDecls() {
+    bool anyF64 = false;
+    for (const auto& kv : fnDecls_) {
+      const FnDecl* fn = kv.first;
+      if (!fn->isExtern) continue;
+      std::string types;
+      bool ok = true;
+      for (std::size_t i = 0; i < fn->params.size(); ++i) {
+        std::string t = cScalarOf(fn->params[i].type);
+        if (t.empty() || t == "void") { ok = false; break; }
+        if (t == "f64") anyF64 = true;
+        if (i) types += ", ";
+        types += t;
+      }
+      std::string ret = fn->returnType ? cScalarOf(fn->returnType) : "void";
+      if (ret.empty()) ok = false;
+      if (ret == "f64") anyF64 = true;
+      if (!ok) {
+        fail("extern fn '" + fn->name + "' has a signature the C ABI lowering "
+             "does not support");
+        return;
+      }
+      pre_ << "  llvm.func @" << fnDeclCnames_[fn] << "(" << types << ")";
+      if (ret != "void") pre_ << " -> " << ret;
+      pre_ << "\n";
+    }
+    // aval -> f64 decode, declared by emitDecls only in typed mode.
+    if (anyF64 && !typed_) pre_ << "  llvm.func @num_to_double(%a0: i64) -> f64\n";
+  }
+
+  // Flat C call: unbox each A value to the declared scalar, call the symbol,
+  // box the result back into an aval. No pointers yet, so nothing can escape
+  // the call and no GC/region interaction is possible.
+  std::string callExtern(const FnDecl* fn, const std::vector<std::string>& args) {
+    std::vector<std::string> cargs;
+    std::string types;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      std::string t = cScalarOf(fn->params[i].type);
+      std::string v = nv();
+      if (t == "i64") {
+        fn_ << "  " << v << " = llvm.call @a_unboxint_fast(" << args[i]
+            << ") : (i64) -> i64\n";
+      } else if (t == "f64") {
+        fn_ << "  " << v << " = llvm.call @num_to_double(" << args[i]
+            << ") : (i64) -> f64\n";
+      } else if (t == "i1") {
+        std::string raw = nv();
+        fn_ << "  " << raw << " = llvm.call @a_truthy_raw_fast(" << args[i]
+            << ") : (i64) -> i64\n";
+        fn_ << "  " << v << " = llvm.trunc " << raw << " : i64 to i1\n";
+      } else {
+        fail("extern fn '" + fn->name + "': unsupported parameter type");
+        return c64(kAvalTag | 0x2);
+      }
+      if (i) types += ", ";
+      types += t;
+      cargs.push_back(v);
+    }
+    std::string ret = fn->returnType ? cScalarOf(fn->returnType) : "void";
+    std::string argList;
+    for (std::size_t i = 0; i < cargs.size(); ++i) {
+      if (i) argList += ", ";
+      argList += cargs[i];
+    }
+    if (ret == "void") {
+      // A call with no results cannot be named.
+      fn_ << "  llvm.call @" << fnDeclCnames_[fn] << "(" << argList
+          << ") : (" << types << ") -> ()\n";
+      return c64(kAvalTag | 0x2);  // A_NONE
+    }
+    std::string call = nv();
+    fn_ << "  " << call << " = llvm.call @" << fnDeclCnames_[fn] << "("
+        << argList << ") : (" << types << ") -> " << ret << "\n";
+    if (ret == "i64") return callI64("a_boxint_fast", {call});
+    if (ret == "f64") {
+      std::string boxed = nv();
+      fn_ << "  " << boxed << " = llvm.bitcast " << call << " : f64 to i64\n";
+      return boxed;
+    }
+    // bool: select A_TRUE/A_FALSE, the tagged boolean avals. The constants are
+    // materialised into their own SSA names first: c64() appends a line.
+    std::string boxed = nv();
+    const std::string tv = c64(kAvalTag | 0x6);
+    const std::string fv = c64(kAvalTag | 0x4);
+    fn_ << "  " << boxed << " = llvm.select " << call << ", " << tv << ", "
+        << fv << " : i1, i64\n";
+    return boxed;
+  }
+
   void emitFunctions() {
     if (getenv("A_DEBUG_MOD")) {
       for (auto& kv : moduleFns_)
@@ -3370,6 +3485,7 @@ class MlirDialectEmitter {
     for (auto& kv : fnDecls_) {
       if (emitOnlyModule_ >= 0 && kv.second != emitOnlyModule_) continue;
       const FnDecl* fn = kv.first;
+      if (fn->isExtern) continue;  // declaration only (emitExternDecls)
       if (typedCoreStatus(fn) == 1) {
         emitTypedCoreAndThunk(fn);
         if (failed_) return;
@@ -6732,6 +6848,10 @@ class MlirDialectEmitter {
     // sema-resolved direct function (covers ic/prelude/lambda-resolved calls)
     if (c.calleeFunction) {
       auto it = fnDeclCnames_.find(c.calleeFunction);
+      if (c.calleeFunction->isExtern) {
+        if (hasKw) { failAt("keyword arguments not supported for extern calls", &c); return ""; }
+        return callExtern(c.calleeFunction, evalFnArgs(c.calleeFunction, c));
+      }
       if (it != fnDeclCnames_.end())
         return callAFunction(it->second, evalFnArgs(c.calleeFunction, c));
     }

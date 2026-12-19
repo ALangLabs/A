@@ -332,7 +332,56 @@ TypePtr Sema::makeSignatureTypes(FnDecl& decl, TypePtr selfType, FnSig& sig) {
                            "the return type of '" + decl.name + "'");
     resolveType(sig.retType)->allowUnresolved = true;
   }
+  if (decl.isExtern) checkExternSignature(decl, sig);
   return sig.retType;
+}
+
+void Sema::checkExternSignature(FnDecl& decl, const FnSig& sig) {
+  const std::string what = "extern fn '" + decl.name + "'";
+  auto isScalar = [](const TypePtr& t) {
+    TypePtr r = resolveType(t);
+    return r && (r->kind == TypeKind::Int || r->kind == TypeKind::Float ||
+                 r->kind == TypeKind::Bool);
+  };
+  if (!decl.typeParams.empty() || !decl.comptimeParams.empty()) {
+    sink_.error(decl.nameSpan, what + " cannot be generic.",
+                "A C function has one concrete signature; drop the type "
+                "parameters.");
+  }
+  for (std::size_t i = 0; i < sig.paramTypes.size(); ++i) {
+    if (sig.paramHasDefault[i]) {
+      sink_.error(decl.params[i].span,
+                  what + ": parameter '" + decl.params[i].name +
+                      "' cannot have a default value.",
+                  "C functions have no default arguments; pass every "
+                  "argument at the call site.");
+    }
+    if (sig.variadic && i + 1 == sig.paramTypes.size()) {
+      sink_.error(decl.params[i].span,
+                  what + " cannot be variadic.",
+                  "Variadic C functions are not part of the C ABI lowering "
+                  "yet.");
+      continue;
+    }
+    if (!isScalar(sig.paramTypes[i])) {
+      sink_.error(decl.params[i].span,
+                  what + ": parameter '" + decl.params[i].name + "' has type " +
+                      typeName(sig.paramTypes[i]) +
+                      ", which the C ABI lowering does not support yet.",
+                  "Extern parameters must be int/i64, float/f64 or bool. "
+                  "Pointers, strings, lists and structs need the pointer type "
+                  "and ownership rules that are not implemented yet.");
+    }
+  }
+  TypePtr ret = resolveType(sig.retType);
+  if (!ret || ret->kind == TypeKind::Error) return;
+  if (ret->kind != TypeKind::Void && !isScalar(sig.retType)) {
+    sink_.error(decl.nameSpan,
+                what + " returns " + typeName(sig.retType) +
+                    ", which the C ABI lowering does not support yet.",
+                "An extern function must return int/i64, float/f64, bool or "
+                "nothing.");
+  }
 }
 
 void Sema::checkFunctionBody(FnDecl& decl, const FnSig& sig) {

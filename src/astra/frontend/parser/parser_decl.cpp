@@ -40,7 +40,6 @@ void Parser::parseTypeParams(std::vector<std::string>& typeParams,
 }
 
 StmtPtr Parser::parseExternDecl() {
-  Span start = cur().span;
   advance();  // consume 'extern'
   // Optional linkage specifier: `extern "C" fn ...`. Only "C" is supported
   // (the only ABI the LLVM backend emits); anything else is rejected.
@@ -57,16 +56,8 @@ StmtPtr Parser::parseExternDecl() {
   // Rewind one token so parseFnDecl sees the 'fn' keyword itself.
   --pos_;
   StmtPtr decl = parseFnDecl(false, true);
-  const auto* fn = dynamic_cast<FnDecl*>(decl.get());
-  // C FFI is not implemented: a declaration parsed, but every call died with
-  // "call to unbound name" because no backend lowers an extern call. Parse the
-  // signature so this is the only diagnostic, then reject it.
-  fail(start,
-       "'" + (fn ? fn->name : std::string()) +
-           "' cannot be declared `extern fn`: the A toolchain has no C FFI "
-           "yet.",
-       "Remove the declaration and call the runtime/stdlib instead; extern "
-       "calls are not lowered by any backend.");
+  if (auto* fn = dynamic_cast<FnDecl*>(decl.get())) fn->isExtern = true;
+  return decl;
 }
 
 StmtPtr Parser::parseOffloadDecl() {
@@ -185,9 +176,11 @@ StmtPtr Parser::parseFnDecl(bool entryKw, bool externFn) {
              "Write extern fn name(...) -> T = \"real_c_name\".");
       }
       const Token& sym = advance();
-      if (decodeEscapes(sym.strValue, sym.span).empty()) {
+      std::string symbol = decodeEscapes(sym.strValue, sym.span);
+      if (symbol.empty()) {
         fail(sym.span, "The C symbol name cannot be empty.");
       }
+      decl->externName = symbol;
     }
     expectNewline();
     decl->span = Span::join(start, previousSpan());

@@ -3141,6 +3141,21 @@ class MlirEmitter {
 bool emitMLIR(const ModuleGraph& graph, const SemaResult& sema,
               std::string& out, std::string& error, bool testMode,
               const std::string* testFilter) {
+  // `extern fn` is lowered only by the `a`-dialect emitter (emitMLIRDialect):
+  // this boxed emitter would give the bodyless declaration an empty A body and
+  // call a mangled A symbol. Refuse rather than emit a program that cannot
+  // link.
+  for (const auto& mod : graph.modules) {
+    if (!mod.program) continue;
+    for (const auto& st : mod.program->statements) {
+      const auto* fn = dynamic_cast<const FnDecl*>(st.get());
+      if (fn && fn->isExtern) {
+        error = "extern fn '" + fn->name +
+                "' needs the `a`-dialect backend (A_MLIR_TYPED=1)";
+        return false;
+      }
+    }
+  }
   MlirEmitter emitter(graph, sema, testMode, testFilter ? *testFilter : "");
   return emitter.run(out, error);
 }

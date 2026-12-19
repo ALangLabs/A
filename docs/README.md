@@ -14,5 +14,8 @@ Design documents:
 - [mlir-emitter-inventory.md](mlir-emitter-inventory.md) — inventory of what
   the current MLIR emitter (`frontend/mlir/`) produces.
 - [runtime-typed-abi.md](runtime-typed-abi.md) — typed runtime ABI notes.
+- [c-abi-design.md](c-abi-design.md) — `extern fn`: the shipped flat scalar C
+  ABI, plus the designed (not implemented) pointer/length, ownership, and GC
+  rules for a wider FFI.
 - [mojo-kgen-notes.md](mojo-kgen-notes.md) / [mojo-gap-analysis.md](mojo-gap-analysis.md)
   — Mojo/KGEN reference notes and gap analysis motivating the MLIR work.
