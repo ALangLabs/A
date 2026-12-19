@@ -97,10 +97,12 @@ fn gelu_scalar(x: float) -> float:
     return 0.5 * x * (1.0 + _tanh(inner))
 
 fn gelu(xs: [float]) -> [float]:
-    out = []
-    for x in xs:
-        out.append(gelu_scalar(x))
-    return out
+    # One kernel pass with the same formula and the same tanh (opcode 38,
+    # math_ew.c). Below A_PAR_MIN_ELEMS the kernel is a plain C loop, which is
+    # still an order better than a call per element.
+    if len(xs) > 0:
+        return math_ew_un(38, xs)
+    return []
 
 # GELU, exact erf form. `erf` native in std.math; use accurate when last ulp
 # matters.
@@ -194,32 +196,16 @@ fn softmax(xs: [float]) -> [float]:
     return softmax_t(xs, 1.0)
 
 fn softmax_t(xs: [float], temperature: float = 1.0) -> [float]:
+    # One kernel pass (math_ew_softmax, math_ew.c) in this routine's exact
+    # order: max shift taken with `>` so the first element wins, exp per
+    # element in index order, then each share.
     n = len(xs)
     if n == 0:
         return []
     t = temperature
     if t == 0.0:
         t = 1e-9
-    mx = xs[0]
-    i = 1
-    while i < n:
-        if xs[i] > mx:
-            mx = xs[i]
-        i = i + 1
-    exps = []
-    s = 0.0
-    i = 0
-    while i < n:
-        e = exp((xs[i] - mx) / t)
-        exps.append(e)
-        s = s + e
-        i = i + 1
-    out = []
-    i = 0
-    while i < n:
-        out.append(exps[i] / s)
-        i = i + 1
-    return out
+    return math_ew_softmax(xs, t)
 
 fn log_softmax(xs: [float]) -> [float]:
     n = len(xs)
@@ -265,25 +251,15 @@ fn attention_scores(query: [float], keys: [[float]], scale: float = -1.0) -> [fl
 
 # ------------------------------------------------------------- normalizers
 fn layer_norm(xs: [float], eps: float = 1e-5, gamma: [float] = [], beta: [float] = []) -> [float]:
+    # One kernel pass (math_ew_norm, math_ew.c) that replays _mean/_var's exact
+    # Kahan sequence, divides both reductions by n, and applies g * xn + b in
+    # the same order. gamma/beta take part only when their length matches the
+    # row, exactly as before. The test cases/nn_row_kernels_exact.astra holds
+    # this against the loop-per-element form bit for bit.
     n = len(xs)
     if n == 0:
         return []
-    mean = _mean(xs)
-    var = _var(xs, mean, 0)
-    inv = 1.0 / sqrt(var + eps)
-    out = []
-    i = 0
-    while i < n:
-        xn = (xs[i] - mean) * inv
-        g = 1.0
-        b = 0.0
-        if len(gamma) == n:
-            g = gamma[i]
-        if len(beta) == n:
-            b = beta[i]
-        out.append(g * xn + b)
-        i = i + 1
-    return out
+    return math_ew_norm(xs, eps, gamma, beta)
 
 fn rms_norm(xs: [float], eps: float = 1e-5, gamma: [float] = []) -> [float]:
     n = len(xs)

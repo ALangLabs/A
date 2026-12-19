@@ -123,6 +123,7 @@ inline bool isKnownBuiltin(const std::string& name) {
       "f32list", "array_dtype",
       "bulk_decode", "arr_shares_memory", "f16s", "bf16s",
       "math_ew_un", "math_ew_bin", "math_ew_bin_scalar", "math_ew_reduce",
+      "math_ew_norm", "math_ew_softmax",
       "linalg_bmm", "linalg_einsum2",
       "fib_spawn", "fib_join", "fib_done",
       "list_dir", "remove_file", "create_dir",

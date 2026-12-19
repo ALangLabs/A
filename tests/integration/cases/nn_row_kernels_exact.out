@@ -1,0 +1,6 @@
+layer_norm: 113 rows, 6559 values, 0 mismatches, max|diff| = 0.0
+softmax: 49 rows, 2734 values, 0 mismatches, max|diff| = 0.0
+softmax NaN/inf rows: 4 rows, 12 values, 0 mismatches, max|diff| = 0.0
+kernel entry points: 25 rows, 995 values, 0 mismatches, max|diff| = 0.0
+gelu: 2 rows, 928 values, 0 mismatches, max|diff| = 0.0
+empty rows: layer_norm 0, gelu 0, softmax 0
