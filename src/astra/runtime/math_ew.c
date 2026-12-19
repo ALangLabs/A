@@ -290,6 +290,23 @@ static double ew_un_scalar(int64_t opi, double v) {
     case 35: return ew_sinc(v);
     case 36: return v * 0.017453292519943295;          /* deg2rad */
     case 37: return v * 57.29577951308232;              /* rad2deg */
+    case 38: {                                          /* gelu (tanh form) */
+        /* std:nn.gelu_scalar ported literally: k(x + 0.044715 x^3), then the
+           exp-based tanh of std:nn._tanh, which is NOT ew_tanh's formulation —
+           that one folds the sign, this one does not, and folding moves the
+           last bits. */
+        const double k = 0.7978845608028654;
+        double inner = k * fma(0.044715 * v * v, v, v);
+        double e, t;
+        if (inner >= 0.0) {
+            e = exp(-2.0 * inner);
+            t = (1.0 - e) / (1.0 + e);
+        } else {
+            e = exp(2.0 * inner);
+            t = (e - 1.0) / (e + 1.0);
+        }
+        return 0.5 * v * (1.0 + t);
+    }
     }
     return v;
 }
@@ -514,4 +531,100 @@ aval bi_math_ew_reduce(uint64_t n, aval *argv) {
     }
     free(tmp);
     return mkdouble(res);
+}
+
+/* ------------------------------------------------------------------ */
+/* row kernels behind std:nn — serial, exact ports of the A routines   */
+/* ------------------------------------------------------------------ */
+
+/* bi_math_ew_norm(xs, eps, gamma, beta) -> [f64]
+   std:nn.layer_norm for one flat row, ported operation by operation: both
+   reductions replay the exact Kahan sequence of std:nn._kahan (a plain sum
+   drifts from the A path), mean and variance both divide by n, and the affine
+   step is g * xn + b. gamma/beta take part only when their length matches the
+   row, as in A. This file compiles with -ffp-contract=off (cmake/aruntime.cmake)
+   so g * xn + b stays a separate multiply and add, matching A's emission. */
+aval bi_math_ew_norm(uint64_t n, aval *argv) {
+    want_args("math_ew_norm", n, 4, 4);
+    AArr *a = as_arr(argv[0], "math_ew_norm() input");
+    double eps = num_to_double(argv[1]);
+    AArr *ag = as_arr(argv[2], "math_ew_norm() gamma");
+    AArr *ab = as_arr(argv[3], "math_ew_norm() beta");
+    uint64_t len = a->h.len;
+    double *tmp = NULL, *tg = NULL, *tb = NULL;
+    const double *x = as_f64(a, len, &tmp, "math_ew_norm() input");
+    const double *g = NULL, *b = NULL;
+    if (ag->h.len == len) g = as_f64(ag, len, &tg, "math_ew_norm() gamma");
+    if (ab->h.len == len) b = as_f64(ab, len, &tb, "math_ew_norm() beta");
+    double *out = (double *)malloc((size_t)(len ? len : 1) * sizeof(double));
+    if (!out) panicf("out of memory");
+
+    double total = 0.0, c = 0.0;
+    for (uint64_t i = 0; i < len; i++) {
+        double y = x[i] - c;
+        double t = total + y;
+        c = (t - total) - y;
+        total = t;
+    }
+    double mean = total / (double)len;
+
+    double vtotal = 0.0, vc = 0.0;
+    for (uint64_t i = 0; i < len; i++) {
+        double d = x[i] - mean;
+        double y = d * d - vc;
+        double t = vtotal + y;
+        vc = (t - vtotal) - y;
+        vtotal = t;
+    }
+    double var = vtotal / (double)len;
+    double inv = 1.0 / sqrt(var + eps);
+
+    for (uint64_t i = 0; i < len; i++) {
+        double xn = (x[i] - mean) * inv;
+        double gi = g ? g[i] : 1.0;
+        double bi = b ? b[i] : 0.0;
+        out[i] = gi * xn + bi;
+    }
+    free(tmp);
+    free(tg);
+    free(tb);
+    aval r = f64_list(len, out);
+    free(out);
+    return r;
+}
+
+/* bi_math_ew_softmax(xs, temperature) -> [f64]
+   std:nn.softmax_t for one flat row: max (first wins, so a NaN row keeps the
+   first element as the shift), sum of exp((x - max) / t) in order, then each
+   share. t == 0 becomes 1e-9, as in A. */
+aval bi_math_ew_softmax(uint64_t n, aval *argv) {
+    want_args("math_ew_softmax", n, 2, 2);
+    AArr *a = as_arr(argv[0], "math_ew_softmax() input");
+    double t = num_to_double(argv[1]);
+    uint64_t len = a->h.len;
+    double *tmp = NULL;
+    const double *x = as_f64(a, len, &tmp, "math_ew_softmax() input");
+    double *out = (double *)malloc((size_t)(len ? len : 1) * sizeof(double));
+    if (!out) panicf("out of memory");
+    if (t == 0.0) t = 1e-9;
+    if (len == 0) {
+        free(tmp);
+        aval r0 = f64_list(0, out);
+        free(out);
+        return r0;
+    }
+    double mx = x[0];
+    for (uint64_t i = 1; i < len; i++)
+        if (x[i] > mx) mx = x[i];
+    double s = 0.0;
+    for (uint64_t i = 0; i < len; i++) {
+        double e = exp((x[i] - mx) / t);
+        out[i] = e;
+        s = s + e;
+    }
+    for (uint64_t i = 0; i < len; i++) out[i] = out[i] / s;
+    free(tmp);
+    aval r = f64_list(len, out);
+    free(out);
+    return r;
 }

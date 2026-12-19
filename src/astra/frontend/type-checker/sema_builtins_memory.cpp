@@ -62,6 +62,19 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     return returnsScalar ? typeFloat(64) : typeArray(typeFloat(64));
   }
 
+  // std:nn row kernels (math_ew.c): layer norm and softmax over one flat row.
+  // gamma/beta are lists of f64; an empty one means "absent".
+  if (name == "math_ew_norm" || name == "math_ew_softmax") {
+    const std::size_t expected = name == "math_ew_norm" ? 4 : 2;
+    if (call.args.size() != expected) {
+      builtinArityError(name, call, expected);
+      inferCallArgTypes(call);
+      return typeArray(typeFloat(64));
+    }
+    for (std::size_t i = 0; i < call.args.size(); i++) inferExpr(*call.args[i].value);
+    return typeArray(typeFloat(64));
+  }
+
   if (name == "f32list") {
     // f32list(seq) -> [f32]: a list whose element storage is binary32.
     if (call.args.size() != 1) {

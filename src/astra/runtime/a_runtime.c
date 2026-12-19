@@ -219,6 +219,9 @@ static const struct { const char *name; a_builtin_fn fn; } g_builtins[A_BI_COUNT
     { "os_argv", os_argv },
     { "f16s", bi_f16s },
     { "bf16s", bi_bf16s },
+    /* std:nn row kernels (order matches A_BI_MATH_EW_NORM/SOFTMAX) */
+    { "math_ew_norm", bi_math_ew_norm },
+    { "math_ew_softmax", bi_math_ew_softmax },
 };
 
 static aval g_builtin_objs[A_BI_COUNT];

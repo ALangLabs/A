@@ -1,0 +1,336 @@
+# std:nn.layer_norm / gelu / softmax take one kernel pass each (math_ew_norm,
+# math_ew_softmax, opcode 38 in math_ew.c). Every scenario is also computed by
+# the loop-per-element form these replaced and compared *exactly*, so the
+# substitution is pinned by equality rather than by remembered digits:
+# gamma/beta present, absent, only-gamma and length-mismatched; eps variants;
+# softmax temperatures including 0.0 (which becomes 1e-9); rows of 1..257
+# elements; constant rows (zero variance); f32-stored input; and rows carrying
+# NaN/inf, where the two forms must still agree bit for bit. The kernels' own
+# entry points are checked the same way, empty rows included.
+import std:nn
+import std:math
+
+# --------------------------------------------------------------- comparison
+# Bit equality, with NaN considered equal to NaN so a row that goes NaN on both
+# paths reads as agreement rather than as a mismatch.
+fn same(a: float, b: float) -> bool:
+    if a != a:
+        return b != b
+    if b != b:
+        return false
+    return a == b
+
+fn misses(ref: [float], got: [float]) -> i64:
+    if len(ref) != len(got):
+        return 1
+    m = 0
+    i = 0
+    while i < len(ref):
+        if not same(ref[i], got[i]):
+            m = m + 1
+        i = i + 1
+    return m
+
+fn worst(ref: [float], got: [float]) -> float:
+    if len(ref) != len(got):
+        return -1.0
+    w = 0.0
+    i = 0
+    while i < len(ref):
+        if not same(ref[i], got[i]):
+            d = fabs(ref[i] - got[i])
+            if d > w or d != d:
+                w = d
+        i = i + 1
+    return w
+
+fn line(name: str, rows: i64, values: i64, bad: i64, maxd: float) -> str:
+    head = name + ": " + str(rows) + " rows, " + str(values) + " values, " + str(bad)
+    return head + " mismatches, max|diff| = " + str(maxd)
+
+# ------------------------------------------------------------- reference
+# The pre-substitution bodies, kept here as the definition of correct.
+fn ref_kahan(xs: [float]) -> float:
+    total = 0.0
+    c = 0.0
+    for x in xs:
+        y = x - c
+        t = total + y
+        c = (t - total) - y
+        total = t
+    return total
+
+fn ref_layer_norm(xs: [float], eps: float, gamma: [float], beta: [float]) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    mean = ref_kahan(xs) / (n + 0.0)
+    acc = []
+    for x in xs:
+        d = x - mean
+        acc.append(d * d)
+    var = ref_kahan(acc) / (n + 0.0)
+    inv = 1.0 / sqrt(var + eps)
+    out = []
+    i = 0
+    while i < n:
+        xn = (xs[i] - mean) * inv
+        g = 1.0
+        b = 0.0
+        if len(gamma) == n:
+            g = gamma[i]
+        if len(beta) == n:
+            b = beta[i]
+        out.append(g * xn + b)
+        i = i + 1
+    return out
+
+fn ref_softmax(xs: [float], temperature: float) -> [float]:
+    n = len(xs)
+    if n == 0:
+        return []
+    t = temperature
+    if t == 0.0:
+        t = 1e-9
+    mx = xs[0]
+    i = 1
+    while i < n:
+        if xs[i] > mx:
+            mx = xs[i]
+        i = i + 1
+    exps = []
+    s = 0.0
+    i = 0
+    while i < n:
+        e = exp((xs[i] - mx) / t)
+        exps.append(e)
+        s = s + e
+        i = i + 1
+    out = []
+    i = 0
+    while i < n:
+        out.append(exps[i] / s)
+        i = i + 1
+    return out
+
+# deterministic rows, no imports
+fn lcg(seed: i64) -> i64:
+    return (seed * 48271) % 2147483647
+
+fn row(seed: i64, n: i64) -> [float]:
+    out = []
+    s = seed
+    i = 0
+    while i < n:
+        s = lcg(s)
+        out.append((((s % 4001) - 2000) / 200.0))
+        i = i + 1
+    return out
+
+# one parametric scenario, so `for` never has to destructure a tuple
+class LnCase:
+    xs
+    eps
+    g
+    b
+
+fn lncase(xs, eps, g, b):
+    return LnCase(xs, eps, g, b)
+
+# ----------------------------------------------------------------- checks
+fn main():
+    lens = [1, 2, 3, 7, 16, 64, 65, 128, 257]
+    epss = [1e-5, 1e-3, 1e-8]
+
+    # 1. layer_norm: gamma and beta present / absent / only-gamma /
+    #    length-mismatched, over every eps and every row length.
+    ln_rows = 0
+    ln_vals = 0
+    ln_bad = 0
+    ln_max = 0.0
+    for n in lens:
+        xs = row(n * 7 + 11, n)
+        g = row(n * 13 + 5, n)
+        b = row(n * 17 + 3, n)
+        g1 = row(n * 13 + 5, n + 1)
+        for eps in epss:
+            for k in range(4):
+                rg = []
+                rb = []
+                if k == 1:
+                    rg = g
+                    rb = b
+                if k == 2:
+                    rg = g
+                if k == 3:
+                    rg = g1
+                    rb = b
+                ref = ref_layer_norm(xs, eps, rg, rb)
+                got = nn.layer_norm(xs, eps, rg, rb)
+                ln_rows = ln_rows + 1
+                ln_vals = ln_vals + len(xs)
+                ln_bad = ln_bad + misses(ref, got)
+                w = worst(ref, got)
+                if w > ln_max:
+                    ln_max = w
+
+    # 2. layer_norm edges: zero variance, a single element, gamma of length 1
+    #    against a longer row, and f32-stored input.
+    flat = [3.25, 3.25, 3.25, 3.25, 3.25, 3.25, 3.25, 3.25]
+    edges = []
+    edges.append(lncase(flat, 1e-5, [], []))
+    edges.append(lncase([7.5], 1e-5, [2.0], [0.5]))
+    edges.append(lncase(row(101, 9), 1e-5, [2.0], []))
+    edges.append(lncase(row(202, 9), 1e-5, [], [1.5]))
+    f32row = f32list(row(303, 16))
+    for c in edges:
+        ref = ref_layer_norm(c.xs, c.eps, c.g, c.b)
+        got = nn.layer_norm(c.xs, c.eps, c.g, c.b)
+        ln_rows = ln_rows + 1
+        ln_vals = ln_vals + len(c.xs)
+        ln_bad = ln_bad + misses(ref, got)
+        w = worst(ref, got)
+        if w > ln_max:
+            ln_max = w
+    ref = ref_layer_norm(f32row, 1e-5, [], [])
+    got = nn.layer_norm(f32row, 1e-5, [], [])
+    ln_rows = ln_rows + 1
+    ln_vals = ln_vals + len(f32row)
+    ln_bad = ln_bad + misses(ref, got)
+    # both forms widen f32 storage to f64, so the result dtype cannot move
+    ln_bad = ln_bad + (0 if array_dtype(got) == "f64" else 1)
+    w = worst(ref, got)
+    if w > ln_max:
+        ln_max = w
+    print(line("layer_norm", ln_rows, ln_vals, ln_bad, ln_max))
+
+    # 3. softmax: temperatures including 0.0 (-> 1e-9), every row length.
+    sm_rows = 0
+    sm_vals = 0
+    sm_bad = 0
+    sm_max = 0.0
+    for n in lens:
+        xs = row(n * 23 + 19, n)
+        for t in [1.0, 0.5, 2.0, 0.0, 1e-3]:
+            ref = ref_softmax(xs, t)
+            got = nn.softmax_t(xs, t)
+            sm_rows = sm_rows + 1
+            sm_vals = sm_vals + len(xs)
+            sm_bad = sm_bad + misses(ref, got)
+            w = worst(ref, got)
+            if w > sm_max:
+                sm_max = w
+    # a constant row peaks at one element and goes uniform at others
+    for xs in [flat, [0.0, 0.0], [42.0]]:
+        ref = ref_softmax(xs, 1.0)
+        got = nn.softmax(xs)
+        sm_rows = sm_rows + 1
+        sm_vals = sm_vals + len(xs)
+        sm_bad = sm_bad + misses(ref, got)
+        w = worst(ref, got)
+        if w > sm_max:
+            sm_max = w
+    smf = f32list(row(404, 8))
+    ref = ref_softmax(smf, 1.0)
+    got = nn.softmax(smf)
+    sm_rows = sm_rows + 1
+    sm_vals = sm_vals + len(smf)
+    sm_bad = sm_bad + misses(ref, got)
+    sm_bad = sm_bad + (0 if array_dtype(got) == "f64" else 1)
+    w = worst(ref, got)
+    if w > sm_max:
+        sm_max = w
+    print(line("softmax", sm_rows, sm_vals, sm_bad, sm_max))
+
+    # 4. NaN / inf rows: the two forms must agree here too.
+    nan_rows = []
+    nanv = math.pow(-1.0, 0.5)      # NaN without a division by zero
+    infv = 1e308 * 10.0
+    nan_rows.append(lncase([1.0, nanv, 2.0], 1.0, [], []))
+    nan_rows.append(lncase([nanv, 1.0, 2.0], 1.0, [], []))
+    nan_rows.append(lncase([1.0, infv, 2.0], 1.0, [], []))
+    nan_rows.append(lncase([1.0, -infv, 2.0], 1.0, [], []))
+    non_rows = 0
+    non_vals = 0
+    non_bad = 0
+    non_max = 0.0
+    for c in nan_rows:
+        ref = ref_softmax(c.xs, c.eps)
+        got = nn.softmax_t(c.xs, c.eps)
+        non_rows = non_rows + 1
+        non_vals = non_vals + len(c.xs)
+        non_bad = non_bad + misses(ref, got)
+        w = worst(ref, got)
+        if w > non_max:
+            non_max = w
+    print(line("softmax NaN/inf rows", non_rows, non_vals, non_bad, non_max))
+
+    # 5. the kernels' own entry points, including the empty row.
+    kr = 0
+    kv = 0
+    kb = 0
+    kmax = 0.0
+    for n in [0, 1, 5, 64, 129]:
+        xs = row(n * 29 + 23, n)
+        g = row(n * 31 + 7, n)
+        b = row(n * 37 + 9, n)
+        for k in range(3):
+            rg = []
+            rb = []
+            if k == 1:
+                rg = g
+                rb = b
+            if k == 2:
+                rg = g
+            ref = ref_layer_norm(xs, 1e-5, rg, rb)
+            got = math_ew_norm(xs, 1e-5, rg, rb)
+            kr = kr + 1
+            kv = kv + len(xs)
+            kb = kb + misses(ref, got)
+            w = worst(ref, got)
+            if w > kmax:
+                kmax = w
+        for t in [1.0, 0.0]:
+            ref = ref_softmax(xs, t)
+            got = math_ew_softmax(xs, t)
+            kr = kr + 1
+            kv = kv + len(xs)
+            kb = kb + misses(ref, got)
+            w = worst(ref, got)
+            if w > kmax:
+                kmax = w
+    print(line("kernel entry points", kr, kv, kb, kmax))
+
+    # 6. gelu: opcode 38 against the scalar definition it ports.
+    gl_bad = 0
+    gl_max = 0.0
+    gl_vals = 0
+    gl_xs = []
+    gl_ref = []
+    i = 0
+    while i < 800:
+        x = -9.48 + i * 0.0237
+        gl_xs.append(x)
+        gl_ref.append(nn.gelu_scalar(x))
+        i = i + 1
+    gl_got = nn.gelu(gl_xs)
+    gl_vals = len(gl_ref)
+    gl_bad = gl_bad + misses(gl_ref, gl_got)
+    gl_max = worst(gl_ref, gl_got)
+    wide = row(505, 128)
+    ref = []
+    for x in wide:
+        ref.append(nn.gelu_scalar(x))
+    got = nn.gelu(wide)
+    gl_vals = gl_vals + len(wide)
+    gl_bad = gl_bad + misses(ref, got)
+    w = worst(ref, got)
+    if w > gl_max:
+        gl_max = w
+    print(line("gelu", 2, gl_vals, gl_bad, gl_max))
+    empty = "empty rows: layer_norm " + str(len(nn.layer_norm([], 1e-5, [], [])))
+    empty = empty + ", gelu " + str(len(nn.gelu([])))
+    empty = empty + ", softmax " + str(len(nn.softmax([])))
+    print(empty)
+
+main()

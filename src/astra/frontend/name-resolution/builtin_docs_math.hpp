@@ -108,6 +108,12 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
       {"math_ew_reduce", {"math_ew_reduce", "math_ew_reduce(opi: int, data: [f64], skip_nan: bool) -> f64",
                           "Internal kernel: flat sum/prod/min/max/mean/var/std reduction over an f64 list.",
                           "math_ew_un"}},
+      {"math_ew_norm", {"math_ew_norm", "math_ew_norm(data: [f64], eps: f64, gamma: [f64], beta: [f64]) -> [f64]",
+                        "Internal kernel: one-row layer norm with the exact compensation, mean/variance and affine order of std:nn.layer_norm. gamma/beta apply only when their length matches the row.",
+                        "math_ew_softmax"}},
+      {"math_ew_softmax", {"math_ew_softmax", "math_ew_softmax(data: [f64], temperature: f64) -> [f64]",
+                           "Internal kernel: one-row softmax (max shift, exp, normalize) matching std:nn.softmax_t.",
+                           "math_ew_norm"}},
 
       {"sin", {"sin", "sin(x) -> f64", "Sine of x, in radians."}},
       {"cos", {"cos", "cos(x) -> f64", "Cosine of x, in radians."}},
