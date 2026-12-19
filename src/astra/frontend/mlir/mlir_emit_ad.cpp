@@ -2243,6 +2243,21 @@ class MlirDialectEmitter {
     // unpacked: items @16 -> aval elem
     fn_ << "^" << lunp << "(" << iup << ": i64):\n";
     {
+      /* A strided view addresses element i as items[i*stride]; the raw load
+         here is only valid for stride 1, so bail to a_getitem (which reads
+         through the stride) whenever ARR_F_STRIDED is set. */
+      std::string fl4 = objField(op, 32);
+      std::string fv4 = ld(fl4, "i32");
+      std::string fs = nv(), fsz = nv(), fst = nv(), lst = nl();
+      fn_ << "  " << fs << " = llvm.mlir.constant(128 : i32) : i32\n";
+      fn_ << "  " << fsz << " = llvm.mlir.zero : i32\n";
+      std::string band = nv();
+      fn_ << "  " << band << " = llvm.and " << fv4 << ", " << fs << " : i32\n";
+      fn_ << "  " << fst << " = llvm.icmp \"ne\" " << band << ", " << fsz
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fst << ", ^" << lslow << ", ^" << lst
+          << "\n";
+      fn_ << "^" << lst << ":\n";
       std::string ip = objField(op, 16);
       std::string ipv = ld(ip, "!llvm.ptr");
       std::string ep = elemPtr(ipv, iup);
@@ -2609,6 +2624,21 @@ class MlirDialectEmitter {
     // unpacked: items @16 -> aval elem
     fn_ << "^" << lunp << "(" << iup << ": i64):\n";
     {
+      /* A strided view addresses element i as items[i*stride]; the raw load
+         here is only valid for stride 1, so bail to a_getitem (which reads
+         through the stride) whenever ARR_F_STRIDED is set. */
+      std::string fl4 = objField(op, 32);
+      std::string fv4 = ld(fl4, "i32");
+      std::string fs = nv(), fsz = nv(), fst = nv(), lst = nl();
+      fn_ << "  " << fs << " = llvm.mlir.constant(128 : i32) : i32\n";
+      fn_ << "  " << fsz << " = llvm.mlir.zero : i32\n";
+      std::string band = nv();
+      fn_ << "  " << band << " = llvm.and " << fv4 << ", " << fs << " : i32\n";
+      fn_ << "  " << fst << " = llvm.icmp \"ne\" " << band << ", " << fsz
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fst << ", ^" << lslow << ", ^" << lst
+          << "\n";
+      fn_ << "^" << lst << ":\n";
       std::string ip = objField(op, 16);
       std::string ipv = ld(ip, "!llvm.ptr");
       std::string ep = elemPtr(ipv, iup);

@@ -54,3 +54,9 @@ d = colv.data
 d[0] = 42.0
 print("fastpath_col=" + str(colv.data))
 print("fastpath_src=" + str(src.data))
+
+# a strided read through the element fast path must honour the stride
+wide2 = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+col0 = wide2[:, 0]
+e = col0.data
+print("stride_read=" + str(e[0]) + "," + str(e[1]))
