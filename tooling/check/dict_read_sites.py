@@ -37,6 +37,14 @@ READ_SYMBOLS = (
     "a_len",
 )
 
+# The fused `for x in m.values()/m.keys()` walk does not go through a read
+# symbol: it loads `d->pairs[i]` directly. Its licence is the ADict::ver
+# compare emitted in the same loop, so it is listed here by hand and checked
+# mechanically below (the emitter function must contain both the ver address
+# load and the a_dict_iter_modified panic).
+LAZY_FN = "void emitLazyDictLoop("
+LAZY_GUARD_MARKERS = ("llvm.ptrtoint", "a_dict_iter_modified")
+
 GUARD = re.compile(
     r"icmp|llvm\.and|cond_br|lookupDictHoist|dictHoistStmt|isPtrAval|scap|"
     r"type ==|hashed|h\.ok|->type|noEscapeLocal_"
@@ -86,12 +94,36 @@ def main(argv: list[str]) -> int:
                 guard = "*** NO GUARD WITHIN 40 LINES ***"
         print(f"{lineno:6d}  {sym:<{width}}  {guard[:120]}")
 
+    lazy_ok = True
+    text = "\n".join(src)
+    if LAZY_FN in text:
+        body = text.split(LAZY_FN, 1)[1]
+        for stop in ("\n  void ", "\n  static ", "\n  std::string "):
+            idx = body.find(stop)
+            if idx > 0:
+                body = body[:idx]
+        missing = [m for m in LAZY_GUARD_MARKERS if m not in body]
+        print(
+            "lazy iteration  emitLazyDictLoop  "
+            + (
+                "GUARDED: ADict::ver compare + a_dict_iter_modified"
+                if not missing
+                else "*** MISSING GUARD: " + ", ".join(missing) + " ***"
+            )
+        )
+        lazy_ok = not missing
+    else:
+        print("lazy iteration  emitLazyDictLoop  *** NOT FOUND ***")
+        lazy_ok = False
+
     hoisted = sum(1 for l, _, _ in sites if hoist_start <= l <= hoist_end)
     print(f"\n{len(sites)} map-read sites ({hoisted} in the hoisted probe); "
           f"{len(unguarded)} without a nearby guard")
     if check and unguarded:
         for lineno, sym in unguarded:
             print(f"unguarded: {EMITTER}:{lineno} {sym}")
+        return 1
+    if check and not lazy_ok:
         return 1
     return 0
 

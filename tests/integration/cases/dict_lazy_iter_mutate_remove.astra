@@ -1,0 +1,7 @@
+# Removal shifts every later pair down, so the iterator is stale: the loop
+# panics on the element after the removal instead of skipping or repeating.
+m: {str: i64} = {"a": 1, "b": 2, "c": 3}
+for v in m.values():
+  print(v)
+  m.pop("a")
+print("unreachable")

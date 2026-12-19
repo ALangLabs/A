@@ -1,0 +1,81 @@
+# `for x in m.values()` / `m.keys()` walks the map in place instead of
+# copying it into a list first. Element order is still insertion order, the
+# list-returning forms still build lists, and a nested map of maps iterates.
+m: {str: i64} = {"a": 1, "b": 2, "c": 3}
+
+ks = []
+for k in m.keys():
+  ks.append(k)
+print(ks)
+
+vs = []
+for v in m.values():
+  vs.append(v)
+print(vs)
+
+# remove + re-insert moves the entry to the end, exactly as the copied list
+# used to report it
+m.pop("b")
+m["b"] = 9
+after = []
+for k in m.keys():
+  after.append(k)
+print(after)
+print(m.values())
+
+s = 0
+for v in m.values():
+  s = s + v
+print(s)
+
+# break and continue still behave like the iterator loop's
+part = 0
+for v in m.values():
+  if v == 3:
+    continue
+  if v == 9:
+    break
+  part = part + v
+print(part)
+kept = 0
+for k in m.keys():
+  if k == "b":
+    continue
+  kept = kept + 1
+print(kept)
+
+# an empty map iterates zero times
+e: {str: i64} = {}
+n = 0
+for v in e.values():
+  n = n + 1
+print(n)
+
+# the list forms are untouched: values()/keys()/items() still build a fresh
+# list, including outside a `for`
+l = m.values()
+print(len(l))
+print(type(l))
+it = m.items()
+print(len(it))
+print(it)
+pair = 0
+for kv in m.items():
+  pair = pair + kv[1]
+print(pair)
+
+# a value that is itself a map iterates as a map
+nested: {str: {str: i64}} = {"x": {"p": 1, "q": 2}, "y": {"r": 3}}
+total = 0
+for inner in nested.values():
+  for k in inner.keys():
+    total = total + inner[k]
+print(total)
+
+# a receiver reached through `any` is still a map at runtime, so it takes the
+# in-place walk too
+boxed = m
+n2 = 0
+for v in boxed.values():
+  n2 = n2 + 1
+print(n2)

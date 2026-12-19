@@ -53,6 +53,12 @@ for k, v in pairs:    # tuple unpacking: each item must be indexable
 loop:                 # infinite loop; break/continue work
     ...
 
+# Iterating a map's own view walks it in place: `for v in m.values()` and
+# `for k in m.keys()` read `pairs` directly instead of copying into a list
+# first, so a write to that map inside the body is a concurrent-modification
+# error ("map 'm' was modified during iteration ..."), not a snapshot.
+# `xs = m.values()` still builds a list and is unaffected.
+
 return expr           # return with value; a bare 'return' is only allowed
                       # in '-> void' functions
 defer expr            # deferred call, runs LIFO at scope exit

@@ -1,0 +1,25 @@
+# A class instance with its OWN values() method is not a map: the fusion is
+# skipped when Sema types the receiver as a struct, so the method keeps its
+# static dispatch. Reached through `any` the receiver is no longer statically a
+# struct, so the loop takes the runtime fallback: the method runs once and the
+# list it returns is walked by the same index loop.
+class Bag:
+    n: i64
+
+    fn values(self) -> list<i64>:
+        return [self.n, self.n + 1, self.n + 2]
+
+fn through_any(b) -> i64:
+  s = 0
+  for v in b.values():
+    s = s + v
+  return s
+
+b = Bag(5)
+s = 0
+for v in b.values():
+  s = s + v
+print(s)
+print(through_any(b))
+for v in b.values():
+  print(v)

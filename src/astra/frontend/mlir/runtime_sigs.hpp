@@ -66,6 +66,8 @@ inline const std::pair<const char*, const char*> kRuntimeSigs[] = {
     {"a_getattr", "(i64, !llvm.ptr) -> i64"},
     {"a_setattr", "(i64, !llvm.ptr, i64) -> i64"},
     {"a_promote", "(i64) -> ()"}, {"a_panic_msg", "(!llvm.ptr) -> i64"},
+    {"a_dict_iter_modified", "(!llvm.ptr, i64, !llvm.ptr, i64) -> i64"},
+    {"a_iter_list", "(i64, !llvm.ptr, i64) -> i64"},
     {"a_join_len", "(i64) -> i64"}, {"a_match_fail", "(i64) -> i64"},
     {"a_frame_push", "(!llvm.ptr, !llvm.ptr, i32) -> ()"}, {"a_frame_pop", "() -> ()"},
     {"a_pin_slot", "(!llvm.ptr) -> ()"}, {"a_runtime_init", "() -> ()"},

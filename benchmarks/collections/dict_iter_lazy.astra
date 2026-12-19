@@ -1,0 +1,97 @@
+# Iterating a map without copying it.
+#
+# `for v in m.values()` / `m.keys()` used to build a fresh list of the map's
+# values (or keys) and then iterate that list, which cost an allocation plus a
+# copy per element before the loop body ran. The fused form walks `d->pairs` in
+# place, one running pointer per element, under a mutation guard: the map's
+# `ver` counter is captured in the pre-header and re-checked before every
+# element, and a write that bumps it (insert, update, remove, clear, reserve or
+# anything that grows/rehashes) panics with
+#   map 'm' was modified during iteration over its values(): ...
+# The list-returning forms (`xs = m.values()`) are unchanged.
+#
+# Run: ./build/a run benchmarks/collections/dict_iter_lazy.astra
+# Numbers are load-relative: report the load average beside them.
+import std:time
+
+N = 1024
+ROUNDS = 2000
+
+fn build_int(n: i64) -> {i64: i64}:
+  m: {i64: i64} = {}
+  j = 0
+  while j < n:
+    m[j] = j
+    j = j + 1
+  return m
+
+fn build_str(n: i64) -> {str: i64}:
+  m: {str: i64} = {"k0": 0}
+  j = 1
+  while j < n:
+    m["k" + str(j)] = j
+    j = j + 1
+  return m
+
+fn report(label: str, st: i64, ops: i64) -> void:
+  ms = time.now() - st
+  print(label, ms * 1000000.0 / ops, "ns/elem")
+
+fn iterate_values(label: str, m: {i64: i64}) -> void:
+  s = 0
+  for rep in 0..4:
+    st = time.now()
+    r = 0
+    while r < ROUNDS:
+      for v in m.values():
+        s = s + v
+      r = r + 1
+    report(label, st, ROUNDS * N)
+  if s == 42:
+    print("unreachable")
+
+fn iterate_keys(label: str, m: {i64: i64}) -> void:
+  s = 0
+  for rep in 0..4:
+    st = time.now()
+    r = 0
+    while r < ROUNDS:
+      for k in m.keys():
+        s = s + k
+      r = r + 1
+    report(label, st, ROUNDS * N)
+  if s == 42:
+    print("unreachable")
+
+# The list-returning form: still an allocation plus a copy, then a list walk.
+fn values_list(label: str, m: {i64: i64}) -> void:
+  s = 0
+  for rep in 0..4:
+    st = time.now()
+    r = 0
+    while r < ROUNDS:
+      vs = m.values()
+      for v in vs:
+        s = s + v
+      r = r + 1
+    report(label, st, ROUNDS * N)
+  if s == 42:
+    print("unreachable")
+
+entry main():
+  m = build_int(N)
+  iterate_values("values  ", m)
+  iterate_keys("keys    ", m)
+  values_list("list form", m)
+  sm = build_str(N)
+  s = 0
+  for rep in 0..4:
+    st = time.now()
+    r = 0
+    while r < ROUNDS:
+      for v in sm.values():
+        s = s + v
+      r = r + 1
+    report("str vals", st, ROUNDS * N)
+  if s == 42:
+    print("unreachable")
