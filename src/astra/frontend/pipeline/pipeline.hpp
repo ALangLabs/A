@@ -30,6 +30,10 @@ struct PipelineConfig {
   // per-file filter that matches no tests as "skip this file" instead of an
   // error, so `--filter` can select matching tests across files.
   bool scanIgnoreFilterMismatch = false;
+  // Arguments after the entry file (`a run prog.astra a b`) handed to the
+  // compiled program's `argv`, so `std:os.args()` sees them exactly as a
+  // directly executed binary would.
+  std::vector<std::string> programArgs;
 };
 struct CompiledModule { std::unique_ptr<ModuleGraph> graph; std::unique_ptr<SemaResult> sema; bool ok = false; };
 CompiledModule runFrontendPipeline(const std::string& path, std::string source, const PipelineConfig& config, DiagnosticSink& sink, std::ostream& diagOut, std::ostream& diagErr);

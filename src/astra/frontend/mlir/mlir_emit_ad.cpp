@@ -4254,10 +4254,15 @@ class MlirDialectEmitter {
 
   void emitMain() {
     if (testMode_) { emitTestMain(); return; }
-    body_ << "llvm.func @main(%argc: i32, %argv0: !llvm.ptr) -> i32 {\n";
+    // Three-parameter C main: argv needs the vector, not just argv[0], so the
+    // runtime can answer `std:os.args()`; envp stays unused.
+    body_ << "llvm.func @main(%argc: i32, %argv: !llvm.ptr, %envp: !llvm.ptr) -> i32 {\n";
     // a_runtime_init()
     body_ << "  a.runtime.call \"a_runtime_init\"() {signature = \"() -> ()\"}"
           << " : () -> ()\n";
+    // a_runtime_set_args(argc, argv): the process argument list, for os args().
+    body_ << "  a.runtime.call \"a_runtime_set_args\"(%argc, %argv)"
+          << " {signature = \"(i32, !llvm.ptr) -> ()\"} : (i32, !llvm.ptr) -> ()\n";
     if (!rootSyms_.empty()) {
       // register GC root callback marking all module globals
       body_ << "  %gr0 = llvm.mlir.addressof @__a_gc_root_mark : !llvm.ptr\n";
@@ -4316,7 +4321,7 @@ class MlirDialectEmitter {
   // harness a_test_main, which forks a child per test. Mirrors
   // LlvmEmitter::emitTestMain.
   void emitTestMain() {
-    body_ << "llvm.func @main(%argc: i32, %argv0: !llvm.ptr) -> i32 {\n";
+    body_ << "llvm.func @main(%argc: i32, %argv: !llvm.ptr, %envp: !llvm.ptr) -> i32 {\n";
     body_ << "  a.runtime.call \"a_runtime_init\"() {signature = \"() -> ()\"}"
           << " : () -> ()\n";
     body_ << "  %fnp0 = llvm.mlir.addressof @__a_main_body : !llvm.ptr\n";

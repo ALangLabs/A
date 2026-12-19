@@ -278,4 +278,19 @@ if "$A_BIN" test "$EMPTYSCAN" >"$WORK_DIR/scan_empty.out" 2>"$WORK_DIR/scan_empt
 fi
 grep -q "no test files found" "$WORK_DIR/scan_empty.err"
 
-echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), and run cache"
+# `a run prog.astra a b` forwards the words after the file to the program's
+# argv, and a compiled binary reads its own — both through os.args().
+ARGS_SRC="$WORK_DIR/args.astra"
+cat >"$ARGS_SRC" <<'EOF'
+import std:os
+print(os.args())
+EOF
+"$A_BIN" run "$ARGS_SRC" alpha "two words" --flag >"$WORK_DIR/args_run.out"
+grep -q '\["alpha", "two words", "--flag"\]' "$WORK_DIR/args_run.out"
+"$A_BIN" run "$ARGS_SRC" >"$WORK_DIR/args_none.out"
+grep -qx '\[\]' "$WORK_DIR/args_none.out"
+"$A_BIN" build "$ARGS_SRC" -o "$WORK_DIR/args_bin" >/dev/null
+"$WORK_DIR/args_bin" beta gamma >"$WORK_DIR/args_bin.out"
+grep -q '\["beta", "gamma"\]' "$WORK_DIR/args_bin.out"
+
+echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), run cache, and run argv forwarding"

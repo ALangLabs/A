@@ -132,16 +132,28 @@ bool resolveTarget(const std::string& spec, TargetDesc& t, std::ostream& err) {
 // CreateProcess a built binary directly; inherits stdin/stdout/stderr
 // (shared impl in toolchain_tools.hpp). Returns the exit code, 127 on
 // failure.
-int runBinary(const std::string& path){
-  return a::toolchain::runToolProcess(path, {});
+int runBinary(const std::string& path, const std::vector<std::string>& args){
+  return a::toolchain::runToolProcess(path, args);
 }
 #else
+// The child's argv: the binary path followed by any program arguments
+// (`a run prog.astra a b`), NUL-terminated. Owned by the caller so the
+// pointers stay valid until execv.
+std::vector<char*> binaryArgv(const std::string& path,
+                              const std::vector<std::string>& args){
+  std::vector<char*> av;
+  av.reserve(args.size()+2);
+  av.push_back(const_cast<char*>(path.c_str()));
+  for(const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+  av.push_back(nullptr);
+  return av;
+}
 // fork/exec a built binary directly; the child inherits our
 // stdin/stdout/stderr. Returns the exit code, 127 on exec failure.
-int runBinary(const std::string& path){
+int runBinary(const std::string& path, const std::vector<std::string>& args){
   pid_t pid=fork();
   if(pid<0) return 127;
-  if(pid==0){ execl(path.c_str(),path.c_str(),static_cast<char*>(nullptr)); _exit(127); }
+  if(pid==0){ std::vector<char*> av=binaryArgv(path,args); execv(path.c_str(),av.data()); _exit(127); }
   int status=0;
   while(waitpid(pid,&status,0)<0){ if(errno!=EINTR) return 127; }
   if(WIFEXITED(status)) return WEXITSTATUS(status);
@@ -1151,8 +1163,11 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
                   const std::string* keepBin = nullptr,
                   const TargetDesc* td = nullptr,
                   const std::string* entrySource = nullptr,
-                  const std::string* testFilter = nullptr) {
+                  const std::string* testFilter = nullptr,
+                  const std::vector<std::string>* programArgs = nullptr) {
   (void)in; (void)out;
+  static const std::vector<std::string> kNoArgs;
+  const std::vector<std::string>& pwArgs = programArgs ? *programArgs : kNoArgs;
   TargetDesc localTd;
   if (!td) {
     if (!resolveTarget("", localTd, err)) return kCErr;
@@ -1165,7 +1180,7 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
                             testFilter);
     std::error_code ec;
     if (cache.active && std::filesystem::exists(cache.file, ec)) {
-      int hit = runBinary(cache.file);
+      int hit = runBinary(cache.file, pwArgs);
       if (hit != 127) return hit < 0 ? kCErr : hit;
       // Unusable stale entry: fall through and recompile.
     }
@@ -1200,7 +1215,7 @@ int compileAndRun(CompiledModule& m, std::istream& in, std::ostream& out, std::o
     std::filesystem::rename(runPath, cache.file, ec2);
     if (!ec2) runPath = cache.file;
   }
-  rc = runBinary(runPath);
+  rc = runBinary(runPath, pwArgs);
   // Delete only temp artifacts; a filled cache entry must stay.
   if (cache.active && runPath == cache.file) {
     // keep
@@ -1251,9 +1266,10 @@ int executePipeline(const std::string& path,std::string source,const PipelineCon
       // stdout/stderr are inherited across execve. On execve failure
       // (e.g. a noexec cache mount) fall through to the fork path.
       err.flush();
-      ::execl(preBin.c_str(), preBin.c_str(), static_cast<char*>(nullptr));
+      std::vector<char*> av = binaryArgv(preBin, config.programArgs);
+      ::execv(preBin.c_str(), av.data());
 #endif
-      int hit = runBinary(preBin);
+      int hit = runBinary(preBin, config.programArgs);
       if(hit != 127) return hit < 0 ? kCErr : hit;
       std::filesystem::remove(preBin, ec);
       std::filesystem::remove(preBin + ".diag", ec);
@@ -1266,7 +1282,7 @@ int executePipeline(const std::string& path,std::string source,const PipelineCon
   const std::string runPath = tempPath("bin");
   int arc = ambcFastBuild(path, td.arch, config.optimizationLevel, runPath, err);
   if (arc == 0) {
-    int hit = runBinary(runPath);
+    int hit = runBinary(runPath, config.programArgs);
     std::error_code ec;
     std::filesystem::remove(runPath, ec);
     return hit < 0 ? kCErr : hit;
@@ -1286,7 +1302,8 @@ int executePipeline(const std::string& path,std::string source,const PipelineCon
       if(sidecar) sidecar << diagCapture;
     }
     return compileAndRun(m,in,out,err,false,config.optimizationLevel,
-                       preBin.empty() ? nullptr : &preBin, &td, &source, nullptr);
+                       preBin.empty() ? nullptr : &preBin, &td, &source, nullptr,
+                       &config.programArgs);
   }
 }
 int testPipeline(const std::string& path,const PipelineConfig& config,std::istream& in,std::ostream& out,std::ostream& err){
@@ -1378,7 +1395,7 @@ int testPipeline(const std::string& path,const PipelineConfig& config,std::istre
           }
           std::filesystem::remove(objPath, ec);
           if (rc == 0) {
-            int hit = runBinary(runPath);
+            int hit = runBinary(runPath, {});
             std::filesystem::remove(runPath, ec);
             return hit < 0 ? kCErr : hit;
           }
@@ -1497,7 +1514,7 @@ int replEval(const std::string& source,const PipelineConfig& config,std::istream
   DiagnosticSink sink; auto m=runFrontendPipeline("<repl>",source,config,sink,out,err); if(!m.ok) return 1;
   TargetDesc td;
   if(!resolveTarget(config.target,td,err)) return 1;
-  return compileAndRun(m,in,out,err,false,config.optimizationLevel,nullptr,&td,&source);
+  return compileAndRun(m,in,out,err,false,config.optimizationLevel,nullptr,&td,&source,nullptr,&config.programArgs);
 }
 
 namespace {

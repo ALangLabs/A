@@ -996,6 +996,7 @@ aval os_mkdir(uint64_t n, aval *argv);
 aval os_rmdir(uint64_t n, aval *argv);
 aval os_truncate(uint64_t n, aval *argv);
 aval os_getenv(uint64_t n, aval *argv);
+aval os_argv(uint64_t n, aval *argv);
 aval os_environ_all(uint64_t n, aval *argv);
 aval os_setenv(uint64_t n, aval *argv);
 aval os_unsetenv(uint64_t n, aval *argv);

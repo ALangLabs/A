@@ -431,6 +431,34 @@ aval os_truncate(uint64_t n, aval *argv) {
     return A_NONE;
 }
 
+/* ---- process arguments -------------------------------------------------- */
+
+/* Set once by the emitted `main` (see mlir_emit_ad.cpp): the CRT's argv, so
+   `os.args()` reports what the program was actually invoked with, including
+   arguments forwarded by `a run prog.astra a b`. */
+static int g_argc = 0;
+static char **g_argv = NULL;
+
+void a_runtime_set_args(int argc, char **argv) {
+    g_argc = argc;
+    g_argv = argv;
+}
+
+/* args() -> [String]: the program's arguments, without the program path
+   (Python's sys.argv[1:]). A program built with `a build` reads its own
+   argv; `a run` forwards the words after the file. */
+aval os_argv(uint64_t n, aval *argv) {
+    want_args("args", n, 0, 0);
+    (void)argv;
+    AVec out = { NULL, 0, 0 };
+    for (int i = 1; g_argv && i < g_argc; ++i) {
+        avec_push(&out, os_str_c(g_argv[i]));
+    }
+    aval r = list_from_vec(out.p, out.len, 0);
+    free(out.p);
+    return r;
+}
+
 /* ---- environment -------------------------------------------------------- */
 
 #if !defined(_WIN32)
