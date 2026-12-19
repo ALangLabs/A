@@ -87,6 +87,14 @@ aval bi_unsafe_set(uint64_t n, aval *argv) {
             a->flags |= ARR_F_NOMIX;
             arr_ensure_aval(a);
         }
+        if (arr_half(a)) {
+            if (is_num(argv[2])) {
+                arr_half_items(a)[i] =
+                    a_half_bits(num_to_double(argv[2]), arr_bf16(a));
+                return A_NONE;
+            }
+            arr_ensure_aval(a);
+        }
         if (arr_f32(a)) {
             if (is_num(argv[2])) {
                 arr_f32_items(a)[i] = (float)num_to_double(argv[2]);

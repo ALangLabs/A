@@ -37,7 +37,7 @@ static const double *f64_ptr(AArr *a) {
        callers below keep their single verified-double view. (The dtype-
        tagged entry points added for f32 weights bypass this and read the
        float buffer directly.) */
-    if (arr_f32(a)) arr_ensure_aval(a);
+    if (arr_f32(a) || arr_half(a)) arr_ensure_aval(a);
     return a_arr_f64_ptr(a);
 }
 
@@ -622,11 +622,11 @@ static void f32s_chunk(void *vctx, int64_t lo, int64_t hi) {
 
 /* Element kinds for bulk_decode's dtype argument (string name or code). */
 enum {
-    BD_F64 = 0, BD_F32, BD_F16, BD_I64, BD_I32, BD_I16, BD_I8,
+    BD_F64 = 0, BD_F32, BD_F16, BD_BF16, BD_I64, BD_I32, BD_I16, BD_I8,
     BD_U32, BD_U16, BD_U8, BD_KIND_COUNT
 };
 
-static const uint8_t g_bd_size[BD_KIND_COUNT] = {8, 4, 2, 8, 4, 2, 1, 4, 2, 1};
+static const uint8_t g_bd_size[BD_KIND_COUNT] = {8, 4, 2, 2, 8, 4, 2, 1, 4, 2, 1};
 
 static int bulk_decode_kind(const char *who, aval v) {
     AObj *o = obj_of(v);
@@ -636,6 +636,7 @@ static int bulk_decode_kind(const char *who, aval v) {
             if (!strcmp(s, "f8") || !strcmp(s, "f64")) return BD_F64;
             if (!strcmp(s, "f4") || !strcmp(s, "f32")) return BD_F32;
             if (!strcmp(s, "f2") || !strcmp(s, "f16")) return BD_F16;
+            if (!strcmp(s, "bf16") || !strcmp(s, "bfloat16") || !strcmp(s, "bf")) return BD_BF16;
             if (!strcmp(s, "i8") || !strcmp(s, "i64")) return BD_I64;
             if (!strcmp(s, "i4") || !strcmp(s, "i32")) return BD_I32;
             if (!strcmp(s, "i2") || !strcmp(s, "i16")) return BD_I16;
@@ -712,6 +713,13 @@ static void bulk_decode_chunk(void *vctx, int64_t lo, int64_t hi) {
                 uint16_t h;
                 memcpy(&h, p, 2);
                 c->dst[i] = mkdouble(bd_half_to_double(h));
+                p += 2;
+                break;
+            }
+            case BD_BF16: {
+                uint16_t h;
+                memcpy(&h, p, 2);
+                c->dst[i] = mkdouble(a_half_to_double(h, 1));
                 p += 2;
                 break;
             }
@@ -816,6 +824,35 @@ aval bi_bulk_decode(uint64_t n, aval *argv) {
     a_par_for(count, (int64_t)1 << 16, bulk_decode_chunk, &c);
     return mkobj(a);
 }
+
+/* f16s(src, off, count) / bf16s(src, off, count): a list whose element
+   storage IS the 16-bit buffer at `off` in `src`. No widening, no per-element
+   work beyond the bounds check and one memcpy, which is what keeps loading a
+   half-precision checkpoint at memcpy speed instead of the f64 widening the
+   old bulk_decode path paid. */
+static aval half_from_payload(const char *who, uint64_t n, aval *argv, int bf16) {
+    want_args(who, n, 3, 3);
+    const char *data;
+    uint64_t dlen;
+    AObj *o = obj_of(argv[0]);
+    if (o && o->type == T_BYTES) {
+        ABytes *b = (ABytes *)o;
+        data = b->data;
+        dlen = b->h.len;
+    } else {
+        data = str_data(argv[0], &dlen);
+    }
+    int64_t off = a_int_full(argv[1]);
+    int64_t count = a_int_full(argv[2]);
+    if (off < 0 || count < 0) panicf("%s: negative byte offset or count", who);
+    if ((uint64_t)off > dlen || (uint64_t)count > (dlen - (uint64_t)off) / 2u ||
+        (uint64_t)count > UINT32_MAX)
+        panicf("%s: range out of bounds", who);
+    return a_half_list((uint64_t)count, (const uint16_t *)(const void *)(data + off), bf16);
+}
+
+aval bi_f16s(uint64_t n, aval *argv) { return half_from_payload("f16s", n, argv, 0); }
+aval bi_bf16s(uint64_t n, aval *argv) { return half_from_payload("bf16s", n, argv, 1); }
 
 aval bi_f32s(uint64_t n, aval *argv) {
     want_args("f32s", n, 3, 3);

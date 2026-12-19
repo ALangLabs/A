@@ -32,6 +32,8 @@ static uint32_t store_kind_of(const AArr *a) {
     if (arr_packed(a)) return ASTORE_I64;
     if (arr_boolb(a)) return ASTORE_BOOLB;
     if (arr_f32(a)) return ASTORE_F32;
+    if (arr_f16(a)) return ASTORE_F16;
+    if (arr_bf16(a)) return ASTORE_BF16;
     if (a->flags & ARR_F_F64) return ASTORE_F64;
     return ASTORE_AVAL;
 }
@@ -47,6 +49,7 @@ static size_t store_elem_size(uint32_t kind) {
         case ASTORE_I64: case ASTORE_F64: return sizeof(int64_t);
         case ASTORE_BOOLB: return 1;
         case ASTORE_F32: return sizeof(float);
+        case ASTORE_F16: case ASTORE_BF16: return sizeof(uint16_t);
         default: return sizeof(aval);
     }
 }
@@ -156,7 +159,8 @@ void arr_reserve(AArr *a, uint64_t need) {
     arr_cow(a);            /* shared buffer: take a private copy */
     /* Safety net: any caller that reserved aval capacity on a packed
        or byte-packed array first converts it back to aval storage. */
-    if (arr_packed(a) || arr_boolb(a) || arr_f32(a)) arr_ensure_aval(a);
+    if (arr_packed(a) || arr_boolb(a) || arr_f32(a) || arr_half(a))
+        arr_ensure_aval(a);
     if (need <= a->h.cap) return;
     uint64_t nc = arr_next_cap(a->h.cap, need);
     a->items = (aval *)xrealloc(a->items, (size_t)nc * sizeof(aval));
@@ -178,6 +182,9 @@ void arr_reserve_i64(AArr *a, uint64_t need) {
 int arr_packed(const AArr *a) { return (a->flags & ARR_F_PACKED) != 0; }
 int arr_boolb(const AArr *a) { return (a->flags & ARR_F_BOOLB) != 0; }
 int arr_f32(const AArr *a) { return (a->flags & ARR_F_F32) != 0; }
+int arr_f16(const AArr *a) { return (a->flags & ARR_F_F16) != 0; }
+int arr_bf16(const AArr *a) { return (a->flags & ARR_F_BF16) != 0; }
+int arr_half(const AArr *a) { return (a->flags & (ARR_F_F16 | ARR_F_BF16)) != 0; }
 
 void arr_reserve_f32(AArr *a, uint64_t need) {
     arr_cow(a);
@@ -193,6 +200,21 @@ void arr_reserve_f32(AArr *a, uint64_t need) {
    arr_try_pack may pack the array again if it is still all-integer. */
 void arr_ensure_aval(AArr *a) {
     arr_cow(a);            /* converts this header, never a shared buffer */
+    if (arr_half(a)) {
+        /* Every half/bfloat16 is exactly a double, so promotion keeps
+           every value and only the encoding changes. */
+        int bf16 = arr_bf16(a);
+        uint64_t cap = a->h.cap ? a->h.cap : 1;
+        aval *items = (aval *)xmalloc((size_t)cap * sizeof(aval));
+        const uint16_t *hs = arr_half_items(a);
+        for (uint64_t i = 0; i < a->h.len; ++i)
+            items[i] = mkdouble(a_half_to_double(hs[i], bf16));
+        free(a->iitems);
+        a->iitems = NULL;
+        a->items = items;
+        a->flags &= ~(ARR_F_F16 | ARR_F_BF16);
+        return;
+    }
     if (arr_f32(a)) {
         /* float -> double is exact, so every element keeps its value and
            only the aval encoding changes. */
@@ -301,6 +323,8 @@ aval arr_elem(const AArr *a, uint64_t i) {
     if (arr_boolb(a))
         return ((const uint8_t *)a->iitems)[k] ? A_TRUE : A_FALSE;
     if (arr_f32(a)) return mkdouble((double)arr_f32_items(a)[k]);  /* promote */
+    if (arr_half(a))
+        return mkdouble(a_half_to_double(arr_half_items(a)[k], arr_bf16(a)));
     return arr_packed(a) ? mkint_full(a->iitems[k]) : a->items[k];
 }
 
@@ -422,7 +446,7 @@ void arr_push(AArr *a, aval v) {
 void arr_push_int(AArr *a, aval v) {
     arr_cow(a);
     if (a->h.len == UINT32_MAX) panicf("array too large");
-    if (arr_boolb(a)) arr_ensure_aval(a);
+    if (arr_boolb(a) || arr_half(a)) arr_ensure_aval(a);
     /* An f32 list keeps single-precision storage for int pushes too:
        fall through to arr_push, which truncates the value to a float
        instead of packing. */
@@ -526,6 +550,8 @@ aval bi_array_dtype(uint64_t n, aval *argv) {
         AArr *a = (AArr *)o;
         const char *k = NULL;
         if (arr_f32(a)) k = "f32";
+        else if (arr_f16(a)) k = "f16";
+        else if (arr_bf16(a)) k = "bf16";
         else if (arr_packed(a)) k = "i64";
         else if (arr_boolb(a)) k = "bool";
         else if (a->flags & ARR_F_F64) k = "f64";

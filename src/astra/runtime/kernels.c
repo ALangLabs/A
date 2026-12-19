@@ -1203,8 +1203,10 @@ static int parse_dtype(const char *name, aval v) {
     return (int)d;
 }
 
-/* IEEE binary16 encode (round-to-nearest-even), inf/nan preserving. */
-static uint16_t f16_bits(double d) {
+/* IEEE binary16 encode (round-to-nearest-even), inf/nan preserving.
+   Exported: the runtime's f16/bf16 *storage* decodes with the same codec
+   these dtype casts use, so a stored half and a cast half cannot drift. */
+uint16_t a_f16_bits(double d) {
     float fd = (float)d;
     uint32_t f;
     memcpy(&f, &fd, 4);
@@ -1246,7 +1248,7 @@ static uint16_t f16_bits(double d) {
     return (uint16_t)(sign | h | hm);
 }
 
-static double f16_to_double(uint16_t h) {
+double a_f16_to_double(uint16_t h) {
     const uint32_t exp = (h >> 10) & 0x1Fu;
     const uint32_t mant = h & 0x3FFu;
     double v;
@@ -1256,18 +1258,16 @@ static double f16_to_double(uint16_t h) {
     return (h & 0x8000u) ? -v : v;
 }
 
-static double bf16_round(double d);
-
 /* bf16 is the top 16 bits of the f32 encoding, so bits are a truncation
  * after the same round-to-nearest-even step bf16_round applies. */
-static uint16_t bf16_bits(double d) {
-    float fd = (float)bf16_round(d);
+uint16_t a_bf16_bits(double d) {
+    float fd = (float)a_bf16_round(d);
     uint32_t u;
     memcpy(&u, &fd, 4);
     return (uint16_t)(u >> 16);
 }
 
-static double bf16_round(double d) {
+double a_bf16_round(double d) {
     float fd = (float)d;
     uint32_t u;
     memcpy(&u, &fd, 4);
@@ -1281,8 +1281,8 @@ static double bf16_round(double d) {
 static double dt_round_one(int dtype, double d) {
     switch (dtype) {
         case KD_F32: return (double)(float)d;
-        case KD_BF16: return bf16_round(d);
-        case KD_F16: return f16_to_double(f16_bits(d));
+        case KD_BF16: return a_bf16_round(d);
+        case KD_F16: return a_f16_to_double(a_f16_bits(d));
         default: return d;
     }
 }
@@ -1322,7 +1322,7 @@ aval kernels_dt_bits(uint64_t n, aval *argv) {
         }
         case KD_BF16:
         case KD_F16: {
-            uint16_t h = dtype == KD_F16 ? f16_bits(x) : bf16_bits(x);
+            uint16_t h = dtype == KD_F16 ? a_f16_bits(x) : a_bf16_bits(x);
             return mkint_full((int64_t)h);
         }
         default: {
@@ -1348,9 +1348,9 @@ aval kernels_dt_bits_arr(uint64_t n, aval *argv) {
             memcpy(&u, &f, 4);
             out[i] = (int64_t)u;
         } else if (dtype == KD_F16) {
-            out[i] = (int64_t)f16_bits(x);
+            out[i] = (int64_t)a_f16_bits(x);
         } else if (dtype == KD_BF16) {
-            out[i] = (int64_t)bf16_bits(x);
+            out[i] = (int64_t)a_bf16_bits(x);
         } else {
             uint64_t u;
             memcpy(&u, &x, 8);
@@ -1375,7 +1375,7 @@ aval kernels_dt_from_bits(uint64_t n, aval *argv) {
             return mkdouble((double)f);
         }
         case KD_F16:
-            return mkdouble(f16_to_double((uint16_t)(uint64_t)bits));
+            return mkdouble(a_f16_to_double((uint16_t)(uint64_t)bits));
         case KD_BF16: {
             uint32_t u = (uint32_t)((uint64_t)bits & 0xFFFFu) << 16;
             float f;
@@ -1406,7 +1406,7 @@ aval kernels_dt_from_bits_arr(uint64_t n, aval *argv) {
             memcpy(&f, &u, 4);
             out[i] = (double)f;
         } else if (dtype == KD_F16) {
-            out[i] = f16_to_double((uint16_t)(uint64_t)bits);
+            out[i] = a_f16_to_double((uint16_t)(uint64_t)bits);
         } else if (dtype == KD_BF16) {
             uint32_t u = (uint32_t)((uint64_t)bits & 0xFFFFu) << 16;
             float f;

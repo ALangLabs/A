@@ -66,6 +66,12 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
       {"f32s", {"f32s", "f32s(data: String | Bytes, byte_offset: int, count: int) -> [f64]",
                 "Bulk-decodes count little-endian binary32 values starting at byte_offset; the fast path for binary weight files (safetensors).",
                 "f32list, matvec, read_bytes"}},
+      {"f16s", {"f16s", "f16s(data: String | Bytes, byte_offset: int, count: int) -> [f64]",
+                "Bulk-decodes count little-endian binary16 (half) values starting at byte_offset into 16-bit element storage, with no widening: a load is a memcpy and a write-back re-encodes byte-identically. array_dtype reports 'f16'.",
+                "bf16s, f32s, array_dtype"}},
+      {"bf16s", {"bf16s", "bf16s(data: String | Bytes, byte_offset: int, count: int) -> [f64]",
+                 "Bulk-decodes count little-endian bfloat16 values (the top 16 bits of a binary32) into 16-bit element storage, with no widening. array_dtype reports 'bf16'.",
+                 "f16s, f32s, array_dtype"}},
       {"f32list", {"f32list", "f32list(seq) -> [f32]",
                    "Copies a sequence into a list whose element storage is IEEE binary32 (4 bytes per element "
                    "instead of 8). Reads promote to f64, stores round to binary32, and a non-numeric element "
@@ -82,7 +88,7 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
                        "\"object\". Derived from the buffer, so it never disagrees with what a kernel will read.",
                        "f32list"}},
       {"bulk_decode", {"bulk_decode", "bulk_decode(data: String | Bytes, byte_offset: int, count: int, dtype: str | int) -> [f64]",
-                       "Bulk little-endian array decode: count elements of dtype ('f8'/'f4'/'f2'/'i8'/'i4'/'i2'/'i1'/'u4'/'u2'/'u1', or its index in that order) starting at byte_offset, widened into a fresh [f64]. The range is bounds-checked against the buffer, so a truncated payload panics instead of reading past it. The generic form of f32s.",
+                       "Bulk little-endian array decode: count elements of dtype ('f8'/'f4'/'f2'/'bf16'/'i8'/'i4'/'i2'/'i1'/'u4'/'u2'/'u1', or its index in that order) starting at byte_offset, widened into a fresh [f64]. The range is bounds-checked against the buffer, so a truncated payload panics instead of reading past it. The generic form of f32s; use f16s/bf16s instead when the 16-bit storage should be kept.",
                        "f32s"}},
       {"linalg_bmm", {"linalg_bmm", "linalg_bmm(a, b, nbatch, m, k, n) -> [f64]",
                       "Internal kernel: batched matmul over equal contiguous batch dims; flat (nbatch,m,k) times (nbatch,k,n) row-major.",

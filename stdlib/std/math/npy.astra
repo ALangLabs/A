@@ -8,7 +8,11 @@
 #
 # Supported dtypes (all decoded into an f64 `NDArray`, A's array dtype):
 #
-#   '<f2'                 binary16  (lossless: every half is exactly a double)
+#   '<f2'                 binary16  (decoded by the native `f16s` kernel into
+#                                    half element storage, so a load is a memcpy
+#                                    and a write-back is byte-exact)
+#   '<V2' '|V2' 'bf16'    bfloat16 (ml_dtypes' raw 2-byte descriptor; same
+#                                    zero-copy path through `bf16s`)
 #   '<f4'                 binary32  (lossless; decoded by the native `f32s` kernel)
 #   '<f8'                 binary64  (lossless)
 #   '|i1' '<i2' '<i4' '<i8'   signed integers   (exact while |v| <= 2^53)
@@ -17,7 +21,8 @@
 # Rejected with an explicit error instead of being misread:
 #   * big-endian ('>...') descriptors, and fortran_order True (the payload is
 #     column-major and would come back transposed).
-#   * structured / sub-array / string descriptors ('[', 'S', 'U', 'V', 'O'),
+#   * structured / sub-array / string descriptors ('[', 'S', 'U', 'O'), and any
+#     'V' descriptor other than the raw 2-byte bfloat16 one,
 #     '<u8' (values above 2^63 do not fit the i64 element arithmetic), and
 #     format 3.0 (UTF-8 unicode dtype) headers.
 #   * truncated files, and a header whose shape claims more bytes than the
@@ -66,6 +71,10 @@ fn npy_dtype_info(descr: str) -> [i64]:
         body = descr[1..len(descr)]
     if body == "f2":
         return [2, 0]
+    # bfloat16 has no NumPy type code; ml_dtypes writes it as a raw 2-byte
+    # void ('<V2' / '|V2'), and some writers spell the descriptor 'bf16'.
+    if body == "V2" or body == "bf16" or body == "bfloat16":
+        return [2, 3]
     if body == "f4":
         return [4, 0]
     if body == "f8":
@@ -88,11 +97,11 @@ fn npy_dtype_info(descr: str) -> [i64]:
         panic("npy: dtype '" + descr + "' is not supported (u64 values above 2^63 do not fit an f64 array)")
     if body == "b1":
         return [1, 2]
-    panic("npy: unsupported dtype '" + descr + "' (supported: <f2 <f4 <f8 |i1 <i2 <i4 <i8 |u1 <u2 <u4)")
+    panic("npy: unsupported dtype '" + descr + "' (supported: <f2 <f4 <f8 <V2(bf16) |i1 <i2 <i4 <i8 |u1 <u2 <u4)")
     return [1, 1]
 
 fn npy_supported_dtypes() -> [str]:
-    return ["<f2", "<f4", "<f8", "|i1", "<i2", "<i4", "<i8", "|u1", "<u2", "<u4"]
+    return ["<f2", "<f4", "<f8", "<V2", "|i1", "<i2", "<i4", "<i8", "|u1", "<u2", "<u4"]
 
 # '<i4' -> 'i4': the spelling `bulk_decode` accepts (the decode side keeps
 # the integer kinds apart; the encode side below only needs the float ones).
@@ -103,6 +112,8 @@ fn decode_dtype_name(descr: str) -> str:
         body = descr[1..len(descr)]
     if body == "b1":
         return "u1"
+    if body == "V2" or body == "bf16" or body == "bfloat16":
+        return "bf16"
     return body
 
 # '<f4' -> 'f32': the spelling `kernel_ops.dt_bits_arr` accepts.
@@ -113,6 +124,8 @@ fn kernel_dtype_name(descr: str) -> str:
         body = descr[1..len(descr)]
     if body == "f2":
         return "f16"
+    if body == "V2" or body == "bf16" or body == "bfloat16":
+        return "bf16"
     if body == "f4":
         return "f32"
     return "f64"
@@ -296,11 +309,25 @@ fn npy_meta(path: str) -> NpyMeta:
     _npy_check_meta(m)
     return m
 
+# A half payload decodes straight into 16-bit element storage: no widening,
+# no per-element work, so loading a half checkpoint costs a memcpy. The
+# kernels then read it through the ordinary numeric promotion (a half is
+# exactly a double), which is the upcast-on-read the design asks for.
+fn _npy_half_array(src, off: i64, count: i64, descr: str, shape: [i64]) -> NDArray:
+    if descr == "<f2":
+        return NDArray(f16s(src, off, count), shape)
+    return NDArray(bf16s(src, off, count), shape)
+
 fn npy_load_bytes(b: Bytes) -> NDArray:
     """Decode a `.npy` buffer into an NDArray."""
     m = npy_parse_header(b)
     _npy_check_meta(m)
-    return NDArray(npy_decode_payload(b, m.data_offset, npy_count(m.shape), m.descr), m.shape)
+    count = npy_count(m.shape)
+    _check_payload(len(b), m.data_offset, count, m.descr)
+    info = npy_dtype_info(m.descr)
+    if info[1] == 3 or m.descr == "<f2":
+        return _npy_half_array(b, m.data_offset, count, m.descr, m.shape)
+    return NDArray(npy_decode_payload(b, m.data_offset, count, m.descr), m.shape)
 
 fn npy_load_str(s: str, total_bytes: i64) -> NDArray:
     """Decode a `.npy` container held as a String (a read_file result) whose
@@ -313,10 +340,18 @@ fn npy_load_str(s: str, total_bytes: i64) -> NDArray:
     _check_payload(total_bytes, m.data_offset, count, m.descr)
     if m.descr == "<f4":
         return NDArray(f32s(s, m.data_offset, count), m.shape)
+    # Half payloads decode into 16-bit element storage straight out of the
+    # String, exactly like the f32 path: no copy, no widening.
+    if m.descr == "<f2":
+        return _npy_half_array(s, m.data_offset, count, "<f2", m.shape)
+    if npy_dtype_info(m.descr)[1] == 3:
+        return _npy_half_array(s, m.data_offset, count, m.descr, m.shape)
     return NDArray(npy_decode_payload(Bytes(s), m.data_offset, count, m.descr), m.shape)
 
 fn load_npy(path: str) -> NDArray:
-    """Read a `.npy` file into an f64 NDArray."""
+    """Read a `.npy` file into an NDArray. Float payloads keep the storage
+    they were written with (`array_dtype` reports f16/bf16/f32/f64); integer
+    payloads decode to f64 element values."""
     return npy_load_str(read_file(path), file_size(path))
 
 # --- payload encoding ----------------------------------------------------------
@@ -344,7 +379,7 @@ fn npy_encode_payload(a: NDArray, descr: str) -> Bytes:
     kind = info[1]
     n = len(a.data)
     out = Bytes(n * size)
-    if kind == 0:
+    if kind == 0 or kind == 3:
         bits = kernel_ops.dt_bits_arr(a.data, kernel_dtype_name(descr))
         for k in 0..n:
             _put_le(out, k * size, bits[k], size)

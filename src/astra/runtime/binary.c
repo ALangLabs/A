@@ -325,7 +325,7 @@ aval bi_binary_decode(uint64_t n, aval *argv) {
     if (!o || (o->type != T_LIST && o->type != T_TUPLE && o->type != T_SET))
         panicf("'binary.decode' expects an array of byte values (0-255)");
     AArr *a = (AArr *)o;
-    if (arr_boolb(a)) arr_ensure_aval(a);
+    if (arr_boolb(a) || arr_half(a)) arr_ensure_aval(a);
     BinReader r;
     r.p = (uint8_t *)xmalloc(a->h.len ? a->h.len : 1);
     r.len = r.pos = 0;
