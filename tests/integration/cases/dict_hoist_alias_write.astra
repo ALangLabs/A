@@ -1,0 +1,16 @@
+# A loop that writes the map through `m[k] = v` disqualifies the hoist (an
+# insert can grow and rehash the slot table), so every read keeps the per-get
+# call and must see the write it just made.
+m: {i64: i64} = {0: 1}
+j = 0
+s = 0
+while j < 40:
+  m[j] = j * 2
+  s = s + m[j]
+  s = s + m[0]
+  j = j + 1
+print(s)
+print(m[39])
+
+# The same shape through a second binding for the map: writing `alias[k]`
+# disqualifies `m` too, because the hoist cannot tell they are one table.

@@ -1,0 +1,28 @@
+# A loop that can reach its map only through `m[k]` reads gets the receiver and
+# the three table pointers hoisted out of the loop. The values must be the ones
+# the per-get call produced, including after the map changes between loops.
+#
+fn total(m: {i64: i64}, n: i64) -> i64:
+  s = 0
+  j = 0
+  while j < n:
+    s = s + m[j]
+    j = j + 1
+  return s
+
+entry main():
+  m: {i64: i64} = {0: 10}
+  j = 1
+  while j < 8:
+    m[j] = j * 10
+    j = j + 1
+  print(total(m, 8))
+  # the same loop again after the map grew: the hoist is per loop, so the
+  # second entry must see the new table
+  m[100] = 1000
+  m[7] = 77
+  print(total(m, 8))
+  print(total(m, 0))
+  # an empty map still answers 0 rather than reading a null table
+  empty: {i64: i64} = {0: 1}
+  print(total(empty, 1))

@@ -43,6 +43,8 @@ inline const std::pair<const char*, const char*> kRuntimeSigs[] = {
     {"a_dict_new", "() -> i64"}, {"a_dict_set", "(i64, i64, i64) -> i64"},
     {"a_dict_get", "(i64, i64, i64) -> i64"},
     {"a_dict_has", "(i64, i64) -> i64"},
+    {"a_dict_hash", "(i64) -> i64"}, {"a_dict_key_eq", "(i64, i64) -> i64"},
+    {"a_dict_val_i64", "(i64) -> i64"},
     {"a_set_new", "() -> i64"}, {"a_set_add", "(i64, i64) -> i64"},
     {"a_range_new", "(i64, i64, i64) -> i64"},
     {"a_range_bound", "(i64, i64) -> i64"},

@@ -158,6 +158,32 @@ aval a_dict_at(aval d, aval k) {
     return dp->pairs[i].v;
 }
 
+/* The two halves the emitted hoisted probe calls instead of re-deriving them:
+   the hash (whose numeric contract is `1 == 1.0` hashes equally) and the key
+   equality (which owns the cross-kind rules). Both are the same functions the
+   entry above uses, exported so a fast path cannot drift from them. */
+uint64_t a_dict_hash(aval k) { return dict_key_hash(k); }
+/* a_dict_at_i64's value contract for a value the emitted probe already
+   loaded: a non-integral stored value panics instead of being truncated. */
+int64_t a_dict_val_i64(aval v) {
+    if (a_is_int(v)) return a_int_val(v);
+    if (is_int_val(v)) return int_val_full(v);
+    if (a_is_double(v) && a_double_val(v) == (double)(int64_t)a_double_val(v))
+        return (int64_t)a_double_val(v);
+    panicf("map value is not an Int");
+}
+int64_t a_dict_key_eq(aval a, aval b) { return dict_key_eq(a, b) ? 1 : 0; }
+
+/* Layout the emitted hoisted probe hard-codes (mlir_emit_ad.cpp,
+   emitDictHoist): ADict embeds AObj first, so the header is 16 bytes and the
+   three fields the probe hoists sit at 16/24/32. APair is two avals. A change
+   to any of these must change the emitter in the same commit. */
+_Static_assert(sizeof(AObj) == 16, "AObj header size");
+_Static_assert(offsetof(ADict, pairs) == 16, "ADict::pairs offset");
+_Static_assert(offsetof(ADict, slots) == 24, "ADict::slots offset");
+_Static_assert(offsetof(ADict, scap) == 32, "ADict::scap offset");
+_Static_assert(sizeof(APair) == 16, "APair size");
+
 /* Unboxed map reads, emitted when Sema proved the map's value type: the
    value leaves as a raw scalar so the caller's arithmetic stays unboxed
    (box -> add -> unbox per element was ~35% of a map statement). The

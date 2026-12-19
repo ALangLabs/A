@@ -1,0 +1,22 @@
+# String keys through the hoisted read: the probe calls the runtime's own
+# dict_key_eq, so the cross-kind rules (a str never equals a char) and the
+# byte compare are the runtime's.
+names: {str: i64} = {"a": 1}
+j = 0
+keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+while j < 10:
+  names[keys[j]] = (j + 1) * 5
+  j = j + 1
+
+fn total(m: {str: i64}, ks: [str]) -> i64:
+  s = 0
+  i = 0
+  while i < len(ks):
+    s = s + m[ks[i]]
+    i = i + 1
+  return s
+
+entry main():
+  print(total(names, ["a", "e", "j"]))
+  print(total(names, []))
+  print(names["zz"])

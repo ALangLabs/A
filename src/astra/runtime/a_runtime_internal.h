@@ -894,6 +894,9 @@ aval a_dict_new(void);
 aval a_deepcopy(aval v);
 aval a_struct_new(aval name, aval methods, aval methodFns);
 aval a_dict_set(aval d, aval k, aval v);
+uint64_t a_dict_hash(aval k);          /* dict_key_hash, for the emitted probe */
+int64_t a_dict_key_eq(aval a, aval b); /* dict_key_eq as 0/1 */
+int64_t a_dict_val_i64(aval v);        /* a_dict_at_i64's value check */
 aval a_dict_get(aval d, aval k, aval dflt);
 aval a_dict_has(aval d, aval k);
 aval a_set_new(void);

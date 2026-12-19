@@ -10,6 +10,10 @@ other languages.
 - `benchmarks/collections/dict_read_floor.c` — C harness for the map-read
   runtime floor (`a_dict_at` with pre-boxed keys, int- and str-keyed maps); the
   numbers behind [docs/dict-read-floor.md](../../dict-read-floor.md).
+- `benchmarks/collections/dict_hoist.astra` — the map read in a loop with the
+  receiver and table pointers hoisted (route A of
+  [docs/dict-read-floor.md](../../dict-read-floor.md)): a typed helper summing
+  an int-keyed and a str-keyed map.
 - `benchmarks/collections/dict_batch_shapes.astra` — the A-level shapes that
   settled the batched-read route: a `m[k]` loop against `m.values()` copy and
   iteration shapes. Run it with `a run`, no arguments.

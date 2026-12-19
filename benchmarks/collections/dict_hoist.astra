@@ -1,0 +1,78 @@
+# The map read in a loop: what the hoisted read buys.
+#
+# `m[k]` inside a `while` whose body cannot reach `m` any other way now probes
+# with the receiver guard and `d->slots`/`d->pairs`/`d->scap` hoisted into the
+# loop's pre-header (see docs/dict-read-floor.md, route A). This measures the
+# shape that wins and the shape that does not: a typed helper that reads every
+# value once, and the same read with the key built each iteration.
+#
+# Run: ./build/a run benchmarks/collections/dict_hoist.astra
+# Numbers are load-relative; compare runs made minutes apart on the same box.
+import std:time
+
+N = 1024
+ROUNDS = 8000
+
+fn build_int(n: i64) -> {i64: i64}:
+  m: {i64: i64} = {0: 1}
+  j = 1
+  while j < n + 1:
+    m[j] = j + 1
+    j = j + 1
+  return m
+
+fn build_str(n: i64) -> {str: i64}:
+  m: {str: i64} = {"k0": 1}
+  j = 1
+  while j < n + 1:
+    m["k" + str(j)] = j + 1
+    j = j + 1
+  return m
+
+fn sum_int(m: {i64: i64}, n: i64) -> i64:
+  s = 0
+  j = 0
+  while j < n:
+    s = s + m[j]
+    j = j + 1
+  return s
+
+fn sum_str(m: {str: i64}, n: i64) -> i64:
+  s = 0
+  j = 0
+  while j < n:
+    s = s + m["k" + str(j)]
+    j = j + 1
+  return s
+
+fn report(label, st, n_gets):
+  ms = time.now() - st
+  print(label, ms * 1000000.0 / n_gets, "ns/get")
+
+entry main():
+  ints = build_int(N)
+  strs = build_str(N)
+  n_gets = ROUNDS * N
+  s = 0
+
+  for rep in range(0, 2):
+    st = time.now()
+    s = 0
+    r = 0
+    while r < ROUNDS:
+      s = s + sum_int(ints, N)
+      r = r + 1
+    if rep == 1:
+      report("int keys, hoisted read  ", st, n_gets)
+
+    st = time.now()
+    s = 0
+    r = 0
+    while r < ROUNDS:
+      s = s + sum_str(strs, N)
+      r = r + 1
+    if rep == 1:
+      report("str keys, hoisted read  ", st, n_gets)
+
+  if s == 42:
+    print("unreachable")

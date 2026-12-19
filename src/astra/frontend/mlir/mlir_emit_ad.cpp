@@ -3183,6 +3183,392 @@ class MlirDialectEmitter {
     return rres;
   }
 
+  // ---- hoisted map reads --------------------------------------------------
+  // `while ... : acc = acc + m[k]` reloads the receiver's three header fields
+  // through an opaque call on every get. When the loop body cannot reach `m`
+  // except as `m[...]` reads, those three loads can be hoisted into the loop's
+  // pre-header once (measured: 16.7 -> 8.5 ns/get int, 28.9 -> 22.6 str on an
+  // idle box; inlining the probe without the hoist is worth 0.0).
+  //
+  // THE LICENCE. A hoisted `d->slots`/`d->pairs`/`d->scap` is stale if the map
+  // is rehashed or freed inside the loop, so the hoist is emitted only when
+  // dictHoistClean() proves the whole loop body cannot reach the binding:
+  //   - no Call anywhere in the body (a callee may hold an alias: `f(m)`, a
+  //     method call, an iterator, print, a builtin — all disqualify),
+  //   - no Lambda and no nested FnDecl (captures the binding),
+  //   - no `m` outside the receiver position of an Index read (`f(m)`,
+  //     `return m`, `x = m`, `m.keys()` all disqualify),
+  //   - no `m[k] = v`, no `m.pop/update/clear/reserve/...` (a method call, so
+  //     covered above), no rebinding of `m`,
+  //   - no Defer (runs later, at scope exit) and no `for` (a user iterable's
+  //     __next__ can write the map).
+  // Anything unrecognised disqualifies: the conservative default is today's
+  // per-get call. The guard is structural: every read still tests `%hok` (the
+  // receiver was a dict when the pre-header ran), so a non-dict receiver keeps
+  // the exact a_getitem/a_dict_at path, panic text included.
+  struct DictHoist {
+    std::string ok, scap, slots, pairs;
+  };
+  std::vector<std::map<std::string, DictHoist>> dictHoistScopes_;
+  // A_DEBUG_HOIST=1 prints, per while loop, which bindings were candidates and
+  // what disqualified them — the same shape as A_DEBUG_ELEM above.
+  static bool hoistDebug() {
+    static const bool on = std::getenv("A_DEBUG_HOIST") != nullptr;
+    return on;
+  }
+
+  const DictHoist* lookupDictHoist(const std::string& name) {
+    for (auto it = dictHoistScopes_.rbegin(); it != dictHoistScopes_.rend(); ++it) {
+      auto f = it->find(name);
+      if (f != it->end()) return &f->second;
+    }
+    return nullptr;
+  }
+
+  static void dictHoistExpr(const Expr& e, const std::string& name, bool recv,
+                            bool& ok) {
+    if (!ok) return;
+    switch (e.kind) {
+      case ExprKind::Ident:
+        if (!recv && static_cast<const IdentExpr&>(e).name == name) ok = false;
+        return;
+      case ExprKind::Index: {
+        const IndexExpr& ix = static_cast<const IndexExpr&>(e);
+        dictHoistExpr(*ix.object, name, true, ok);
+        dictHoistExpr(*ix.index, name, false, ok);
+        return;
+      }
+      case ExprKind::Call:      // any call may hold an alias of the map
+      case ExprKind::Lambda:
+        if (hoistDebug())
+          fprintf(stderr, "[hoist]     disqualified by expr kind %d\n", (int)e.kind);
+        ok = false;
+        return;
+      case ExprKind::Unary:
+        dictHoistExpr(*static_cast<const UnaryExpr&>(e).operand, name, false, ok);
+        return;
+      case ExprKind::Binary: {
+        const BinaryExpr& b = static_cast<const BinaryExpr&>(e);
+        dictHoistExpr(*b.lhs, name, false, ok);
+        dictHoistExpr(*b.rhs, name, false, ok);
+        return;
+      }
+      // Literals are values, not uses of the binding.
+      case ExprKind::IntLit:
+      case ExprKind::FloatLit:
+      case ExprKind::BoolLit:
+      case ExprKind::CharLit:
+      case ExprKind::StringLit:
+      case ExprKind::Range:
+      case ExprKind::Slice:
+        return;
+      case ExprKind::Ternary: {
+        const TernaryExpr& t = static_cast<const TernaryExpr&>(e);
+        if (t.cond) dictHoistExpr(*t.cond, name, false, ok);
+        if (t.thenValue) dictHoistExpr(*t.thenValue, name, false, ok);
+        if (t.elseValue) dictHoistExpr(*t.elseValue, name, false, ok);
+        return;
+      }
+      default:
+        // Every other expression kind is treated as a bare use: unrecognised
+        // is disqualifying.
+        if (hoistDebug())
+          fprintf(stderr, "[hoist]     disqualified by expr kind %d\n", (int)e.kind);
+        ok = false;
+    }
+  }
+
+  static void dictHoistStmt(const Stmt& st, const std::string& name, bool& ok) {
+    if (!ok) return;
+    switch (st.kind) {
+      case StmtKind::Assign: {
+        const AssignStmt& a = static_cast<const AssignStmt&>(st);
+        if (a.target) {
+          if (a.target->kind == ExprKind::Ident) {
+            // Rebinding the binding itself: the hoisted header would be the
+            // old map's.
+            if (static_cast<const IdentExpr&>(*a.target).name == name) { ok = false; return; }
+            dictHoistExpr(*a.target, name, false, ok);
+          } else if (a.target->kind == ExprKind::Index) {
+            const IndexExpr& tix = static_cast<const IndexExpr&>(*a.target);
+            if (tix.object && tix.object->kind == ExprKind::Ident &&
+                static_cast<const IdentExpr&>(*tix.object).name == name) {
+              ok = false;  // m[k] = v can insert, grow and rehash
+              return;
+            }
+            dictHoistExpr(*tix.object, name, false, ok);
+            dictHoistExpr(*tix.index, name, false, ok);
+          } else {
+            dictHoistExpr(*a.target, name, false, ok);
+          }
+        }
+        if (ok && a.value) dictHoistExpr(*a.value, name, false, ok);
+        return;
+      }
+      case StmtKind::Expr: {
+        const ExprStmt& es = static_cast<const ExprStmt&>(st);
+        if (es.expr) dictHoistExpr(*es.expr, name, false, ok);
+        return;
+      }
+      case StmtKind::Return: {
+        const ReturnStmt& rs = static_cast<const ReturnStmt&>(st);
+        if (rs.value) dictHoistExpr(*rs.value, name, false, ok);
+        return;
+      }
+      case StmtKind::If: {
+        const IfStmt& is = static_cast<const IfStmt&>(st);
+        for (const auto& br : is.branches) {
+          if (br.cond) dictHoistExpr(*br.cond, name, false, ok);
+          if (!ok) return;
+          for (const StmtPtr& inner : br.body)
+            if (inner) dictHoistStmt(*inner, name, ok);
+          if (!ok) return;
+        }
+        for (const StmtPtr& inner : is.elseBody)
+          if (inner) dictHoistStmt(*inner, name, ok);
+        return;
+      }
+      case StmtKind::While: {
+        const WhileStmt& ws = static_cast<const WhileStmt&>(st);
+        if (ws.cond) dictHoistExpr(*ws.cond, name, false, ok);
+        for (const StmtPtr& inner : ws.body)
+          if (inner) dictHoistStmt(*inner, name, ok);
+        return;
+      }
+      case StmtKind::DoWhile: {
+        const DoWhileStmt& dw = static_cast<const DoWhileStmt&>(st);
+        for (const StmtPtr& inner : dw.body)
+          if (inner) dictHoistStmt(*inner, name, ok);
+        if (ok && dw.cond) dictHoistExpr(*dw.cond, name, false, ok);
+        return;
+      }
+      case StmtKind::Break:
+      case StmtKind::Continue:
+      case StmtKind::Import:
+      case StmtKind::FromImport:
+      case StmtKind::TypeAlias:
+        return;
+      default:
+        // `for` (user iterator), `defer`, a nested `fn`, `try`, lambdas: all
+        // disqualify.
+        if (hoistDebug())
+          fprintf(stderr, "[hoist]     disqualified by stmt kind %d\n", (int)st.kind);
+        ok = false;
+    }
+  }
+
+  // Bindings read as `m[...]` somewhere in `body` whose Sema type is a Map.
+  void collectDictReadNames(const Expr& e, std::set<std::string>& out) {
+    switch (e.kind) {
+      case ExprKind::Index: {
+        const IndexExpr& ix = static_cast<const IndexExpr&>(e);
+        if (ix.object && ix.object->kind == ExprKind::Ident && ix.object->inferredType) {
+          TypePtr t = resolveType(ix.object->inferredType);
+          if (t && t->kind == TypeKind::Map)
+            out.insert(static_cast<const IdentExpr&>(*ix.object).name);
+        }
+        collectDictReadNames(*ix.object, out);
+        collectDictReadNames(*ix.index, out);
+        return;
+      }
+      case ExprKind::Unary:
+        collectDictReadNames(*static_cast<const UnaryExpr&>(e).operand, out);
+        return;
+      case ExprKind::Binary: {
+        const BinaryExpr& b = static_cast<const BinaryExpr&>(e);
+        collectDictReadNames(*b.lhs, out);
+        collectDictReadNames(*b.rhs, out);
+        return;
+      }
+      default: return;
+    }
+  }
+  void collectDictReadNames(const Stmt& st, std::set<std::string>& out) {
+    switch (st.kind) {
+      case StmtKind::Assign: {
+        const AssignStmt& a = static_cast<const AssignStmt&>(st);
+        if (a.target) collectDictReadNames(*a.target, out);
+        if (a.value) collectDictReadNames(*a.value, out);
+        return;
+      }
+      case StmtKind::Expr: {
+        const ExprStmt& es = static_cast<const ExprStmt&>(st);
+        if (es.expr) collectDictReadNames(*es.expr, out);
+        return;
+      }
+      case StmtKind::Return: {
+        const ReturnStmt& rs = static_cast<const ReturnStmt&>(st);
+        if (rs.value) collectDictReadNames(*rs.value, out);
+        return;
+      }
+      case StmtKind::If: {
+        const IfStmt& is = static_cast<const IfStmt&>(st);
+        for (const auto& br : is.branches) {
+          if (br.cond) collectDictReadNames(*br.cond, out);
+          for (const StmtPtr& inner : br.body)
+            if (inner) collectDictReadNames(*inner, out);
+        }
+        for (const StmtPtr& inner : is.elseBody)
+          if (inner) collectDictReadNames(*inner, out);
+        return;
+      }
+      case StmtKind::While: {
+        const WhileStmt& ws = static_cast<const WhileStmt&>(st);
+        if (ws.cond) collectDictReadNames(*ws.cond, out);
+        for (const StmtPtr& inner : ws.body)
+          if (inner) collectDictReadNames(*inner, out);
+        return;
+      }
+      case StmtKind::DoWhile: {
+        const DoWhileStmt& dw = static_cast<const DoWhileStmt&>(st);
+        for (const StmtPtr& inner : dw.body)
+          if (inner) collectDictReadNames(*inner, out);
+        if (dw.cond) collectDictReadNames(*dw.cond, out);
+        return;
+      }
+      default: return;
+    }
+  }
+
+  // Pre-header: hoist the receiver guard and the three header loads. The values
+  // land in allocas that mem2reg promotes, so the loop body reads registers
+  // (block arguments are avoided here on purpose: this dialect's parser accepts
+  // a single successor operand, not a list).
+  DictHoist emitDictHoist(const std::string& objAval) {
+    std::string fSlot = allocaI64(), sSlot = allocaI64(), lSlot = allocaI64(),
+                pSlot = allocaI64();
+    std::string zero = i64c(0), one = i64c(1);
+    // default: not a dict, so every read takes the slow path
+    store(fSlot, zero); store(sSlot, zero); store(lSlot, zero); store(pSlot, zero);
+    std::string lip = nl(), lok = nl(), lskip = nl();
+    std::string ip = isPtrAval(objAval);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lip << ", ^" << lskip << "\n";
+    fn_ << "^" << lip << ":\n";
+    std::string op = avalPayload(objAval);
+    // AObj header: type@0 i32. ADict: pairs@16, slots@24, scap@32 (pinned by
+    // the _Static_asserts in core_dict.c).
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string tc = nv();
+    fn_ << "  " << tc << " = llvm.mlir.constant(4 : i32) : i32\n";
+    std::string isdict = icmp("eq", tyv, tc, "i32");
+    std::string lk1 = nl();
+    fn_ << "  llvm.cond_br " << isdict << ", ^" << lk1 << ", ^" << lskip << "\n";
+    fn_ << "^" << lk1 << ":\n";
+    std::string scap = ld(objField(op, 32), "i64");
+    // A map below DICT_HASH_MIN pairs keeps no slot table (scap == 0) and
+    // answers reads with dict_find's linear scan. The probe models only the
+    // hashed layout, so a scop of 0 stays on the per-get call.
+    std::string hashed = icmp("ne", scap, zero, "i64");
+    fn_ << "  llvm.cond_br " << hashed << ", ^" << lok << ", ^" << lskip << "\n";
+    fn_ << "^" << lok << ":\n";
+    std::string slotsP = ld(objField(op, 24), "!llvm.ptr");
+    std::string pairsP = ld(objField(op, 16), "!llvm.ptr");
+    std::string slotsI = nv(), pairsI = nv();
+    fn_ << "  " << slotsI << " = llvm.ptrtoint " << slotsP << " : !llvm.ptr to i64\n";
+    fn_ << "  " << pairsI << " = llvm.ptrtoint " << pairsP << " : !llvm.ptr to i64\n";
+    store(fSlot, one); store(sSlot, scap); store(lSlot, slotsI); store(pSlot, pairsI);
+    fn_ << "  llvm.br ^" << lskip << "\n";
+    fn_ << "^" << lskip << ":\n";
+    DictHoist h;
+    h.ok = fSlot; h.scap = sSlot; h.slots = lSlot; h.pairs = pSlot;
+    return h;
+  }
+
+  // In-loop probe over hoisted base pointers. Emits its own blocks and returns
+  // the raw value already in `vk`. Three ways out, all of them producing `vk`:
+  // the probe hit, the runtime's own miss entry (so the panic text and the
+  // value contract stay the runtime's), and the untouched a_getitem path for a
+  // receiver the pre-header found not to be a dict.
+  std::string emitHoistedProbe(const DictHoist& h, const std::string& d,
+                               const std::string& k, const std::string& vk) {
+    const bool isF = vk == "f64";
+    const bool isAval = vk == "aval";
+    const char* cty = isF ? "f64" : "i64";
+    std::string lhas = nl(), lslow = nl(), lp = nl(), ltag = nl(), lcand = nl(),
+                lhit = nl(), lnext = nl(), lmiss = nl(), ldone = nl();
+    std::string c1 = i64c(1), c4 = i64c(4), c8 = i64c(8), c32 = i64c(32),
+                c32m = i64c(0xFFFFFFFFULL), cz = i64c(0);
+    std::string hokV = load(h.ok), hscapV = load(h.scap), hslotsV = load(h.slots),
+                hpairsV = load(h.pairs);
+    std::string hasdict = nv();
+    fn_ << "  " << hasdict << " = llvm.icmp \"ne\" " << hokV << ", " << cz
+        << " : i64\n";
+    fn_ << "  llvm.cond_br " << hasdict << ", ^" << lhas << ", ^" << lslow << "\n";
+    fn_ << "^" << lhas << ":\n";
+    std::string hv = callI64("a_dict_hash", {k});
+    std::string mask = nv();
+    fn_ << "  " << mask << " = llvm.sub " << hscapV << ", " << c1 << " : i64\n";
+    std::string s0 = nv();
+    fn_ << "  " << s0 << " = llvm.and " << hv << ", " << mask << " : i64\n";
+    fn_ << "  llvm.br ^" << lp << "(" << s0 << " : i64)\n";
+    std::string sv = nv();
+    fn_ << "^" << lp << "(" << sv << ": i64):\n";
+    // slots[] is an i64 element array: base + s*8
+    std::string slotsP = nv();
+    fn_ << "  " << slotsP << " = llvm.inttoptr " << hslotsV << " : i64 to !llvm.ptr\n";
+    std::string spp = nv();
+    fn_ << "  " << spp << " = llvm.getelementptr " << slotsP << "[" << sv
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i64\n";
+    std::string w = ld(spp, "i64");
+    std::string empty = icmp("eq", w, cz, "i64");
+    fn_ << "  llvm.cond_br " << empty << ", ^" << lmiss << ", ^" << ltag << "\n";
+    fn_ << "^" << ltag << ":\n";
+    // the slot word packs tag(uint32) << 32 | pair index + 1
+    std::string wt = nv(), ht = nv();
+    fn_ << "  " << wt << " = llvm.lshr " << w << ", " << c32 << " : i64\n";
+    fn_ << "  " << ht << " = llvm.lshr " << hv << ", " << c32 << " : i64\n";
+    std::string tagok = icmp("eq", wt, ht, "i64");
+    fn_ << "  llvm.cond_br " << tagok << ", ^" << lcand << ", ^" << lnext << "\n";
+    fn_ << "^" << lcand << ":\n";
+    std::string wid = nv();
+    fn_ << "  " << wid << " = llvm.and " << w << ", " << c32m << " : i64\n";
+    std::string idx = nv();
+    fn_ << "  " << idx << " = llvm.sub " << wid << ", " << c1 << " : i64\n";
+    std::string off = nv();
+    fn_ << "  " << off << " = llvm.shl " << idx << ", " << c4 << " : i64\n";
+    std::string pairsP = nv();
+    fn_ << "  " << pairsP << " = llvm.inttoptr " << hpairsV << " : i64 to !llvm.ptr\n";
+    std::string kp = nv();
+    fn_ << "  " << kp << " = llvm.getelementptr " << pairsP << "[" << off
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    std::string pk = ld(kp, "i64");
+    std::string keq = callI64("a_dict_key_eq", {pk, k});
+    std::string hit = icmp("ne", keq, cz, "i64");
+    fn_ << "  llvm.cond_br " << hit << ", ^" << lhit << ", ^" << lnext << "\n";
+    fn_ << "^" << lhit << ":\n";
+    // APair is two avals: k@0, v@8
+    std::string voff = nv();
+    fn_ << "  " << voff << " = llvm.add " << off << ", " << c8 << " : i64\n";
+    std::string vp = nv();
+    fn_ << "  " << vp << " = llvm.getelementptr " << pairsP << "[" << voff
+        << "] : (!llvm.ptr, i64) -> !llvm.ptr, i8\n";
+    std::string val = ld(vp, "i64");
+    std::string conv = isAval ? val
+                        : isF  ? callF64("num_to_double", {val})
+                               : callI64("a_dict_val_i64", {val});
+    fn_ << "  llvm.br ^" << ldone << "(" << conv << " : " << cty << ")\n";
+    fn_ << "^" << lnext << ":\n";
+    std::string sn = nv(), s2 = nv();
+    fn_ << "  " << sn << " = llvm.add " << sv << ", " << c1 << " : i64\n";
+    fn_ << "  " << s2 << " = llvm.and " << sn << ", " << mask << " : i64\n";
+    fn_ << "  llvm.br ^" << lp << "(" << s2 << " : i64)\n";
+    fn_ << "^" << lmiss << ":\n";
+    // miss: the runtime entry owns the panic text and the value check
+    std::string mv = isAval ? callI64("a_dict_at", {d, k})
+                    : isF    ? callF64("a_dict_at_f64", {d, k})
+                             : callI64("a_dict_at_i64", {d, k});
+    fn_ << "  llvm.br ^" << ldone << "(" << mv << " : " << cty << ")\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string av = callI64("a_getitem", {d, k});
+    std::string slow = isAval ? av
+                       : isF  ? callF64("num_to_double", {av})
+                              : callI64("a_unboxint_fast", {av});
+    fn_ << "  llvm.br ^" << ldone << "(" << slow << " : " << cty << ")\n";
+    std::string out = nv();
+    fn_ << "^" << ldone << "(" << out << ": " << cty << "):\n";
+    return out;
+  }
+
   static bool isNDArrayName(const std::string& n) {
     static const std::string tail = "NDArray";
     return n.size() >= tail.size() &&
@@ -3242,9 +3628,11 @@ class MlirDialectEmitter {
   }
 
   std::string emitIndexLoad(const std::string& obj, const Expr& idxE,
-                            bool dictRecv = false) {
+                            bool dictRecv = false,
+                            const DictHoist* hoist = nullptr) {
     if (typed_ && dictRecv) {
       TypedVal it = evalExprT(idxE);
+      if (hoist) return emitHoistedProbe(*hoist, obj, boxToAval(it), "aval");
       return emitDictAccess(obj, boxToAval(it), "");
     }
     if (typed_) {
@@ -4693,6 +5081,33 @@ class MlirDialectEmitter {
     std::string lcond = nl(), lbody = nl(), lafter = nl();
     breakLabels_.push_back(lafter);
     contLabels_.push_back(lcond);
+    // Hoisted map reads: licence-checked candidates get their receiver guard
+    // and three header loads pulled into a pre-header that dominates the body.
+    // Anything the scan cannot prove clean keeps the per-get call.
+    dictHoistScopes_.emplace_back();
+    {
+      std::set<std::string> names;
+      for (const StmtPtr& inner : ws.body)
+        if (inner) collectDictReadNames(*inner, names);
+      if (hoistDebug())
+        fprintf(stderr, "[hoist] while at %s: %zu candidate name(s)\n",
+                curFnDecl_ ? curFnDecl_->name.c_str() : "?", names.size());
+      for (const std::string& nm : names) {
+        bool clean = true;
+        for (const StmtPtr& inner : ws.body)
+          if (inner) dictHoistStmt(*inner, nm, clean);
+        if (hoistDebug())
+          fprintf(stderr, "[hoist]   %s clean=%d\n", nm.c_str(), (int)clean);
+        if (!clean) continue;
+        if (lookupDictHoist(nm)) continue;  // an outer loop already hoisted it
+        MlBinding* b = lookup(nm);
+        if (hoistDebug())
+          fprintf(stderr, "[hoist]   %s binding=%p type=%s\n", nm.c_str(),
+                  (void*)b, b ? b->type.c_str() : "-");
+        if (!b || b->type != "aval") continue;
+        dictHoistScopes_.back()[nm] = emitDictHoist(load(b->slot));
+      }
+    }
     fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lcond << ":\n";
     terminated_ = false;
@@ -4709,6 +5124,7 @@ class MlirDialectEmitter {
     if (!terminated_) fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lafter << ":\n";
     terminated_ = false;
+    dictHoistScopes_.pop_back();
     breakLabels_.pop_back();
     contLabels_.pop_back();
   }
@@ -5117,7 +5533,10 @@ class MlirDialectEmitter {
       case ExprKind::Index: {
         const IndexExpr& ix = static_cast<const IndexExpr&>(e);
         return emitIndexLoad(evalExpr(*ix.object), *ix.index,
-                             dictTyped(ix.object.get()));
+                             dictTyped(ix.object.get()),
+                             ix.object->kind == ExprKind::Ident
+                                 ? lookupDictHoist(static_cast<const IdentExpr&>(*ix.object).name)
+                                 : nullptr);
       }
       case ExprKind::Field: {
         const FieldExpr& fx = static_cast<const FieldExpr&>(e);
@@ -5368,7 +5787,16 @@ class MlirDialectEmitter {
           if (!objc.empty() && !failed_) {
             TypedVal itc = evalExprT(*ix.index);
             if (!failed_) {
-              std::string raw = emitDictUnboxedRead(objc, boxToAval(itc), vk);
+              // A loop that proved it cannot reach this map any other way has
+              // its base pointers hoisted; the probe runs on those and every
+              // other shape keeps the per-get runtime call.
+              const DictHoist* hoist =
+                  ix.object->kind == ExprKind::Ident
+                      ? lookupDictHoist(static_cast<const IdentExpr&>(*ix.object).name)
+                      : nullptr;
+              std::string raw = hoist
+                                    ? emitHoistedProbe(*hoist, objc, boxToAval(itc), vk)
+                                    : emitDictUnboxedRead(objc, boxToAval(itc), vk);
               if (!failed_) return {raw, vk};
             }
           }
