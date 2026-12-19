@@ -1,0 +1,15 @@
+# A receiver reached through `any` keeps the per-get path: the pre-header's
+# guard finds it is not a dict and every read goes to the runtime entry, so a
+# non-dict receiver panics exactly as it did before the hoist existed.
+fn sum_any(d: any, n: i64) -> i64:
+  s = 0
+  j = 0
+  while j < n:
+    s = s + d[j]
+    j = j + 1
+  return s
+
+entry main():
+  m: {i64: i64} = {0: 5, 1: 6, 2: 7}
+  print(sum_any(m, 3))
+  print(sum_any([1, 2, 3], 3))

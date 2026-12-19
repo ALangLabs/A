@@ -116,25 +116,38 @@ statement.
 
 Ordered by what they would buy per unit of risk.
 
-### A. Emit the probe inline for a proven map receiver (preferred)
+### A. Emit the probe inline for a proven map receiver (shipped)
 
-The emitter already emits an inlined fast path for list indexing, and the
-`a`-dialect fast-path mirror exists for exactly this shape of problem. For a
-receiver whose map type Sema proved and whose escape analysis passes (the same
-licence #35 uses for `a_dict_at_i64`), emit: load `d->scap`, `d->slots`,
-`d->pairs` **once before the loop**, then per get the hash, the slot load, the
-tag compare, the key compare and the value load, with a cold branch to
-`a_dict_at` for the miss/guard case.
+For a loop that can reach its binding only through `m[k]` reads, the emitter
+now hoists the receiver guard and `d->scap`, `d->slots`, `d->pairs` into the
+loop's pre-header and probes inline, calling the runtime for the hash
+(`a_dict_hash`), the key compare (`a_dict_key_eq`) and the value contract
+(`a_dict_val_i64`) so none of those semantics is duplicated in MLIR.
 
-* Buys: the whole ~8 ns call boundary plus the hash (~5), leaving ~2 of probe
-  and the emitted statement — i.e. 20.5 → ~8–10.
-* Costs: a golden the size of the existing index fast path; the licence is the
-  hard part, and it must be enumerated mechanically (every emitted site, its
-  mask/flag test in a table) per the crew's rule.
-* Risk: the fast path may change cost, never results — the miss must still
-  reach `dict_panic_missing`, and the escape licence must be re-proved for a
-  loop-hoisted base pointer (a `d[k] = v` in the loop body would invalidate a
-  hoisted `pairs`, so the hoist needs the loop proven write-free to that map).
+* **Measured at the A level**: a typed helper summing a 1025-entry int map
+  29.78 → 20.09 ns/get (**−32.5%**, old and new compilers from the same commit,
+  interleaved, load ~8); the boxed local-map loop −13.7%; str keys −8.5% (that
+  shape is dominated by building the key strings, not the read). Inside the
+  runtime TU the same change is 16.7 → 8.5 ns/get, so the emitted statement and
+  the value contract keep most of the difference.
+* **The licence is the loop, not the statement.** `dictHoistStmt` disqualifies
+  any unproven loop body: a `Call` anywhere (a callee may hold an alias — that
+  covers `f(m)`, method calls, an iterator, `print`), a lambda or nested `fn`,
+  any use of `m` outside the receiver position of an `m[...]` read, an
+  `m[k] = v` store, a rebinding of `m`, a `defer`, and a `for` (a user
+  iterable's `__next__` can write the map). Everything else keeps today's
+  per-get call — including a receiver reached through `any`, which the
+  pre-header's guard sends down the unchanged slow path.
+* **Two paths the naive probe gets wrong**, both now structural: the dialect's
+  parser takes a single successor operand, so the hoisted values ride allocas
+  that mem2reg promotes rather than block arguments; and a map below
+  `DICT_HASH_MIN` pairs keeps **no slot table** (`scap == 0`), so the pre-header
+  requires a hashed layout and small maps keep the call.
+* The inventory of every map-read site and the licence it rides is
+  `tooling/check/dict_read_sites.py`; the invalidation paths are pinned by
+  `tests/integration/cases/dict_hoist_*.astra` (alias write, two names for one
+  map, a callee that grows it, an `any` receiver, str keys, and a map that
+  crosses the hashing threshold).
 
 ### B. Remove the slot→pair indirection (layout change)
 

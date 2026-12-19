@@ -1,0 +1,20 @@
+# A call anywhere in the loop body disqualifies the hoist: the callee may hold
+# an alias of the map and insert into it, which can reallocate the table the
+# pre-header would have hoisted.
+shared: {i64: i64} = {0: 1}
+
+fn fill(n: i64):
+  j = 1
+  while j < n + 1:
+    shared[j] = j * 3
+    j = j + 1
+
+entry main():
+  s = 0
+  j = 0
+  while j < 30:
+    fill(j)
+    s = s + shared[j]
+    j = j + 1
+  print(s)
+  print(len(shared))

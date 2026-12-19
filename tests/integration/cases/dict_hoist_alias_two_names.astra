@@ -1,0 +1,12 @@
+# Two bindings for one map: writing through either must disqualify the other's
+# hoist in the same loop, or the reads would use a reallocated slot table.
+a: {i64: i64} = {0: 1}
+b = a
+s = 0
+j = 0
+while j < 40:
+  b[j] = j
+  s = s + a[j]
+  j = j + 1
+print(s)
+print(len(a), len(b))
