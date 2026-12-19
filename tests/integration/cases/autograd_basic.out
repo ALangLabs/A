@@ -1,0 +1,8 @@
+loss 2.0
+grad_w 2.0 4.0
+grad_x 0.5 0.25
+kind multiply
+nodes 4
+loss2 30.0
+grad_b 5.0 5.0 7.0 7.0 9.0 9.0
+after_reset 0 0

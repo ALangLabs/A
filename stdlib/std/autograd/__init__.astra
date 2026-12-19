@@ -1,0 +1,17 @@
+# std.autograd — reverse-mode automatic differentiation over std:math NDArray.
+#
+# import std:autograd
+#     t = autograd.new_tape()
+#     x = t.leaf(xb)                     # (B, D)
+#     w = t.param(w0)                    # (D, H)
+#     h = t.add(t.matmul(x, w), b0)
+#     loss = t.sum(h, 0)
+#     t.backward(loss)                    # t.grad(w) -> NDArray
+#     t.reset()                           # one tape per step
+#
+# v1 (this module): add, multiply, divide, power(scalar), matmul (2-D),
+# sum, mean, reshape, transpose. Gradients are f64; saved forward values are
+# copies, so mutating an input after the forward pass cannot change the
+# backward result. See std:autograd.tape for the tape layout and
+# `stdlib/std/autograd/selftest.astra` for the finite-difference suite.
+from "tape.astra" import Tape, unbroadcast, new_tape, kind_name

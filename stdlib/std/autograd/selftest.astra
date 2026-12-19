@@ -1,0 +1,431 @@
+# std.autograd selftest — finite-difference gradient checks for every v1 rule.
+# Run: ./build/a run selftest.astra   (also picked up by tests/stdlib/run_selftests.sh)
+#
+# Every rule is checked against central finite differences of the *same* forward
+# function: the analytic side runs the tape, the numeric side re-runs the forward
+# from perturbed inputs, and the two must agree to 1e-6 relative. Shapes are
+# chosen to hit each rule's awkward case (broadcast, fan-out, non-last axis,
+# transposed matmul operand), because those are where a wrong rule stays silent.
+
+from "tape.astra" import Tape, unbroadcast, new_tape
+from "std/math/ndarray.astra" import NDArray
+import std:math.ufuncs
+import std:math.reductions
+import std:math.shape_ops
+
+fn _approx(a: f64, b: f64, tol: f64) -> bool:
+    d = abs(a - b)
+    if d <= tol:
+        return true
+    if abs(b) > 1.0:
+        return d / abs(b) <= tol
+    return false
+
+fn _fail(name: str, got: f64, want: f64):
+    print("FAIL " + name + ": analytic " + str(got) + " numeric " + str(want))
+    panic("autograd selftest failed")
+
+fn _perturb(xs: [f64], i: i64, d: f64) -> [f64]:
+    out = []
+    k = 0
+    for v in xs:
+        if k == i:
+            out.append(v + d)
+        else:
+            out.append(v)
+        k = k + 1
+    return out
+
+fn _fd(f: fn([f64]) -> f64, xs: [f64], i: i64, h: f64) -> f64:
+    return (f(_perturb(xs, i, h)) - f(_perturb(xs, i, -h))) / (2.0 * h)
+
+# compare every element of an analytic gradient against central differences
+fn _check_grads(name: str, got: any, xs: [f64],
+                f: fn([f64]) -> f64, h: f64) -> void:
+    if got == None:
+        print("FAIL " + name + ": no gradient")
+        panic("autograd selftest failed")
+    gd = got.data
+    if len(gd) != len(xs):
+        print("FAIL " + name + ": gradient length " + str(len(gd)) +
+              " != input length " + str(len(xs)))
+        panic("autograd selftest failed")
+    for i in 0..len(xs):
+        num = _fd(f, xs, i, h)
+        if not _approx(gd[i], num, 1e-6):
+            _fail(name + "[" + str(i) + "]", gd[i], num)
+
+# ------------------------------------------------------------------ rules
+
+fn t_add_same():
+    x0 = [0.3, -1.2, 2.5]
+    y0 = [1.5, 0.7, -0.4]
+    f = fn(xs) => _loss_add(xs, y0)
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    y = t.leaf(NDArray(y0, [3]))
+    l = t.sum(t.add(x, y), 0, true)
+    t.backward(l)
+    _check_grads("add/x", t.grad(x), x0, f, 1e-6)
+    _check_grads("add/y", t.grad(y), y0, f, 1e-6)
+
+fn _loss_add(xs: [f64], ys: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    y = t.leaf(NDArray(ys, [len(ys)]))
+    l = t.sum(t.add(x, y), 0, true)
+    return t.value_scalar(l)
+
+fn t_add_broadcast():
+    # (2,3) + (3,): the (3,) operand's gradient must be summed over rows
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    y0 = [1.5, 0.7, -0.4]
+    f = fn(ys) => _loss_add_bcast(x0, ys)
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    y = t.leaf(NDArray(y0, [3]))
+    l = t.sum(t.add(x, y), 0, true)
+    t.backward(l)
+    _check_grads("add_bcast/y", t.grad(y), y0, f, 1e-6)
+    gx = t.grad(x)
+    if gx == None:
+        print("FAIL add_bcast/x: no gradient")
+        panic("autograd selftest failed")
+    for i in 0..6:
+        if not _approx(gx.data[i], 1.0, 1e-12):
+            _fail("add_bcast/x[" + str(i) + "]", gx.data[i], 1.0)
+
+fn _loss_add_bcast(xs: [f64], ys: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    y = t.leaf(NDArray(ys, [3]))
+    l = t.sum(t.add(x, y), 0, true)
+    return t.value_scalar(l)
+
+fn t_multiply():
+    x0 = [0.3, -1.2, 2.5]
+    y0 = [1.5, 0.7, -0.4]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    y = t.leaf(NDArray(y0, [3]))
+    l = t.sum(t.multiply(x, y), 0, true)
+    t.backward(l)
+    _check_grads("multiply/x", t.grad(x), x0, fn(xs) => _loss_mul(xs, y0), 1e-6)
+    _check_grads("multiply/y", t.grad(y), y0, fn(ys) => _loss_mul(x0, ys), 1e-6)
+
+fn _loss_mul(xs: [f64], ys: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    y = t.leaf(NDArray(ys, [len(ys)]))
+    l = t.sum(t.multiply(x, y), 0, true)
+    return t.value_scalar(l)
+
+fn t_divide():
+    x0 = [0.3, -1.2, 2.5]
+    y0 = [1.5, 0.7, -0.4]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    y = t.leaf(NDArray(y0, [3]))
+    l = t.sum(t.divide(x, y), 0, true)
+    t.backward(l)
+    _check_grads("divide/x", t.grad(x), x0, fn(xs) => _loss_div(xs, y0), 1e-6)
+    _check_grads("divide/y", t.grad(y), y0, fn(ys) => _loss_div(x0, ys), 1e-6)
+
+fn _loss_div(xs: [f64], ys: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    y = t.leaf(NDArray(ys, [len(ys)]))
+    l = t.sum(t.divide(x, y), 0, true)
+    return t.value_scalar(l)
+
+fn t_power():
+    x0 = [1.5, 0.7, 2.25]
+    k = 2.5
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    l = t.sum(t.power(x, k), 0, true)
+    t.backward(l)
+    _check_grads("power/x", t.grad(x), x0, fn(xs) => _loss_pow(xs, k), 1e-6)
+
+fn _loss_pow(xs: [f64], k: f64) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.power(x, k), 0, true)
+    return t.value_scalar(l)
+
+fn t_matmul():
+    # a (2,3) @ b (3,2); both operands checked, including the transposed form
+    a0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    b0 = [1.5, 0.7, -0.4, 0.9, -1.3, 0.2]
+    t = new_tape()
+    a = t.leaf(NDArray(a0, [2, 3]))
+    b = t.leaf(NDArray(b0, [3, 2]))
+    l = t.sum(t.matmul(a, b), 0, true)
+    t.backward(l)
+    _check_grads("matmul/a", t.grad(a), a0, fn(xs) => _loss_mm_a(xs, b0), 1e-6)
+    _check_grads("matmul/b", t.grad(b), b0, fn(xs) => _loss_mm_b(a0, xs), 1e-6)
+
+fn _loss_mm_a(xs: [f64], b0: [f64]) -> f64:
+    t = new_tape()
+    a = t.leaf(NDArray(xs, [2, 3]))
+    b = t.leaf(NDArray(b0, [3, 2]))
+    l = t.sum(t.matmul(a, b), 0, true)
+    return t.value_scalar(l)
+
+fn _loss_mm_b(a0: [f64], xs: [f64]) -> f64:
+    t = new_tape()
+    a = t.leaf(NDArray(a0, [2, 3]))
+    b = t.leaf(NDArray(xs, [3, 2]))
+    l = t.sum(t.matmul(a, b), 0, true)
+    return t.value_scalar(l)
+
+fn t_sum_axis():
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    # weight the reduction so a wrong axis cannot cancel out
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    s = t.sum(x, 1, true)
+    l = t.sum(t.multiply(s, w), 0, true)
+    t.backward(l)
+    _check_grads("sum_axis/x", t.grad(x), x0, fn(xs) => _loss_sum_axis(xs), 1e-6)
+
+fn _loss_sum_axis(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    l = t.sum(t.multiply(t.sum(x, 1, true), w), 0, true)
+    return t.value_scalar(l)
+
+fn t_mean_axis():
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    m = t.mean(x, 0, true)
+    l = t.sum(t.multiply(m, w), 0, true)
+    t.backward(l)
+    _check_grads("mean_axis/x", t.grad(x), x0, fn(xs) => _loss_mean_axis(xs), 1e-6)
+
+fn _loss_mean_axis(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [2, 3]))
+    l = t.sum(t.multiply(t.mean(x, 0, true), w), 0, true)
+    return t.value_scalar(l)
+
+fn t_reshape():
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [3, 2]))
+    r = t.reshape(x, [3, 2])
+    l = t.sum(t.multiply(r, w), 0, true)
+    t.backward(l)
+    _check_grads("reshape/x", t.grad(x), x0, fn(xs) => _loss_reshape(xs), 1e-6)
+
+fn _loss_reshape(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [3, 2]))
+    l = t.sum(t.multiply(t.reshape(x, [3, 2]), w), 0, true)
+    return t.value_scalar(l)
+
+fn t_transpose():
+    x0 = [0.3, -1.2, 2.5, 0.8, 1.1, -0.6]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [3, 2]))
+    l = t.sum(t.multiply(t.transpose(x), w), 0, true)
+    t.backward(l)
+    _check_grads("transpose/x", t.grad(x), x0, fn(xs) => _loss_transpose(xs), 1e-6)
+
+fn _loss_transpose(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [2, 3]))
+    w = t.leaf(NDArray([1.0, 2.0, 3.0, -1.0, 0.5, 4.0], [3, 2]))
+    l = t.sum(t.multiply(t.transpose(x), w), 0, true)
+    return t.value_scalar(l)
+
+fn t_tanh():
+    x0 = [0.3, -1.2, 2.5]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    l = t.sum(t.tanh(x), 0, true)
+    t.backward(l)
+    _check_grads("tanh/x", t.grad(x), x0, fn(xs) => _loss_tanh(xs), 1e-6)
+
+fn _loss_tanh(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.tanh(x), 0, true)
+    return t.value_scalar(l)
+
+fn t_fanout_same_node():
+    # y = x*x and x used twice in add: both must accumulate, not overwrite
+    x0 = [0.3, -1.2, 2.5]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    sq = t.multiply(x, x)
+    dbl = t.add(x, x)
+    l = t.sum(t.add(sq, dbl), 0, true)
+    t.backward(l)
+    _check_grads("fanout/x", t.grad(x), x0, fn(xs) => _loss_fanout(xs), 1e-6)
+
+fn _loss_fanout(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    l = t.sum(t.add(t.multiply(x, x), t.add(x, x)), 0, true)
+    return t.value_scalar(l)
+
+fn t_shared_branch():
+    # one intermediate feeding two ops: tanh(h*h) + sum(h)
+    x0 = [0.3, -1.2, 2.5]
+    t = new_tape()
+    x = t.leaf(NDArray(x0, [3]))
+    h = t.tanh(x)
+    l = t.sum(t.add(t.multiply(h, h), h), 0, true)
+    t.backward(l)
+    _check_grads("shared/x", t.grad(x), x0, fn(xs) => _loss_shared(xs), 1e-6)
+
+fn _loss_shared(xs: [f64]) -> f64:
+    t = new_tape()
+    x = t.leaf(NDArray(xs, [len(xs)]))
+    h = t.tanh(x)
+    l = t.sum(t.add(t.multiply(h, h), h), 0, true)
+    return t.value_scalar(l)
+
+# ------------------------------------------------------------- the network
+
+# 2-layer MLP: h = tanh(x @ w1 + b1); logits = h @ w2 + b2; loss = mean((logits - y)^2)
+# x (B=2, D=3), w1 (3, H=4), b1 (1, 4), w2 (4, C=2), b2 (1, 2)
+MLP_D = 3
+MLP_H = 4
+MLP_C = 2
+MLP_B = 2
+
+fn _mlp_theta() -> [f64]:
+    # deterministic pseudo-data: no RNG, so the numbers are identical everywhere
+    out = []
+    n = MLP_D * MLP_H + MLP_H + MLP_H * MLP_C + MLP_C
+    for i in 0..n:
+        out.append(0.1 * float(i % 7) - 0.3)
+    return out
+
+fn _mlp_xb() -> [f64]:
+    return [0.1, -0.4, 0.7, 0.3, 0.9, -0.2]
+
+fn _mlp_yb() -> [f64]:
+    return [0.5, -0.5, 0.2, 0.8]
+
+fn _slice(xs: [f64], off: i64, n: i64, shape: [i64]) -> NDArray:
+    out = []
+    for i in 0..n:
+        out.append(xs[off + i])
+    return NDArray(out, shape)
+
+fn _mlp_loss_node(t: Tape, xb: i64, yb: i64, w1: i64, b1: i64,
+                  w2: i64, b2: i64) -> i64:
+    h = t.tanh(t.add(t.matmul(xb, w1), b1))
+    logits = t.add(t.matmul(h, w2), b2)
+    neg_y = t.leaf(NDArray([-_mlp_yb()[0], -_mlp_yb()[1], -_mlp_yb()[2],
+                            -_mlp_yb()[3]], [MLP_B, MLP_C]))
+    d = t.add(logits, neg_y)
+    return t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+
+fn _mlp_loss(theta: [f64]) -> f64:
+    n1 = MLP_D * MLP_H
+    n2 = MLP_H
+    n3 = MLP_H * MLP_C
+    t = new_tape()
+    xb = t.leaf(NDArray(_mlp_xb(), [MLP_B, MLP_D]))
+    yb = t.leaf(NDArray(_mlp_yb(), [MLP_B, MLP_C]))
+    w1 = t.leaf(_slice(theta, 0, n1, [MLP_D, MLP_H]))
+    b1 = t.leaf(_slice(theta, n1, n2, [1, MLP_H]))
+    w2 = t.leaf(_slice(theta, n1 + n2, n3, [MLP_H, MLP_C]))
+    b2 = t.leaf(_slice(theta, n1 + n2 + n3, MLP_C, [1, MLP_C]))
+    l = _mlp_loss_node(t, xb, yb, w1, b1, w2, b2)
+    return t.value_scalar(l)
+
+fn t_mlp():
+    theta = _mlp_theta()
+    n1 = MLP_D * MLP_H
+    n2 = MLP_H
+    n3 = MLP_H * MLP_C
+    n4 = MLP_C
+    t = new_tape()
+    xb = t.leaf(NDArray(_mlp_xb(), [MLP_B, MLP_D]))
+    yb = t.leaf(NDArray(_mlp_yb(), [MLP_B, MLP_C]))
+    w1 = t.leaf(_slice(theta, 0, n1, [MLP_D, MLP_H]))
+    b1 = t.leaf(_slice(theta, n1, n2, [1, MLP_H]))
+    w2 = t.leaf(_slice(theta, n1 + n2, n3, [MLP_H, MLP_C]))
+    b2 = t.leaf(_slice(theta, n1 + n2 + n3, n4, [1, MLP_C]))
+    l = _mlp_loss_node(t, xb, yb, w1, b1, w2, b2)
+    t.backward(l)
+
+    # 20 coordinates across the four parameters, against central differences of
+    # the whole forward pass (w1 has 12 entries, b1 4, w2 8, b2 2)
+    _check_slice("mlp/w1", t.grad(w1), theta, 0, 7)
+    _check_slice("mlp/b1", t.grad(b1), theta, n1, 4)
+    _check_slice("mlp/w2", t.grad(w2), theta, n1 + n2, 7)
+    _check_slice("mlp/b2", t.grad(b2), theta, n1 + n2 + n3, 2)
+
+    # the tape's own value must equal the independent forward
+    num = _mlp_loss(theta)
+    got = t.value_scalar(l)
+    if not _approx(got, num, 1e-9):
+        _fail("mlp/loss", got, num)
+
+fn _check_slice(name: str, got: any, theta: [f64], off: i64, n: i64) -> void:
+    if got == None:
+        print("FAIL " + name + ": no gradient")
+        panic("autograd selftest failed")
+    gd = got.data
+    h = 1e-5
+    for i in 0..n:
+        num = _fd(_mlp_loss, theta, off + i, h)
+        if not _approx(gd[i], num, 1e-6):
+            _fail(name + "[" + str(i) + "]", gd[i], num)
+
+# --------------------------------------------------------------- lifecycle
+
+fn t_lifecycle():
+    t = new_tape()
+    x = t.leaf(NDArray([1.0, 2.0], [2]))
+    l = t.sum(t.multiply(x, x), 0, true)
+    t.backward(l)
+    n = t.size()
+    b = t.saved_bytes()
+    if n != 3:
+        print("FAIL lifecycle: node count " + str(n))
+        panic("autograd selftest failed")
+    if b <= 0:
+        print("FAIL lifecycle: saved_bytes " + str(b) + " should be > 0")
+        panic("autograd selftest failed")
+    # a constant that the loss never touches has no gradient
+    c = t.leaf(NDArray([5.0], [1]))
+    if t.grad(c) != None:
+        print("FAIL lifecycle: untouched leaf has a gradient")
+        panic("autograd selftest failed")
+    t.reset()
+    if t.size() != 0 or t.saved_bytes() != 0:
+        print("FAIL lifecycle: reset left " + str(t.size()) + " nodes")
+        panic("autograd selftest failed")
+
+entry main():
+    t_lifecycle()
+    t_add_same()
+    t_add_broadcast()
+    t_multiply()
+    t_divide()
+    t_power()
+    t_matmul()
+    t_sum_axis()
+    t_mean_axis()
+    t_reshape()
+    t_transpose()
+    t_tanh()
+    t_fanout_same_node()
+    t_shared_branch()
+    t_mlp()
+    print("autograd selftest ok")
