@@ -1,0 +1,5 @@
+1 shares before 1.0
+2 set(parent): parent 9.0 view 0.0 shares 0.0
+3 param write: parent 42.0 view 0.0 shares 0.0
+4 direct write: parent 77.0 view 1.0 shares 0.0
+5 T_VIEW alias: list 99.0 view 99.0 shares 0.0

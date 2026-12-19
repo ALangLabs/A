@@ -71,6 +71,12 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
                    "instead of 8). Reads promote to f64, stores round to binary32, and a non-numeric element "
                    "widens the storage back to aval elements.",
                    "f32s, array_dtype"}},
+      {"arr_shares_memory", {"arr_shares_memory",
+                        "arr_shares_memory(a, b) -> bool",
+                        "True when both arrays' element buffers are backed by one copy-on-write store, "
+                        "i.e. a write through either is still visible through the other until one detaches. "
+                        "Backs std.math.numpy.shares_memory/may_share_memory.",
+                        "array_dtype"}},
       {"array_dtype", {"array_dtype", "array_dtype(xs) -> str",
                        "The element storage an array actually has: \"f32\", \"f64\", \"i64\", \"bool\" or "
                        "\"object\". Derived from the buffer, so it never disagrees with what a kernel will read.",

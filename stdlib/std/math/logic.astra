@@ -11,9 +11,12 @@
 # (documented deviation: `bool + 0.0` is a runtime error).
 #
 # dtype predicates (isreal/iscomplex/...) return constants because the only
-# dtype here is f64. may_share_memory/shares_memory always return 0.0 — A
-# has no pointer identity for lists, so aliasing cannot be detected
-# (documented deviation).
+# dtype here is f64. may_share_memory/shares_memory answer one question
+# honestly: do both values sit on the same copy-on-write element store (see
+# AStore) — i.e. would a write through one still be visible through the other
+# without detaching? NDArray arguments are unwrapped to their `data` buffer.
+# Plain list slices are T_VIEW offset aliases, a different mechanism, and report
+# 0 because no store is involved.
 
 from "ndarray.astra" import NDArray, ndarray, _broadcast_shape, _broadcast_strides, _shape_size
 
@@ -389,15 +392,26 @@ fn isrealobj(a: any) -> f64:
 fn iscomplexobj(a: any) -> f64:
     return 0.0
 
-# --- memory / type helpers (documented simplifications) ------------------------------
+# --- memory helpers ------------------------------------------------------------------
+
+fn _store_buffer(x: any) -> any:
+    # The element buffer whose CoW store we ask about: an NDArray's `data`.
+    if isinstance(x, NDArray):
+        return x.data
+    return x
 
 fn shares_memory(a: any, b: any) -> f64:
-    # A lists have no pointer identity; aliasing is undetectable. Always 0.0.
+    # 1.0 when both values' element buffers are backed by one copy-on-write
+    # store, i.e. a write through either is still visible through the other
+    # until one of them detaches.
+    if arr_shares_memory(_store_buffer(a), _store_buffer(b)):
+        return 1.0
     return 0.0
 
 fn may_share_memory(a: any, b: any) -> f64:
-    # same limitation as shares_memory.
-    return 0.0
+    # Same question as shares_memory for this runtime: an array either shares
+    # its store or owns its buffer.
+    return shares_memory(a, b)
 
 fn can_cast(from_: str, to: str, casting: str = "safe") -> f64:
     # simplified: everything is safely castable to f64; named dtypes other

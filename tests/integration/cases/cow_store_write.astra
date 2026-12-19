@@ -1,0 +1,50 @@
+# An element write into an array whose buffer is shared (a CoW store: an
+# NDArray slice, or an array a view was taken from) must detach that header
+# first, exactly like `append`/`sort`/`clear` already do. The emitter has fast
+# element-store paths that write the buffer directly; they must not be used on
+# a store-backed array, or the write is visible through every other header.
+#
+# The write shapes below are both real: `xs[i] = v` with a typed index and
+# value (the fast path), and the same write through a function parameter
+# (a_setitem). `arr_shares_memory` / `shares_memory` report whether the two
+# headers still sit on one store.
+import std:math.numpy
+
+fn write_first(xs, v):
+    xs[0] = v
+
+entry main():
+    x = numpy.zeros([2, 3])
+    for i in range(6):
+        x.data[i] = float(i)
+    v = x[0..1, :]
+    print("1 shares before", numpy.shares_memory(x, v))
+    numpy.set(x, [0, 0], 9.0)
+    print("2 set(parent): parent", x.data[0], "view", v.data[0],
+          "shares", numpy.shares_memory(x, v))
+
+    y = numpy.zeros([3])
+    for i in range(3):
+        y.data[i] = float(i)
+    w = y[0..2]
+    write_first(y.data, 42.0)
+    print("3 param write: parent", y.data[0], "view", w.data[0],
+          "shares", numpy.shares_memory(y, w))
+
+    z = numpy.zeros([3])
+    for i in range(3):
+        z.data[i] = float(i)
+    zp = z[0..2]
+    z.data[1] = 77.0
+    print("4 direct write: parent", z.data[1], "view", zp.data[1],
+          "shares", numpy.shares_memory(z, zp))
+
+    # Plain list slices are T_VIEW aliases (offset views), not CoW stores: a
+    # write through either side is visible through the other by design, and
+    # shares_memory reports 0 because no store is involved. Pinned here so the
+    # distinction between the two mechanisms stays visible.
+    a = [1.0, 2.0, 3.0, 4.0]
+    av = a[1..3]
+    av[0] = 99.0
+    print("5 T_VIEW alias: list", a[1], "view", av[0],
+          "shares", numpy.shares_memory(a, av))

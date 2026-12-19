@@ -1145,6 +1145,9 @@ aval bi_linalg_softmax(uint64_t n, aval *argv);
 aval bi_linalg_attention(uint64_t n, aval *argv);
 aval bi_f32s(uint64_t n, aval *argv);
 aval bi_bulk_decode(uint64_t n, aval *argv);
+/* CoW store introspection (see AStore): do two arrays still share one element
+   store, i.e. is a write through either still visible through the other? */
+aval bi_arr_shares_memory(uint64_t n, aval *argv);
 /* kernels.c: the `kernel_ops` dense-array kernel layer */
 aval kernels_fused_add(uint64_t n, aval *argv);
 aval kernels_fused_sub(uint64_t n, aval *argv);
