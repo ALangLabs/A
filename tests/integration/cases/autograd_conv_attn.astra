@@ -1,0 +1,50 @@
+# conv1d and attention under the tape: forward values and gradients, printed in
+# fixed point (int(v*1e6+0.5)) so the reference is stable across CPUs. The
+# finite-difference selftest proves the rules agree with numeric derivatives;
+# this case pins the numbers those rules actually produce.
+import std:autograd
+from "std/math/ndarray.astra" import NDArray
+
+fn fx(v: f64) -> str:
+    return str(int(v * 1000000.0 + 0.5))
+
+fn row(name: str, nd) -> void:
+    out = name
+    for v in nd.data:
+        out = out + " " + fx(v)
+    print(out)
+
+entry main():
+    t = autograd.new_tape()
+
+    # conv1d: C_in 2, L 7, C_out 2, K 3, stride 2, padding 1, dilation 2
+    xs = [0.1, -0.4, 0.7, 1.2, -0.3, 0.8, 0.2,
+          -0.6, 0.5, 0.3, -1.1, 0.9, 0.4, -0.2]
+    ws = [0.2, -0.5, 0.7, 1.1, -0.3, 0.4,
+          0.6, 0.8, -0.9, 0.1, 0.5, -0.7]
+    bs = [0.3, -0.4]
+    x = t.leaf(NDArray(xs, [2, 7]))
+    w = t.leaf(NDArray(ws, [2, 2, 3]))
+    b = t.leaf(NDArray(bs, [2]))
+    y = t.conv1d(x, w, b, 2, 1, 2)
+    row("conv out", t.value(y))
+    t.backward(t.sum(y, 0, true))
+    row("conv dx", t.grad(x))
+    row("conv dw", t.grad(w))
+    row("conv db", t.grad(b))
+
+    # causal attention: S 4, head_dim 3, D_v 2
+    t2 = autograd.new_tape()
+    qs = [0.4, -0.9, 0.6, 1.2, 0.3, -0.5, -1.1, 0.8, 0.2, 0.7, -0.3, 1.5]
+    ks = [0.9, -0.6, 0.1, 0.5, 1.3, -0.8, 0.4, -1.2, 0.7, 0.2, 0.6, -0.4]
+    vs = [0.3, 0.9, -0.7, 1.1, -0.5, 0.8, 0.2, -0.9]
+    q = t2.leaf(NDArray(qs, [4, 3]))
+    k = t2.leaf(NDArray(ks, [4, 3]))
+    v = t2.leaf(NDArray(vs, [4, 2]))
+    o = t2.attention(q, k, v, true, 0.0)
+    row("attn out", t2.value(o))
+    gw = t2.leaf(NDArray([1.0, -0.5, 0.7, 1.3, -1.1, 0.9, 0.4, 2.0], [4, 2]))
+    t2.backward(t2.sum(t2.multiply(o, gw), 0, true))
+    row("attn dq", t2.grad(q))
+    row("attn dk", t2.grad(k))
+    row("attn dv", t2.grad(v))
