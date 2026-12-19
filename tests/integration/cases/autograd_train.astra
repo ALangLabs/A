@@ -1,0 +1,112 @@
+# 200 deterministic SGD steps of a 2-layer MLP, with the loss curve as the
+# golden. The model, the data and the initial weights are all generated from
+# formulas — no RNG, no clock — so a diff in this case means the reference
+# moved, not that the run drifted.
+#
+# The loss is printed in micro-units (int(loss * 1e6 + 0.5)) rather than as a
+# raw f64: fixed point is stable against last-ulp differences between CPUs,
+# while still pinning six decimals of the curve.
+import std:autograd
+from "std/autograd/tape.astra" import Tape
+from "std/math/ndarray.astra" import NDArray
+
+D = 2
+H = 6
+C = 1
+B = 8
+
+fn _xb() -> [f64]:
+    out = []
+    for i in 0..(B * D):
+        out.append(0.5 * float(i % 5) - 1.0)
+    return out
+
+fn _yb() -> [f64]:
+    out = []
+    for i in 0..B:
+        xv = 0.5 * float((i * D) % 5) - 1.0
+        out.append(0.8 * xv * xv - 0.3)
+    return out
+
+fn _n1() -> i64:
+    return D * H
+
+fn _n2() -> i64:
+    return H
+
+fn _n3() -> i64:
+    return H * C
+
+fn _n4() -> i64:
+    return C
+
+fn _slice(xs: [f64], off: i64, n: i64, shape: [i64]) -> NDArray:
+    out = []
+    for i in 0..n:
+        out.append(xs[off + i])
+    return NDArray(out, shape)
+
+fn _micro(x: f64) -> i64:
+    return int(x * 1000000.0 + 0.5)
+
+# one SGD step: forward, backward, then update the parameters in place (safe
+# because the tape saved copies of every value its backward rules needed)
+fn _step(theta: [f64], lr: f64, t: Tape) -> [f64]:
+    xb = t.leaf(NDArray(_xb(), [B, D]))
+    yb = t.leaf(NDArray(_yb(), [B, C]))
+    w1 = t.leaf(_slice(theta, 0, _n1(), [D, H]))
+    b1 = t.leaf(_slice(theta, _n1(), _n2(), [1, H]))
+    w2 = t.leaf(_slice(theta, _n1() + _n2(), _n3(), [H, C]))
+    b2 = t.leaf(_slice(theta, _n1() + _n2() + _n3(), _n4(), [1, C]))
+    h = t.tanh(t.add(t.matmul(xb, w1), b1))
+    out = t.add(t.matmul(h, w2), b2)
+    d = t.subtract(out, yb)
+    loss = t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+    t.backward(loss)
+    nxt = []
+    off = 0
+    for seg in [w1, b1, w2, b2]:
+        g = t.grad(seg)
+        n = len(t.value(seg).data)
+        for i in 0..n:
+            nxt.append(theta[off + i] - lr * g.data[i])
+        off = off + n
+    return nxt
+
+entry main():
+    theta = []
+    for i in 0..(_n1() + _n2() + _n3() + _n4()):
+        theta.append(0.1 * float(i % 7) - 0.3)
+
+    t = autograd.new_tape()
+    first = 0
+    last = 0
+    step = 0
+    while step < 200:
+        t.reset()
+        theta = _step(theta, 0.15, t)
+        # loss of the parameters we just produced
+        t.reset()
+        xb = t.leaf(NDArray(_xb(), [B, D]))
+        yb = t.leaf(NDArray(_yb(), [B, C]))
+        w1 = t.leaf(_slice(theta, 0, _n1(), [D, H]))
+        b1 = t.leaf(_slice(theta, _n1(), _n2(), [1, H]))
+        w2 = t.leaf(_slice(theta, _n1() + _n2(), _n3(), [H, C]))
+        b2 = t.leaf(_slice(theta, _n1() + _n2() + _n3(), _n4(), [1, C]))
+        h = t.tanh(t.add(t.matmul(xb, w1), b1))
+        out = t.add(t.matmul(h, w2), b2)
+        d = t.subtract(out, yb)
+        loss = t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+        cur = t.value_scalar(loss)
+        if step == 0:
+            first = cur
+        last = cur
+        print("loss " + str(step + 1) + " " + str(_micro(cur)))
+        step = step + 1
+
+    print("first " + str(_micro(first)))
+    print("last " + str(_micro(last)))
+    changed = 0
+    if not _micro(first) == _micro(last):
+        changed = 1
+    print("changed " + str(changed))
