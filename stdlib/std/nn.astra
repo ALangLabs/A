@@ -26,28 +26,33 @@ fn _tanh(x: float) -> float:
 # ------------------------------------------------------------- activations
 # (scalar + vector forms; vector forms preserve length)
 
+"""relu_scalar(x) -> float: max(x, 0.0)."""
 fn relu_scalar(x: float) -> float:
     if x > 0.0:
         return x
     return 0.0
 
+"""relu(xs) -> [float]: elementwise max(x, 0.0), same length as `xs`."""
 fn relu(xs: [float]) -> [float]:
     out = []
     for x in xs:
         out.append(relu_scalar(x))
     return out
 
+"""leaky_relu_scalar(x, alpha=0.01) -> float: `x` when x >= 0, `alpha * x` otherwise."""
 fn leaky_relu_scalar(x: float, alpha: float = 0.01) -> float:
     if x >= 0.0:
         return x
     return alpha * x
 
+"""leaky_relu(xs, alpha=0.01) -> [float]: elementwise leaky ReLU, same length as `xs`."""
 fn leaky_relu(xs: [float], alpha: float = 0.01) -> [float]:
     out = []
     for x in xs:
         out.append(leaky_relu_scalar(x, alpha))
     return out
 
+"""sigmoid_scalar(x) -> float: 1/(1+exp(-x)), evaluated branchwise so a large |x| cannot overflow."""
 fn sigmoid_scalar(x: float) -> float:
     # numerically stable: avoid exp overflow for large |x|
     if x >= 0.0:
@@ -56,15 +61,18 @@ fn sigmoid_scalar(x: float) -> float:
     e = exp(x)
     return e / (1.0 + e)
 
+"""sigmoid(xs) -> [float]: elementwise sigmoid, same length as `xs`."""
 fn sigmoid(xs: [float]) -> [float]:
     out = []
     for x in xs:
         out.append(sigmoid_scalar(x))
     return out
 
+"""silu_scalar(x) -> float: x * sigmoid(x) (SiLU, swish with beta = 1)."""
 fn silu_scalar(x: float) -> float:
     return x * sigmoid_scalar(x)
 
+"""silu(xs) -> [float]: elementwise SiLU, same length as `xs`."""
 fn silu(xs: [float]) -> [float]:
     out = []
     for x in xs:
@@ -72,9 +80,11 @@ fn silu(xs: [float]) -> [float]:
     return out
 
 # swish == silu (beta=1)
+"""swish(xs) -> [float]: alias of `silu` (beta = 1), elementwise."""
 fn swish(xs: [float]) -> [float]:
     return silu(xs)
 
+"""softplus_scalar(x) -> float: log(1+exp(x)) without overflow for |x| > 20."""
 fn softplus_scalar(x: float) -> float:
     # log1p(exp(x)) without overflow
     if x > 20.0:
@@ -83,6 +93,7 @@ fn softplus_scalar(x: float) -> float:
         return exp(x)
     return log(1.0 + exp(x))
 
+"""softplus(xs) -> [float]: elementwise softplus, same length as `xs`."""
 fn softplus(xs: [float]) -> [float]:
     out = []
     for x in xs:
@@ -90,12 +101,14 @@ fn softplus(xs: [float]) -> [float]:
     return out
 
 # GELU, tanh approximation (used by many transformers).
+"""gelu_scalar(x) -> float: GELU tanh approximation 0.5x(1+tanh(sqrt(2/pi)(x+0.044715x^3)))."""
 fn gelu_scalar(x: float) -> float:
     # 0.5x (1 + tanh( sqrt(2/pi) (x + 0.044715 x^3) ))
     k = 0.7978845608028654  # sqrt(2/pi)
     inner = k * (x + 0.044715 * x * x * x)
     return 0.5 * x * (1.0 + _tanh(inner))
 
+"""gelu(xs) -> [float]: elementwise GELU (tanh form), same length as `xs`."""
 fn gelu(xs: [float]) -> [float]:
     # One kernel pass with the same formula and the same tanh (opcode 38,
     # math_ew.c). Below A_PAR_MIN_ELEMS the kernel is a plain C loop, which is
@@ -106,35 +119,42 @@ fn gelu(xs: [float]) -> [float]:
 
 # GELU, exact erf form. `erf` native in std.math; use accurate when last ulp
 # matters.
+"""gelu_erf_scalar(x) -> float: GELU with the exact erf form; use it when the last ulp matters."""
 fn gelu_erf_scalar(x: float) -> float:
     return 0.5 * x * (1.0 + special.erf(x / 1.4142135623730951))
 
+"""gelu_erf(xs) -> [float]: elementwise GELU, exact erf form."""
 fn gelu_erf(xs: [float]) -> [float]:
     out = []
     for x in xs:
         out.append(gelu_erf_scalar(x))
     return out
 
+"""elu_scalar(x, alpha=1.0) -> float: `x` when x >= 0, `alpha*(exp(x)-1)` otherwise."""
 fn elu_scalar(x: float, alpha: float = 1.0) -> float:
     if x >= 0.0:
         return x
     return alpha * (exp(x) - 1.0)
 
+"""elu(xs, alpha=1.0) -> [float]: elementwise ELU, same length as `xs`."""
 fn elu(xs: [float], alpha: float = 1.0) -> [float]:
     out = []
     for x in xs:
         out.append(elu_scalar(x, alpha))
     return out
 
+"""mish_scalar(x) -> float: x * tanh(softplus(x)), computed without overflow."""
 fn mish_scalar(x: float) -> float:
     return x * _tanh(softplus_scalar(x))
 
+"""mish(xs) -> [float]: elementwise mish, same length as `xs`."""
 fn mish(xs: [float]) -> [float]:
     out = []
     for x in xs:
         out.append(mish_scalar(x))
     return out
 
+"""hardtanh_scalar(x) -> float: `x` clamped to [-1, 1]."""
 fn hardtanh_scalar(x: float) -> float:
     if x > 1.0:
         return 1.0
@@ -142,12 +162,14 @@ fn hardtanh_scalar(x: float) -> float:
         return -1.0
     return x
 
+"""hardtanh(xs) -> [float]: elementwise clamp to [-1, 1]."""
 fn hardtanh(xs: [float]) -> [float]:
     out = []
     for x in xs:
         out.append(hardtanh_scalar(x))
     return out
 
+"""relu6_scalar(x) -> float: `x` clamped to [0, 6]."""
 fn relu6_scalar(x: float) -> float:
     if x < 0.0:
         return 0.0
@@ -155,6 +177,7 @@ fn relu6_scalar(x: float) -> float:
         return 6.0
     return x
 
+"""relu6(xs) -> [float]: elementwise clamp to [0, 6]."""
 fn relu6(xs: [float]) -> [float]:
     out = []
     for x in xs:
@@ -192,9 +215,11 @@ fn _var(xs: [float], mean: float, ddof: int = 0) -> float:
 # ------------------------------------------------------ softmax family
 # Numerically stable softmax: subtract max, then normalize. `scale` matches
 # attention's 1/sqrt(d); `temperature` divides logits (>0 sharpens).
+"""softmax(xs) -> [float]: numerically stable softmax (the max is subtracted before exp), same length as `xs`; `[]` for an empty vector."""
 fn softmax(xs: [float]) -> [float]:
     return softmax_t(xs, 1.0)
 
+"""softmax_t(xs, temperature=1.0) -> [float]: softmax of `xs / temperature` (a smaller temperature sharpens); a temperature of 0 is read as 1e-9 so the result is still normalised."""
 fn softmax_t(xs: [float], temperature: float = 1.0) -> [float]:
     # One kernel pass (math_ew_softmax, math_ew.c) in this routine's exact
     # order: max shift taken with `>` so the first element wins, exp per
@@ -207,6 +232,7 @@ fn softmax_t(xs: [float], temperature: float = 1.0) -> [float]:
         t = 1e-9
     return math_ew_softmax(xs, t)
 
+"""log_softmax(xs) -> [float]: log(softmax(xs)) via logsumexp, stable for large logits; `[]` for an empty vector."""
 fn log_softmax(xs: [float]) -> [float]:
     n = len(xs)
     if n == 0:
@@ -233,6 +259,7 @@ fn log_softmax(xs: [float]) -> [float]:
 
 # scaled dot-product attention scores for a single query against keys,
 # 1/sqrt(d) scaling + softmax. `query`, each `key` share dim `d`.
+"""attention_scores(query, keys, scale=-1.0) -> [float]: softmax over `keys` of scale * dot(query, key), with `scale` defaulting to 1/sqrt(len(query)); `query` and every key must be at least as long as the shorter of the two, unread positions are ignored."""
 fn attention_scores(query: [float], keys: [[float]], scale: float = -1.0) -> [float]:
     d = len(query)
     sc = scale
@@ -250,6 +277,7 @@ fn attention_scores(query: [float], keys: [[float]], scale: float = -1.0) -> [fl
     return softmax(scores)
 
 # ------------------------------------------------------------- normalizers
+"""layer_norm(xs, eps=1e-5, gamma=[], beta=[]) -> [float]: mean/variance normalisation; `gamma` and `beta` are applied only when their length equals len(xs), so a wrong-length vector is ignored rather than rejected."""
 fn layer_norm(xs: [float], eps: float = 1e-5, gamma: [float] = [], beta: [float] = []) -> [float]:
     # One kernel pass (math_ew_norm, math_ew.c) that replays _mean/_var's exact
     # Kahan sequence, divides both reductions by n, and applies g * xn + b in
@@ -261,6 +289,7 @@ fn layer_norm(xs: [float], eps: float = 1e-5, gamma: [float] = [], beta: [float]
         return []
     return math_ew_norm(xs, eps, gamma, beta)
 
+"""rms_norm(xs, eps=1e-5, gamma=[]) -> [float]: xs / sqrt(mean(xs^2) + eps), scaled by `gamma` when len(gamma) == len(xs)."""
 fn rms_norm(xs: [float], eps: float = 1e-5, gamma: [float] = []) -> [float]:
     n = len(xs)
     if n == 0:
@@ -291,6 +320,7 @@ fn _rows_at_least(w: [[float]], n_in: i64) -> bool:
 
 # --------------------------------------------------------------- linear
 # y = W x + b. `w` is row-major [out, in]; `x` is [in]; `b` is [out] or [].
+"""linear(w, x, b=[]) -> [float]: y = W x + b with `w` row-major [out][in], `x` [in], `b` [out] or []. A row shorter than len(x) contributes only its own terms and `b` is added only when len(b) == out, so ragged weights are tolerated rather than rejected."""
 fn linear(w: [[float]], x: [float], b: [float] = []) -> [float]:
     n_in = len(x)
     # A kernel matvec over the nested [out][in] rows: same per-element fma chain
@@ -319,6 +349,7 @@ fn linear(w: [[float]], x: [float], b: [float] = []) -> [float]:
     return out
 
 # matmul for [m,k] @ [k,n] row-major dense lists. FMA inner loop.
+"""matmul(a, b) -> [[float]]: dense [m][k] @ [k][n] -> [m][n] over nested lists (`k` is len(a[0]), `n` is len(b[0])); `[]` for an empty `a`."""
 fn matmul(a: [[float]], b: [[float]]) -> [[float]]:
     m = len(a)
     if m == 0:
@@ -354,6 +385,7 @@ fn matmul(a: [[float]], b: [[float]]) -> [[float]]:
         i = i + 1
     return out
 
+"""transpose(a) -> [[float]]: [m][n] -> [n][m], taking n from len(a[0]), so a ragged matrix transposes to the first row's width."""
 fn transpose(a: [[float]]) -> [[float]]:
     m = len(a)
     if m == 0:
@@ -372,6 +404,7 @@ fn transpose(a: [[float]]) -> [[float]]:
     return out
 
 # -------------------------------------------------------------- conv (1d)
+"""conv1d(x, w, bias=0.0, stride=1, pad=0) -> [float]: 1-D convolution with zero padding; the output length is (len(x) + 2*pad - len(w)) // stride + 1, clamped to `[]` when the window does not fit."""
 fn conv1d(x: [float], w: [float], bias: float = 0.0, stride: int = 1, pad: int = 0) -> [float]:
     n = len(x)
     k = len(w)

@@ -58,6 +58,7 @@ fn _le_u32(b: Bytes, i: i64) -> i64:
 # --- dtype handling ------------------------------------------------------------
 
 # [item size, kind], kind 0 = float, 1 = signed int, 2 = unsigned int.
+"""npy_dtype_info(descr) -> [i64]: [item size, kind] for a .npy dtype descriptor, kind 0 float / 1 signed / 2 unsigned / 3 bfloat16. Panics on big-endian, structured, u64 and unknown descriptors instead of guessing."""
 fn npy_dtype_info(descr: str) -> [i64]:
     if len(descr) == 0:
         panic("npy: empty dtype descriptor in header")
@@ -100,11 +101,13 @@ fn npy_dtype_info(descr: str) -> [i64]:
     panic("npy: unsupported dtype '" + descr + "' (supported: <f2 <f4 <f8 <V2(bf16) |i1 <i2 <i4 <i8 |u1 <u2 <u4)")
     return [1, 1]
 
+"""npy_supported_dtypes() -> [str]: the dtype descriptors load_npy accepts (<f2 <f4 <f8 <V2 |i1 <i2 <i4 <i8 |u1 <u2 <u4)."""
 fn npy_supported_dtypes() -> [str]:
     return ["<f2", "<f4", "<f8", "<V2", "|i1", "<i2", "<i4", "<i8", "|u1", "<u2", "<u4"]
 
 # '<i4' -> 'i4': the spelling `bulk_decode` accepts (the decode side keeps
 # the integer kinds apart; the encode side below only needs the float ones).
+"""decode_dtype_name(descr) -> str: the spelling bulk_decode takes ('<i4' -> 'i4'), mapping 'b1' to 'u1' and '<V2'/bf16 to 'bf16'."""
 fn decode_dtype_name(descr: str) -> str:
     body = descr
     pfx = descr[0..1]
@@ -117,6 +120,7 @@ fn decode_dtype_name(descr: str) -> str:
     return body
 
 # '<f4' -> 'f32': the spelling `kernel_ops.dt_bits_arr` accepts.
+"""kernel_dtype_name(descr) -> str: the spelling kernel_ops.dt_bits_arr takes ('<f4' -> 'f32', '<f2' -> 'f16', bfloat16 -> 'bf16', anything else 'f64')."""
 fn kernel_dtype_name(descr: str) -> str:
     body = descr
     pfx = descr[0..1]
@@ -284,6 +288,7 @@ fn npy_decode_payload(b: Bytes, off: i64, count: i64, descr: str) -> [f64]:
         return empty
     return bulk_decode(b, off, count, decode_dtype_name(descr))
 
+"""npy_count(shape) -> i64: product of the dimensions (1 for []), the element count the .npy payload must hold."""
 fn npy_count(shape: [i64]) -> i64:
     n = 1
     for d in shape:

@@ -86,6 +86,7 @@ fn _so_insert_axis(shape: [i64], axis: i64, val: i64) -> [i64]:
 
 # --- expand_dims / squeeze ------------------------------------------------------
 
+"""fn expand_dims(a: NDArray, axis: i64): a copy with a new length-1 axis inserted at `axis` (a negative axis counts from the end)."""
 fn expand_dims(a: NDArray, axis: i64) -> NDArray:
     # insert a size-1 axis; axis in [-(ndim+1), ndim], negative wraps
     nd = len(a.shape)
@@ -101,6 +102,7 @@ fn expand_dims(a: NDArray, axis: i64) -> NDArray:
         data.append(v)
     return NDArray(data, _so_insert_axis(a.shape, ax, 1))
 
+"""fn squeeze_axis(a: NDArray, axis: i64): drop the length-1 axis `axis`."""
 fn squeeze_axis(a: NDArray, axis: i64) -> NDArray:
     nd = len(a.shape)
     ax = _so_norm(axis, nd)
@@ -112,6 +114,7 @@ fn squeeze_axis(a: NDArray, axis: i64) -> NDArray:
             shape.append(a.shape[i])
     return reshape(a, shape)
 
+"""fn squeeze_all(a: NDArray): drop every length-1 axis."""
 fn squeeze_all(a: NDArray) -> NDArray:
     shape = []
     for d in a.shape:
@@ -119,6 +122,7 @@ fn squeeze_all(a: NDArray) -> NDArray:
             shape.append(d)
     return reshape(a, shape)
 
+"""fn squeeze(a: NDArray, axis: i64): drop the length-1 axis `axis` (the one-axis form; squeeze_all drops them all)."""
 fn squeeze(a: NDArray, axis: i64) -> NDArray:
     if axis == -99:
         return squeeze_all(a)
@@ -126,9 +130,11 @@ fn squeeze(a: NDArray, axis: i64) -> NDArray:
 
 # --- broadcast -------------------------------------------------------------------
 
+"""fn broadcast_shapes2(a: [i64], b: [i64]): the shape that shapes `a` and `b` broadcast to, or a panic when they cannot."""
 fn broadcast_shapes2(a: [i64], b: [i64]) -> [i64]:
     return _broadcast_shape(a, b)
 
+"""fn broadcast_shapes_list(shapes: [[i64]]): the shape a whole list of shapes broadcasts to, or a panic when they cannot."""
 fn broadcast_shapes_list(shapes: [[i64]]) -> [i64]:
     if len(shapes) == 0:
         return []
@@ -181,6 +187,7 @@ fn _so_bcast_strides(shape: [i64], target: [i64]) -> [i64]:
         i = i + 1
     return strides
 
+"""fn broadcast_to(a: NDArray, shape: [i64]): `a` expanded to `shape`, repeating along new and size-1 axes; the elements are copied, so the result never aliases `a`."""
 fn broadcast_to(a: NDArray, shape: [i64]) -> NDArray:
     if not _so_can_broadcast(a.shape, shape):
         # [0] marks failure: [] would be a valid scalar shape (size 1)
@@ -198,6 +205,7 @@ fn broadcast_to(a: NDArray, shape: [i64]) -> NDArray:
         data.append(a.data[off])
     return NDArray(data, shape)
 
+"""fn broadcast_arrays(arrays: [NDArray]): every array in the list expanded to the shape they all broadcast to, returned as a list."""
 fn broadcast_arrays(arrays: [NDArray]) -> [NDArray]:
     # np.broadcast_arrays: every input expanded (read-only views in NumPy,
     # materialized copies here) to the common broadcast shape.
@@ -214,6 +222,7 @@ fn broadcast_arrays(arrays: [NDArray]) -> [NDArray]:
 
 # --- stack / concatenate ---------------------------------------------------------
 
+"""fn stack_list(arrays: [NDArray], axis: i64): join the arrays along a NEW axis at `axis`; every input must share one shape."""
 fn stack_list(arrays: [NDArray], axis: i64) -> NDArray:
     # join arrays along a NEW axis (all inputs must share one shape)
     n = len(arrays)
@@ -250,9 +259,11 @@ fn stack_list(arrays: [NDArray], axis: i64) -> NDArray:
             data[_row_major_index(shape, oc)] = arr.data[e]
     return NDArray(data, shape)
 
+"""fn stack2(a: NDArray, b: NDArray, axis: i64): join two arrays along a NEW axis at `axis`."""
 fn stack2(a: NDArray, b: NDArray, axis: i64) -> NDArray:
     return stack_list([a, b], axis)
 
+"""fn concatenate(arrays: [NDArray], axis: i64): join the arrays along the EXISTING axis `axis`; every dimension except that one must match."""
 fn concatenate(arrays: [NDArray], axis: i64) -> NDArray:
     # join arrays along an EXISTING axis (all dims except `axis` must match)
     n = len(arrays)
@@ -296,6 +307,7 @@ fn concatenate(arrays: [NDArray], axis: i64) -> NDArray:
             data[_row_major_index(shape, oc)] = arr.data[e]
     return NDArray(data, shape)
 
+"""fn concatenate2(a: NDArray, b: NDArray, axis: i64): join two arrays along the existing axis `axis`."""
 fn concatenate2(a: NDArray, b: NDArray, axis: i64) -> NDArray:
     return concatenate([a, b], axis)
 
@@ -317,6 +329,7 @@ fn _so_reshape_for_axis(a: NDArray, values: NDArray, ax: i64) -> NDArray:
         return values
     return reshape(values, shape)
 
+"""fn append(arr: NDArray, values: NDArray, axis: i64): np.append: `values` concatenated onto `arr` along `axis`."""
 fn append(arr: NDArray, values: NDArray, axis: i64) -> NDArray:
     # np.append: axis=-99 flattens both operands first
     if axis == -99:
@@ -400,17 +413,21 @@ fn _so_split_n(a: NDArray, n: i64, axis: i64) -> [NDArray]:
         return [a]
     return _so_split_bounds(a, _so_equal_bounds(a.shape[ax], n), ax)
 
+"""fn split(a: NDArray, indices: [i64], axis: i64): split `a` at the given indices along `axis`, returning the pieces in order."""
 fn split(a: NDArray, indices: [i64], axis: i64) -> [NDArray]:
     # np.split with a 1-D array of section start indices
     return _so_split_bounds(a, indices, axis)
 
+"""fn split_n(a: NDArray, n: i64, axis: i64): split `a` into `n` equal pieces along `axis` (n <= 1 returns the array unchanged)."""
 fn split_n(a: NDArray, n: i64, axis: i64) -> [NDArray]:
     # np.split with an integer section count (uneven -> array_split sizes)
     return _so_split_n(a, n, axis)
 
+"""fn array_split(a: NDArray, indices: [i64], axis: i64): split `a` at the given indices along `axis` (the same pieces as `split`)."""
 fn array_split(a: NDArray, indices: [i64], axis: i64) -> [NDArray]:
     return _so_split_bounds(a, indices, axis)
 
+"""fn array_split_n(a: NDArray, n: i64, axis: i64): split `a` into `n` near-equal pieces along `axis`, the first `dim % n` pieces one element longer."""
 fn array_split_n(a: NDArray, n: i64, axis: i64) -> [NDArray]:
     return _so_split_n(a, n, axis)
 
@@ -431,26 +448,33 @@ fn _so_hvds_axis(a: NDArray, which: i64) -> i64:
         ax = 0
     return ax
 
+"""fn hsplit(a: NDArray, n: i64): split along axis 1 (axis 0 for a 1-D array) into `n` equal pieces."""
 fn hsplit(a: NDArray, n: i64) -> [NDArray]:
     return _so_split_n(a, n, _so_hvds_axis(a, 1))
 
+"""fn hsplit_idx(a: NDArray, indices: [i64]): split along axis 1 (axis 0 for a 1-D array) at the given indices."""
 fn hsplit_idx(a: NDArray, indices: [i64]) -> [NDArray]:
     return _so_split_bounds(a, indices, _so_hvds_axis(a, 1))
 
+"""fn vsplit(a: NDArray, n: i64): split along axis 0 into `n` equal pieces."""
 fn vsplit(a: NDArray, n: i64) -> [NDArray]:
     return _so_split_n(a, n, 0)
 
+"""fn vsplit_idx(a: NDArray, indices: [i64]): split along axis 0 at the given indices."""
 fn vsplit_idx(a: NDArray, indices: [i64]) -> [NDArray]:
     return _so_split_bounds(a, indices, 0)
 
+"""fn dsplit(a: NDArray, n: i64): split along axis 2, clamped to the last axis for arrays with fewer than three."""
 fn dsplit(a: NDArray, n: i64) -> [NDArray]:
     return _so_split_n(a, n, _so_hvds_axis(a, 2))
 
+"""fn dsplit_idx(a: NDArray, indices: [i64]): split along axis 2 at the given indices, clamped to the last axis for arrays with fewer than three."""
 fn dsplit_idx(a: NDArray, indices: [i64]) -> [NDArray]:
     return _so_split_bounds(a, indices, _so_hvds_axis(a, 2))
 
 # --- tile / repeat / roll ------------------------------------------------------------
 
+"""fn tile(a: NDArray, reps: [i64]): np.tile: repeat `a` `reps[i]` times along axis i, left-padding `reps` with 1s when it is shorter than the rank."""
 fn tile(a: NDArray, reps: [i64]) -> NDArray:
     # np.tile: reps shorter than ndim is left-padded with 1s; result ndim is
     # max(ndim, len(reps)).
@@ -532,6 +556,7 @@ fn _so_counts_scalar(dim: i64, repeats: i64) -> [i64]:
         counts.append(repeats)
     return counts
 
+"""fn repeat(a: NDArray, repeats: i64, axis: i64): repeat every element `repeats` times along `axis`."""
 fn repeat(a: NDArray, repeats: i64, axis: i64) -> NDArray:
     # axis=-99 flattens first (np.repeat axis=None)
     if axis == -99:
@@ -544,6 +569,7 @@ fn repeat(a: NDArray, repeats: i64, axis: i64) -> NDArray:
         ax = 0
     return _so_repeat_axis(a, _so_counts_scalar(a.shape[ax], repeats), ax)
 
+"""fn repeat_list(a: NDArray, repeats: [i64], axis: i64): repeat each position along `axis` by its own count from `repeats`."""
 fn repeat_list(a: NDArray, repeats: [i64], axis: i64) -> NDArray:
     # per-position repeat counts along `axis` (np.repeat with array repeats)
     if axis == -99:
@@ -568,6 +594,7 @@ fn repeat_list(a: NDArray, repeats: [i64], axis: i64) -> NDArray:
         counts.append(c)
     return _so_repeat_axis(a, counts, ax)
 
+"""fn roll(a: NDArray, shift: i64, axis: i64): cyclic shift by `shift` along `axis`, elements falling off one end reappearing at the other."""
 fn roll(a: NDArray, shift: i64, axis: i64) -> NDArray:
     # axis=-99 rolls the flattened array (np.roll axis=None)
     if axis == -99:
@@ -612,6 +639,7 @@ fn _so_flip_all(a: NDArray) -> NDArray:
         data.append(a.data[_row_major_index(a.shape, oc)])
     return NDArray(data, a.shape)
 
+"""fn flip(a: NDArray, axis: i64): reverse the order along `axis`; `axis == -99` reverses every axis at once (this library's spelling for np.flip with no axis)."""
 fn flip(a: NDArray, axis: i64) -> NDArray:
     if axis == -99:
         return _so_flip_all(a)
@@ -621,6 +649,7 @@ fn flip(a: NDArray, axis: i64) -> NDArray:
         return a
     return _so_flip_axis(a, ax)
 
+"""fn fliplr(a: NDArray): reverse the second axis, or the first axis of a 1-D array (np.fliplr)."""
 fn fliplr(a: NDArray) -> NDArray:
     # second axis for ndim > 1, first axis for 1-D (np.fliplr)
     if len(a.shape) == 0:
@@ -630,6 +659,7 @@ fn fliplr(a: NDArray) -> NDArray:
         ax = 0
     return _so_flip_axis(a, ax)
 
+"""fn flipud(a: NDArray): reverse the first axis (np.flipud)."""
 fn flipud(a: NDArray) -> NDArray:
     if len(a.shape) == 0:
         return a
@@ -645,6 +675,7 @@ fn _so_rot90_once(a: NDArray) -> NDArray:
             data.append(a.data[j * n + (n - 1 - i)])
     return NDArray(data, [n, m])
 
+"""fn rot90(a: NDArray, k: i64): rotate counter-clockwise by `k * 90` degrees in the first two axes; `k` is taken modulo 4."""
 fn rot90(a: NDArray, k: i64) -> NDArray:
     kk = _so_mod(k, 4)
     r = a
@@ -673,6 +704,7 @@ fn _so_permute(a: NDArray, perm: [i64]) -> NDArray:
         data.append(a.data[_row_major_index(a.shape, sc)])
     return NDArray(data, shape)
 
+"""fn swapaxes(a: NDArray, a1: i64, a2: i64): swap axes `a1` and `a2`."""
 fn swapaxes(a: NDArray, a1: i64, a2: i64) -> NDArray:
     nd = len(a.shape)
     i1 = _so_norm(a1, nd)
@@ -685,6 +717,7 @@ fn swapaxes(a: NDArray, a1: i64, a2: i64) -> NDArray:
         perm[i2] = i1
     return _so_permute(a, perm)
 
+"""fn moveaxis(a: NDArray, src: i64, dst: i64): move axis `src` to position `dst`, leaving the other axes in order."""
 fn moveaxis(a: NDArray, src: i64, dst: i64) -> NDArray:
     # move source axis to destination position (single axes only)
     nd = len(a.shape)
@@ -706,6 +739,7 @@ fn moveaxis(a: NDArray, src: i64, dst: i64) -> NDArray:
         i = i + 1
     return _so_permute(a, perm)
 
+"""fn rollaxis(a: NDArray, axis: i64, start: i64): roll axis `axis` back until it sits at position `start`."""
 fn rollaxis(a: NDArray, axis: i64, start: i64) -> NDArray:
     # equivalent to moveaxis(axis -> start); start wraps into [0, ndim)
     nd = len(a.shape)
@@ -718,17 +752,20 @@ fn rollaxis(a: NDArray, axis: i64, start: i64) -> NDArray:
         st = nd - 1
     return moveaxis(a, axis, st)
 
+"""fn rollaxis0(a: NDArray, axis: i64): roll axis `axis` to the front (rollaxis with start 0)."""
 fn rollaxis0(a: NDArray, axis: i64) -> NDArray:
     # np.rollaxis(a, axis) with default start=0
     return rollaxis(a, axis, 0)
 
 # --- atleast_* -----------------------------------------------------------------------------
 
+"""fn atleast_1d(a: NDArray): the array with at least one axis (a 0-D value becomes shape [1])."""
 fn atleast_1d(a: NDArray) -> NDArray:
     if len(a.shape) == 0:
         return reshape(a, [1])
     return a
 
+"""fn atleast_2d(a: NDArray): the array with at least two axes."""
 fn atleast_2d(a: NDArray) -> NDArray:
     nd = len(a.shape)
     if nd == 0:
@@ -737,6 +774,7 @@ fn atleast_2d(a: NDArray) -> NDArray:
         return reshape(a, [1, a.shape[0]])
     return a
 
+"""fn atleast_3d(a: NDArray): the array with at least three axes."""
 fn atleast_3d(a: NDArray) -> NDArray:
     nd = len(a.shape)
     if nd == 0:
@@ -760,24 +798,29 @@ fn _so_col_prep(a: NDArray) -> NDArray:
         return reshape(a, [a.shape[0], 1])
     return a
 
+"""fn column_stack(arrays: [NDArray]): stack 1-D arrays as the columns of a 2-D array."""
 fn column_stack(arrays: [NDArray]) -> NDArray:
     arrs = []
     for a in arrays:
         arrs.append(_so_col_prep(a))
     return concatenate(arrs, 1)
 
+"""fn column_stack2(a: NDArray, b: NDArray): stack two arrays as the columns of a 2-D array."""
 fn column_stack2(a: NDArray, b: NDArray) -> NDArray:
     return column_stack([a, b])
 
+"""fn row_stack(arrays: [NDArray]): stack arrays as rows (the same operation as vstack)."""
 fn row_stack(arrays: [NDArray]) -> NDArray:
     arrs = []
     for a in arrays:
         arrs.append(atleast_2d(a))
     return concatenate(arrs, 0)
 
+"""fn row_stack2(a: NDArray, b: NDArray): stack two arrays as rows (the same operation as vstack)."""
 fn row_stack2(a: NDArray, b: NDArray) -> NDArray:
     return row_stack([a, b])
 
+"""fn dstack(arrays: [NDArray]): stack arrays along the third axis, giving 1-D inputs a leading axis first."""
 fn dstack(arrays: [NDArray]) -> NDArray:
     # np.dstack: atleast_3d each input, then concatenate along axis 2
     arrs = []
@@ -785,19 +828,23 @@ fn dstack(arrays: [NDArray]) -> NDArray:
         arrs.append(atleast_3d(a))
     return concatenate(arrs, 2)
 
+"""fn dstack2(a: NDArray, b: NDArray): stack two arrays along the third axis."""
 fn dstack2(a: NDArray, b: NDArray) -> NDArray:
     return dstack([a, b])
 
 # --- NumPy 2.x spelling aliases -----------------------------------------------------------
 
+"""fn stack(arrays: [NDArray], axis: i64 = 0): join the arrays along a NEW axis at `axis` (default 0); every input must share one shape."""
 fn stack(arrays: [NDArray], axis: i64 = 0) -> NDArray:
     # np.stack(arrays, axis=0); same as stack_list but with NumPy's default.
     return stack_list(arrays, axis)
 
+"""fn vstack(arrays: [NDArray]): concatenate arrays along axis 0, giving 1-D inputs a row axis first."""
 fn vstack(arrays: [NDArray]) -> NDArray:
     # np.vstack: atleast_2d each, then concatenate along axis 0.
     return row_stack(arrays)
 
+"""fn hstack(arrays: [NDArray]): concatenate arrays along axis 1, or along axis 0 for 1-D inputs."""
 fn hstack(arrays: [NDArray]) -> NDArray:
     # np.hstack: concatenate along axis 1 when every input is >= 2-D, else
     # along axis 0 (NumPy builds this on concatenate + atleast_1d).
@@ -840,12 +887,15 @@ fn _so_tri(a: NDArray, k: i64, lower: bool) -> NDArray:
             data.append(0.0)
     return NDArray(data, a.shape)
 
+"""fn tril(a: NDArray, k: i64): zero everything above the `k`-th diagonal of the last two axes."""
 fn tril(a: NDArray, k: i64) -> NDArray:
     return _so_tri(a, k, true)
 
+"""fn triu(a: NDArray, k: i64): zero everything below the `k`-th diagonal of the last two axes."""
 fn triu(a: NDArray, k: i64) -> NDArray:
     return _so_tri(a, k, false)
 
+"""fn fill_diagonal(a: NDArray, val: f64): the array with its main diagonal set to `val` (a copy; `a` is unchanged)."""
 fn fill_diagonal(a: NDArray, val: f64) -> NDArray:
     # returns a NEW array with the main diagonal (last two axes) set to val
     nd = len(a.shape)
@@ -877,6 +927,7 @@ fn _so_del_mask(dim: i64, indices: [i64]) -> [bool]:
             mask[j] = true
     return mask
 
+"""fn delete(a: NDArray, indices: [i64], axis: i64): drop the positions in `indices` along `axis`, in one pass."""
 fn delete(a: NDArray, indices: [i64], axis: i64) -> NDArray:
     # remove elements at `indices` along `axis`; axis=-99 flattens first
     if axis == -99:
@@ -911,6 +962,7 @@ fn delete(a: NDArray, indices: [i64], axis: i64) -> NDArray:
         data.append(a.data[_row_major_index(a.shape, sc)])
     return NDArray(data, shape)
 
+"""fn delete_slice(a: NDArray, start: i64, end: i64, axis: i64): drop the positions start .. end-1 along `axis`."""
 fn delete_slice(a: NDArray, start: i64, end: i64, axis: i64) -> NDArray:
     # delete the half-open range [start, end) along `axis`
     indices = []
@@ -946,6 +998,7 @@ fn _so_insert_values(a: NDArray, values: NDArray, ax: i64, m: i64) -> [f64]:
         data.append(values.data[i % values.size()])
     return data
 
+"""fn insert(a: NDArray, pos: i64, values: NDArray, axis: i64): insert `values` before position `pos` along `axis`, shifting the rest right."""
 fn insert(a: NDArray, pos: i64, values: NDArray, axis: i64) -> NDArray:
     # np.insert: insert `values` as whole slices at position `pos` along
     # `axis`. axis=-99 flattens both operands (np.insert axis=None).
@@ -1028,6 +1081,7 @@ fn insert(a: NDArray, pos: i64, values: NDArray, axis: i64) -> NDArray:
 
 # --- unique ----------------------------------------------------------------------------------------
 
+"""fn unique_sorted(a: NDArray): the distinct values in ascending order, as a 1-D array."""
 fn unique_sorted(a: NDArray) -> NDArray:
     # flattened, sorted, deduplicated 1-D array (np.unique core)
     xs = []
@@ -1046,10 +1100,12 @@ fn unique_sorted(a: NDArray) -> NDArray:
 
 # --- NumPy 2.x spelling: size / shape / broadcast_shapes -------------------------
 
+"""fn size(a: NDArray): the element count (the product of the shape)."""
 fn size(a: NDArray) -> i64:
     # np.size(a) with axis=None -> total number of elements
     return _shape_size(a.shape)
 
+"""fn shape(a: NDArray): the shape as a list of i64."""
 fn shape(a: NDArray) -> [i64]:
     # np.shape(a) -> tuple of extents (a copy, so mutating it is safe)
     out = []
@@ -1057,12 +1113,14 @@ fn shape(a: NDArray) -> [i64]:
         out.append(d)
     return out
 
+"""fn broadcast_shapes(shapes: [[i64]]): the shape a list of shapes broadcasts to (broadcast_shapes_list's entry point for a list of shape lists)."""
 fn broadcast_shapes(shapes: [[i64]]) -> [i64]:
     # np.broadcast_shapes(*shapes); A has no varargs, so pass a list
     return broadcast_shapes_list(shapes)
 
 # --- pad -------------------------------------------------------------------------
 
+"""fn pad(a: NDArray, pad_width: i64, value: f64 = 0.0): symmetrically zero-pad every axis by `pad_width`; 1-D and 2-D only (panics on a higher rank) and `pad_width` must be >= 0."""
 fn pad(a: NDArray, pad_width: i64, value: f64 = 0.0) -> NDArray:
     # np.pad(a, w, mode="constant", constant_values=v): the same width on
     # every side; for per-axis widths use pad_axis.
@@ -1108,6 +1166,7 @@ fn pad(a: NDArray, pad_width: i64, value: f64 = 0.0) -> NDArray:
     panic("pad: only 1-D/2-D supported")
     return NDArray([], [0])
 
+"""fn pad_axis(a: NDArray, before: [i64], after: [i64], value: f64 = 0.0): pad axis i by `before[i]` in front and `after[i]` behind; 1-D and 2-D only."""
 fn pad_axis(a: NDArray, before: [i64], after: [i64], value: f64 = 0.0) -> NDArray:
     # np.pad(a, [(b0, a0), (b1, a1), ...]): per-axis constant padding, 1-D/2-D.
     nd = len(a.shape)
@@ -1168,6 +1227,7 @@ fn pad_axis(a: NDArray, before: [i64], after: [i64], value: f64 = 0.0) -> NDArra
 
 # --- resize / block ---------------------------------------------------------------
 
+"""fn resize(a: NDArray, newshape: [i64]): np.resize: the data repeats cyclically when growing and truncates when shrinking (np.resize, not the zero-filling ndarray.resize)."""
 fn resize(a: NDArray, newshape: [i64]) -> NDArray:
     # np.resize: the data repeats cyclically when growing and truncates when
     # shrinking (this is np.resize, NOT ndarray.resize which zero-fills).
@@ -1188,6 +1248,7 @@ fn resize(a: NDArray, newshape: [i64]) -> NDArray:
         i = i + 1
     return NDArray(data, newshape)
 
+"""fn block(arrays: [[NDArray]]): assemble a rectangular grid of 2-D blocks, concatenating each row along axis 1 and the rows along axis 0."""
 fn block(arrays: [[NDArray]]) -> NDArray:
     # np.block for a rectangular grid of 2-D blocks: concatenate each row of
     # blocks along axis 1, then stack the rows along axis 0. (NumPy also nests

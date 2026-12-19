@@ -687,305 +687,396 @@ fn _with_scalar2(op: str, a: NDArray, s: f64, scalar_left: bool) -> NDArray:
 
 # --- binary ufuncs: array OP array ----------------------------------------------
 
+"""fn add(a: NDArray, b: NDArray) -> NDArray: elementwise a + b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn add(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("add", a, b)
 
+"""fn subtract(a: NDArray, b: NDArray) -> NDArray: elementwise a - b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn subtract(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("sub", a, b)
 
+"""fn multiply(a: NDArray, b: NDArray) -> NDArray: elementwise a * b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn multiply(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("mul", a, b)
 
+"""fn divide(a: NDArray, b: NDArray) -> NDArray: elementwise a / b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Division by zero yields ±inf or NaN per IEEE and never panics."""
 fn divide(a: NDArray, b: NDArray) -> NDArray:
     # IEEE division: x/0 -> +-inf (or NaN for 0/0), never panics.
     return _uf_bin("div", a, b)
 
+"""fn power(a: NDArray, b: NDArray) -> NDArray: elementwise a ** b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic."""
 fn power(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("pow", a, b)
 
+"""fn float_power(a: NDArray, b: NDArray) -> NDArray: elementwise a ** b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here)."""
 fn float_power(a: NDArray, b: NDArray) -> NDArray:
     # For real f64 operands float_power == power (numpy only differs for
     # complex dtypes, which this library does not have).
     return _uf_bin("pow", a, b)
 
+"""fn remainder(a: NDArray, b: NDArray) -> NDArray: elementwise NumPy's remainder, i.e. a - floor(a / b) * b (the sign follows the divisor) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields NaN, never a panic."""
 fn remainder(a: NDArray, b: NDArray) -> NDArray:
     # numpy remainder/mod: x - floor(x/y)*y, sign follows the divisor.
     return _uf_bin("rem", a, b)
 
+"""fn mod(a: NDArray, b: NDArray) -> NDArray: elementwise NumPy's remainder (the sign follows the divisor), the same function as `remainder` across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields NaN, never a panic."""
 fn mod(a: NDArray, b: NDArray) -> NDArray:
     # alias of remainder (numpy np.mod).
     return _uf_bin("rem", a, b)
 
+"""fn fmod(a: NDArray, b: NDArray) -> NDArray: elementwise C fmod, i.e. a - trunc(a / b) * b (the sign follows the dividend) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN."""
 fn fmod(a: NDArray, b: NDArray) -> NDArray:
     # C fmod: x - trunc(x/y)*y, sign follows the dividend.
     return _uf_bin("fmod", a, b)
 
+"""fn floor_divide(a: NDArray, b: NDArray) -> NDArray: elementwise floor(a / b) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. A zero divisor yields ±inf or NaN per IEEE, never a panic."""
 fn floor_divide(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("floordiv", a, b)
 
+"""fn hypot(a: NDArray, b: NDArray) -> NDArray: elementwise sqrt(a^2 + b^2) computed without intermediate overflow across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn hypot(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("hypot", a, b)
 
+"""fn maximum(a: NDArray, b: NDArray) -> NDArray: elementwise max(a, b), propagating NaN (NumPy's `maximum`, not `fmax`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn maximum(a: NDArray, b: NDArray) -> NDArray:
     # elementwise max; NaN propagates (numpy semantics, unlike fmax).
     return _uf_bin("maximum", a, b)
 
+"""fn minimum(a: NDArray, b: NDArray) -> NDArray: elementwise min(a, b), propagating NaN (NumPy's `minimum`, not `fmin`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn minimum(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("minimum", a, b)
 
+"""fn fmax(a: NDArray, b: NDArray) -> NDArray: elementwise max(a, b) where NaN is ignored when the other operand is a number (NumPy's `fmax`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn fmax(a: NDArray, b: NDArray) -> NDArray:
     # max ignoring NaN operands.
     return _uf_bin("fmax", a, b)
 
+"""fn fmin(a: NDArray, b: NDArray) -> NDArray: elementwise min(a, b) where NaN is ignored when the other operand is a number (NumPy's `fmin`) across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic."""
 fn fmin(a: NDArray, b: NDArray) -> NDArray:
     return _uf_bin("fmin", a, b)
 
+"""fn copysign(a: NDArray, b: NDArray) -> NDArray: elementwise |a| with the sign of b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly."""
 fn copysign(a: NDArray, b: NDArray) -> NDArray:
     # magnitude of a with sign of b. Limitation: the sign bit of +/-0.0 and
     # NaN operands is approximated (see _cs).
     return _uf_bin("cs", a, b)
 
+"""fn arctan2(y: NDArray, x: NDArray) -> NDArray: elementwise the arctangent of y/x using both signs to pick the quadrant, with NumPy broadcasting; shapes that cannot broadcast panic."""
 fn arctan2(y: NDArray, x: NDArray) -> NDArray:
     # np.arctan2(y, x): elementwise atan2 of first arg over second.
     return _uf_bin("atan2", y, x)
 
 # --- binary ufuncs: array OP scalar ----------------------------------------------
 
+"""fn add_scalar(a: NDArray, s: f64) -> NDArray: elementwise a + s, the same shape as `a`."""
 fn add_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("add", a, s, false)
 
+"""fn subtract_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - s, the same shape as `a`."""
 fn subtract_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("sub", a, s, false)
 
+"""fn multiply_scalar(a: NDArray, s: f64) -> NDArray: elementwise a * s, the same shape as `a`."""
 fn multiply_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("mul", a, s, false)
 
+"""fn divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise a / s, the same shape as `a`. Division by zero yields ±inf or NaN per IEEE and never panics."""
 fn divide_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("div", a, s, false)
 
+"""fn power_scalar(a: NDArray, s: f64) -> NDArray: elementwise a ** s, the same shape as `a`. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic."""
 fn power_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("pow", a, s, false)
 
+"""fn float_power_scalar(a: NDArray, s: f64) -> NDArray: elementwise a ** s, the same shape as `a`. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here)."""
 fn float_power_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("pow", a, s, false)
 
+"""fn remainder_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - floor(a / s) * s, the same shape as `a`. A zero divisor yields NaN, never a panic."""
 fn remainder_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("rem", a, s, false)
 
+"""fn mod_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - floor(a / s) * s, the same shape as `a`. A zero divisor yields NaN, never a panic."""
 fn mod_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("rem", a, s, false)
 
+"""fn fmod_scalar(a: NDArray, s: f64) -> NDArray: elementwise a - trunc(a / s) * s, the same shape as `a`. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN."""
 fn fmod_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("fmod", a, s, false)
 
+"""fn floor_divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise floor(a / s), the same shape as `a`. A zero divisor yields ±inf or NaN per IEEE, never a panic."""
 fn floor_divide_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("floordiv", a, s, false)
 
+"""fn hypot_scalar(a: NDArray, s: f64) -> NDArray: elementwise sqrt(a^2 + s^2), the same shape as `a`."""
 fn hypot_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("hypot", a, s, false)
 
+"""fn maximum_scalar(a: NDArray, s: f64) -> NDArray: elementwise max(a, s), the same shape as `a`."""
 fn maximum_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("maximum", a, s, false)
 
+"""fn minimum_scalar(a: NDArray, s: f64) -> NDArray: elementwise min(a, s), the same shape as `a`."""
 fn minimum_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("minimum", a, s, false)
 
+"""fn fmax_scalar(a: NDArray, s: f64) -> NDArray: elementwise max(a, s), the same shape as `a`."""
 fn fmax_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("fmax", a, s, false)
 
+"""fn fmin_scalar(a: NDArray, s: f64) -> NDArray: elementwise min(a, s), the same shape as `a`."""
 fn fmin_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("fmin", a, s, false)
 
+"""fn copysign_scalar(a: NDArray, s: f64) -> NDArray: elementwise |a| with the sign of s, the same shape as `a`. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly."""
 fn copysign_scalar(a: NDArray, s: f64) -> NDArray:
     return _with_scalar2("cs", a, s, false)
 
+"""fn arctan2_scalar(y: NDArray, x: f64) -> NDArray: elementwise arctan2(y, x) with a scalar x, the same shape as `y`."""
 fn arctan2_scalar(y: NDArray, x: f64) -> NDArray:
     return _with_scalar2("atan2", y, x, false)
 
 # --- binary ufuncs: scalar OP array ("r" = reflected) ----------------------------
 
+"""fn radd_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s + a, the same shape as `a`."""
 fn radd_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("add", a, s, true)
 
+"""fn rsubtract_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - a, the same shape as `a`."""
 fn rsubtract_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("sub", a, s, true)
 
+"""fn rmultiply_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s * a, the same shape as `a`."""
 fn rmultiply_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("mul", a, s, true)
 
+"""fn rdivide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s / a, the same shape as `a`. Division by zero yields ±inf or NaN per IEEE and never panics."""
 fn rdivide_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("div", a, s, true)
 
+"""fn rpower_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s ** a, the same shape as `a`. NaN or inf where the result leaves the reals (a negative base and fractional exponent), never a panic."""
 fn rpower_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("pow", a, s, true)
 
+"""fn rfloat_power_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s ** a, the same shape as `a`. Identical to `power` on this f64-only dtype (NumPy's float_power promotes integer inputs; there is no integer dtype here)."""
 fn rfloat_power_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("pow", a, s, true)
 
+"""fn rremainder_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - floor(s / a) * a, the same shape as `a`. A zero divisor yields NaN, never a panic."""
 fn rremainder_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("rem", a, s, true)
 
+"""fn rmod_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - floor(s / a) * a, the same shape as `a`. A zero divisor yields NaN, never a panic."""
 fn rmod_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("rem", a, s, true)
 
+"""fn rfmod_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s - trunc(s / a) * a, the same shape as `a`. Unlike `mod`/`remainder` the result keeps the dividend's sign; a zero divisor or a quotient overflow yields NaN."""
 fn rfmod_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("fmod", a, s, true)
 
+"""fn rfloor_divide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise floor(s / a), the same shape as `a`. A zero divisor yields ±inf or NaN per IEEE, never a panic."""
 fn rfloor_divide_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("floordiv", a, s, true)
 
+"""fn rhypot_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise sqrt(s^2 + a^2), the same shape as `a`."""
 fn rhypot_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("hypot", a, s, true)
 
+"""fn rmaximum_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise max(s, a), the same shape as `a`."""
 fn rmaximum_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("maximum", a, s, true)
 
+"""fn rminimum_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise min(s, a), the same shape as `a`."""
 fn rminimum_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("minimum", a, s, true)
 
+"""fn rfmax_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise max(s, a), the same shape as `a`."""
 fn rfmax_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("fmax", a, s, true)
 
+"""fn rfmin_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise min(s, a), the same shape as `a`."""
 fn rfmin_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("fmin", a, s, true)
 
+"""fn rcopysign_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise |s| with the sign of a, the same shape as `a`. The sign is probed through atan2, so the sign bit of ±0.0 or a NaN operand is approximated rather than read bit-exactly."""
 fn rcopysign_scalar(s: f64, a: NDArray) -> NDArray:
     return _with_scalar2("cs", a, s, true)
 
+"""fn rarctan2_scalar(y: f64, x: NDArray) -> NDArray: the reflected form: elementwise arctan2(y, x) with a scalar y, the same shape as `x`."""
 fn rarctan2_scalar(y: f64, x: NDArray) -> NDArray:
     # scalar y over array x: atan2(s, x[i])
     return _with_scalar2("atan2", x, y, true)
 
 # --- unary ufuncs (array -> array, shape preserved) -------------------------------
 
+"""fn negative(a: NDArray) -> NDArray: elementwise -a, the same shape as `a`."""
 fn negative(a: NDArray) -> NDArray:
     return _uf_un("neg", a)
 
+"""fn positive(a: NDArray) -> NDArray: elementwise +a (a copy, values unchanged), the same shape as `a`."""
 fn positive(a: NDArray) -> NDArray:
     return _uf_un("pos", a)
 
+"""fn absolute(a: NDArray) -> NDArray: elementwise |a|, the same shape as `a`."""
 fn absolute(a: NDArray) -> NDArray:
     return _uf_un("abs", a)
 
+"""fn rint(a: NDArray) -> NDArray: elementwise a rounded to the nearest integer, half to even (np.rint), the same shape as `a`."""
 fn rint(a: NDArray) -> NDArray:
     # round half to even (np.rint).
     return _uf_un("rint", a)
 
+"""fn round(a: NDArray) -> NDArray: elementwise a rounded half to even, which is what np.round does for the integer decimals this f64 dtype supports, the same shape as `a`."""
 fn round(a: NDArray) -> NDArray:
     # np.round == rint for integer decimals (half to even).
     return _uf_un("rint", a)
 
+"""fn sign(a: NDArray) -> NDArray: elementwise -1.0, 0.0 or 1.0 per element (NaN maps to NaN), the same shape as `a`."""
 fn sign(a: NDArray) -> NDArray:
     return _uf_un("sign", a)
 
+"""fn reciprocal(a: NDArray) -> NDArray: elementwise 1 / a; a zero element gives ±inf and never panics, the same shape as `a`."""
 fn reciprocal(a: NDArray) -> NDArray:
     # 1/x; x == 0 -> +-inf (never panics).
     return _uf_un("reciprocal", a)
 
+"""fn sqrt(a: NDArray) -> NDArray: elementwise sqrt(a); a negative element gives NaN and never panics, the same shape as `a`."""
 fn sqrt(a: NDArray) -> NDArray:
     return _uf_un("sqrt", a)
 
+"""fn square(a: NDArray) -> NDArray: elementwise a * a, the same shape as `a`."""
 fn square(a: NDArray) -> NDArray:
     return _uf_un("square", a)
 
+"""fn exp(a: NDArray) -> NDArray: elementwise e ** a, the same shape as `a`."""
 fn exp(a: NDArray) -> NDArray:
     return _uf_un("exp", a)
 
+"""fn exp2(a: NDArray) -> NDArray: elementwise 2 ** a, the same shape as `a`."""
 fn exp2(a: NDArray) -> NDArray:
     return _uf_un("exp2", a)
 
+"""fn expm1(a: NDArray) -> NDArray: elementwise e ** a - 1, with a series for |a| < 0.001 so small values keep their precision, the same shape as `a`."""
 fn expm1(a: NDArray) -> NDArray:
     return _uf_un("expm1", a)
 
+"""fn log(a: NDArray) -> NDArray: elementwise the natural log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`."""
 fn log(a: NDArray) -> NDArray:
     # x == 0 -> -inf; x < 0 -> NaN (no panic).
     return _uf_un("log", a)
 
+"""fn log2(a: NDArray) -> NDArray: elementwise the base-2 log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`."""
 fn log2(a: NDArray) -> NDArray:
     return _uf_un("log2", a)
 
+"""fn log10(a: NDArray) -> NDArray: elementwise the base-10 log; 0 gives -inf and a negative element NaN, never a panic, the same shape as `a`."""
 fn log10(a: NDArray) -> NDArray:
     return _uf_un("log10", a)
 
+"""fn log1p(a: NDArray) -> NDArray: elementwise log(1 + a), with a series for |a| < 0.001, the same shape as `a`."""
 fn log1p(a: NDArray) -> NDArray:
     # log(1+x); x <= -1 -> -inf (x == -1) or NaN (x < -1).
     return _uf_un("log1p", a)
 
+"""fn sin(a: NDArray) -> NDArray: elementwise sin(a), the same shape as `a`."""
 fn sin(a: NDArray) -> NDArray:
     return _uf_un("sin", a)
 
+"""fn cos(a: NDArray) -> NDArray: elementwise cos(a), the same shape as `a`."""
 fn cos(a: NDArray) -> NDArray:
     return _uf_un("cos", a)
 
+"""fn tan(a: NDArray) -> NDArray: elementwise tan(a), the same shape as `a`."""
 fn tan(a: NDArray) -> NDArray:
     return _uf_un("tan", a)
 
+"""fn arcsin(a: NDArray) -> NDArray: elementwise the arcsine; |a| > 1 gives NaN, never a panic, the same shape as `a`."""
 fn arcsin(a: NDArray) -> NDArray:
     return _uf_un("asin", a)
 
+"""fn arccos(a: NDArray) -> NDArray: elementwise the arccosine; |a| > 1 gives NaN, never a panic, the same shape as `a`."""
 fn arccos(a: NDArray) -> NDArray:
     return _uf_un("acos", a)
 
+"""fn arctan(a: NDArray) -> NDArray: elementwise the arctangent, the same shape as `a`."""
 fn arctan(a: NDArray) -> NDArray:
     return _uf_un("atan", a)
 
+"""fn sinh(a: NDArray) -> NDArray: elementwise the hyperbolic sine, the same shape as `a`."""
 fn sinh(a: NDArray) -> NDArray:
     return _uf_un("sinh", a)
 
+"""fn cosh(a: NDArray) -> NDArray: elementwise the hyperbolic cosine, the same shape as `a`."""
 fn cosh(a: NDArray) -> NDArray:
     return _uf_un("cosh", a)
 
+"""fn tanh(a: NDArray) -> NDArray: elementwise the hyperbolic tangent, the same shape as `a`."""
 fn tanh(a: NDArray) -> NDArray:
     return _uf_un("tanh", a)
 
+"""fn arcsinh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic sine, the same shape as `a`."""
 fn arcsinh(a: NDArray) -> NDArray:
     return _uf_un("asinh", a)
 
+"""fn arccosh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic cosine; a < 1 gives NaN, never a panic, the same shape as `a`."""
 fn arccosh(a: NDArray) -> NDArray:
     return _uf_un("acosh", a)
 
+"""fn arctanh(a: NDArray) -> NDArray: elementwise the inverse hyperbolic tangent; |a| > 1 gives NaN and |a| == 1 ±inf, never a panic, the same shape as `a`."""
 fn arctanh(a: NDArray) -> NDArray:
     return _uf_un("atanh", a)
 
+"""fn deg2rad(a: NDArray) -> NDArray: elementwise degrees to radians (a * pi / 180), the same shape as `a`."""
 fn deg2rad(a: NDArray) -> NDArray:
     return _uf_un("deg2rad", a)
 
+"""fn rad2deg(a: NDArray) -> NDArray: elementwise radians to degrees (a * 180 / pi), the same shape as `a`."""
 fn rad2deg(a: NDArray) -> NDArray:
     return _uf_un("rad2deg", a)
 
+"""fn floor(a: NDArray) -> NDArray: elementwise the largest integer <= a, the same shape as `a`."""
 fn floor(a: NDArray) -> NDArray:
     return _uf_un("floor", a)
 
+"""fn ceil(a: NDArray) -> NDArray: elementwise the smallest integer >= a, the same shape as `a`."""
 fn ceil(a: NDArray) -> NDArray:
     return _uf_un("ceil", a)
 
+"""fn trunc(a: NDArray) -> NDArray: elementwise a rounded toward zero, the same shape as `a`."""
 fn trunc(a: NDArray) -> NDArray:
     return _uf_un("trunc", a)
 
+"""fn fix(a: NDArray) -> NDArray: elementwise a rounded toward zero (np.fix, the same operation as `trunc`), the same shape as `a`."""
 fn fix(a: NDArray) -> NDArray:
     # np.fix == trunc (round toward zero).
     return _uf_un("fix", a)
 
+"""fn isnan(a: NDArray) -> NDArray: 1.0 where an element is NaN and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype."""
 fn isnan(a: NDArray) -> NDArray:
     # returns 0.0/1.0 floats (no bool dtype in this library).
     return _uf_un("isnan", a)
 
+"""fn isinf(a: NDArray) -> NDArray: 1.0 where an element is ±inf and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype."""
 fn isinf(a: NDArray) -> NDArray:
     return _uf_un("isinf", a)
 
+"""fn isfinite(a: NDArray) -> NDArray: 1.0 where an element is finite and 0.0 elsewhere, the same shape as `a` — floats, because this library has no bool dtype."""
 fn isfinite(a: NDArray) -> NDArray:
     return _uf_un("isfinite", a)
 
+"""fn signbit(a: NDArray) -> NDArray: 1.0 where an element's sign bit is set (including -0.0) and 0.0 elsewhere, the same shape as `a`."""
 fn signbit(a: NDArray) -> NDArray:
     # 1.0 where the sign bit is set (incl. -0.0), else 0.0.
     return _uf_un("signbit", a)
 
+"""fn sinc(a: NDArray) -> NDArray: elementwise sin(pi a) / (pi a), the normalised sinc, 1.0 at a == 0, the same shape as `a`."""
 fn sinc(a: NDArray) -> NDArray:
     # sin(pi x)/(pi x), 1.0 at x == 0.
     return _uf_un("sinc", a)
 
 # --- selectors / clamps / nan repair ----------------------------------------------
 
+"""fn where_(cond: NDArray, x: NDArray, y: NDArray) -> NDArray: np.where over three arrays: the element of `x` where `cond` is non-zero and of `y` elsewhere, all three NumPy-broadcast; named with a trailing underscore because `where` is an A keyword."""
 fn where_(cond: NDArray, x: NDArray, y: NDArray) -> NDArray:
     # np.where(cond, x, y): cond != 0 picks x, else y. All three broadcast.
     # (`where` is an A keyword, hence the underscore.)
@@ -1016,6 +1107,7 @@ fn where_(cond: NDArray, x: NDArray, y: NDArray) -> NDArray:
             data.append(y.data[oy])
     return NDArray(data, shape)
 
+"""fn where_scalar(cond: NDArray, xs: f64, ys: f64) -> NDArray: np.where with two scalar branches, broadcast to `cond`'s shape."""
 fn where_scalar(cond: NDArray, xs: f64, ys: f64) -> NDArray:
     # np.where(cond, scalar_x, scalar_y): scalar branches broadcast to cond.
     return where_(cond, _scalar_or_arr(xs, cond.shape), _scalar_or_arr(ys, cond.shape))
@@ -1030,6 +1122,7 @@ fn _clipv(v: f64, lo: f64, hi: f64) -> f64:
         v = hi
     return v
 
+"""fn clip(a: NDArray, lo: f64, hi: f64) -> NDArray: elementwise clamp to the scalar range [lo, hi]; a NaN element stays NaN (comparisons are false), and a shape mismatch is impossible because the bounds are scalars."""
 fn clip(a: NDArray, lo: f64, hi: f64) -> NDArray:
     # elementwise clamp to [lo, hi] scalars.
     n = a.size()
@@ -1038,12 +1131,15 @@ fn clip(a: NDArray, lo: f64, hi: f64) -> NDArray:
         data.append(_clipv(a.data[i], lo, hi))
     return NDArray(data, a.shape)
 
+"""fn clip_min(a: NDArray, lo: f64) -> NDArray: elementwise max(a, lo): a one-sided clamp from below."""
 fn clip_min(a: NDArray, lo: f64) -> NDArray:
     return clip(a, lo, _pinf())
 
+"""fn clip_max(a: NDArray, hi: f64) -> NDArray: elementwise min(a, hi): a one-sided clamp from above."""
 fn clip_max(a: NDArray, hi: f64) -> NDArray:
     return clip(a, -_pinf(), hi)
 
+"""fn clip_arr(a: NDArray, lo: NDArray, hi: NDArray) -> NDArray: elementwise clamp between the array bounds `lo` and `hi`, broadcast against `a`."""
 fn clip_arr(a: NDArray, lo: NDArray, hi: NDArray) -> NDArray:
     # elementwise clamp with array bounds; a, lo, hi all broadcast together.
     shape = _bshape3(a.shape, lo.shape, hi.shape)
@@ -1091,12 +1187,14 @@ fn _nan_to_num_map(data: [f64], nanv: f64, posinf: f64, neginf: f64) -> [f64]:
             out.append(v)
     return out
 
+"""fn nan_to_num(a: NDArray) -> NDArray: the NumPy defaults: NaN becomes 0.0, +inf becomes DBL_MAX and -inf -DBL_MAX."""
 fn nan_to_num(a: NDArray) -> NDArray:
     # replace NaN -> 0.0, +inf -> DBL_MAX, -inf -> -DBL_MAX
     # (numpy defaults: nan=0.0, posinf/neginf = finfo.max).
     d = _nan_to_num_map(a.data, 0.0, 1.7976931348623157e308, -1.7976931348623157e308)
     return NDArray(d, a.shape)
 
+"""fn nan_to_num_full(a: NDArray, nanv: f64, posinf: f64, neginf: f64) -> NDArray: np.nan_to_num with explicit replacements for NaN, +inf and -inf."""
 fn nan_to_num_full(a: NDArray, nanv: f64, posinf: f64, neginf: f64) -> NDArray:
     # np.nan_to_num with explicit replacement values.
     d = _nan_to_num_map(a.data, nanv, posinf, neginf)
@@ -1104,16 +1202,20 @@ fn nan_to_num_full(a: NDArray, nanv: f64, posinf: f64, neginf: f64) -> NDArray:
 
 # --- NumPy 2.x aliases: true_divide / fabs ---------------------------------------
 
+"""fn true_divide(a: NDArray, b: NDArray) -> NDArray: elementwise a / b across `a` and `b` with NumPy broadcasting; elements are f64 and shapes that cannot broadcast panic. This is the same function as `divide`: A's only division is the f64 one."""
 fn true_divide(a: NDArray, b: NDArray) -> NDArray:
     # np.true_divide == np.divide; A's only division is the f64 (true) one.
     return divide(a, b)
 
+"""fn true_divide_scalar(a: NDArray, s: f64) -> NDArray: elementwise a / s, the same shape as `a`. This is the same function as `divide`: A's only division is the f64 one."""
 fn true_divide_scalar(a: NDArray, s: f64) -> NDArray:
     return divide_scalar(a, s)
 
+"""fn rtrue_divide_scalar(s: f64, a: NDArray) -> NDArray: the reflected form, elementwise s / a, the same shape as `a`. This is the same function as `divide`: A's only division is the f64 one."""
 fn rtrue_divide_scalar(s: f64, a: NDArray) -> NDArray:
     return rdivide_scalar(s, a)
 
+"""fn fabs(x: any) -> NDArray: np.fabs: |x| for a real value. Dispatch is dual — an NDArray goes through `absolute`, an f64 comes back as f64 — because this module's own scalar helpers call the prelude `fabs`."""
 fn fabs(x: any) -> any:
     # np.fabs == np.absolute for real values. Dual dispatch: ufuncs.astra's
     # own helpers call the scalar `fabs` (prelude), so this name has to keep
@@ -1124,6 +1226,7 @@ fn fabs(x: any) -> any:
         return 0.0 - x
     return x
 
+"""fn fabs_scalar(x: f64) -> NDArray: |x| for a single f64 (the scalar form `fabs` routes to)."""
 fn fabs_scalar(x: f64) -> f64:
     if x < 0.0:
         return 0.0 - x

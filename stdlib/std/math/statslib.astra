@@ -151,6 +151,8 @@ fn _hist_edges_1d(xs: [f64], bins, has_range: bool,
     ee = _outer_edges(xs, has_range, lo, hi)
     return _linspace_list(ee[0], ee[1], nb + 1)
 
+"""histogram(a: NDArray, bins,
+             range: [f64]? = None) -> (NDArray, NDArray): np.histogram: the counts per bin and the bin edges; `bins` is an int (equal-width over the data's [min, max], or over `range`) or a [f64] of explicit edges."""
 fn histogram(a: NDArray, bins,
              range: [f64]? = None) -> (NDArray, NDArray):
     # np.histogram: counts per bin. `bins` is an int (equal-width over
@@ -173,6 +175,8 @@ fn histogram(a: NDArray, bins,
     hist_nd = NDArray(counts, [len(counts)])
     return (hist_nd, edges_nd)
 
+"""histogram2d_edges(x: NDArray, y: NDArray,
+                     xedges: [f64], yedges: [f64]) -> (NDArray, NDArray, NDArray): np.histogram2d with explicit edges: (H, xedges, yedges) with H shaped [nx][ny], H[i][j] counting the points whose x falls in bin i and y in bin j."""
 fn histogram2d_edges(x: NDArray, y: NDArray,
                      xedges: [f64], yedges: [f64]) -> (NDArray, NDArray, NDArray):
     # np.histogram2d with explicit edges. Returns (H, xedges, yedges);
@@ -197,6 +201,8 @@ fn histogram2d_edges(x: NDArray, y: NDArray,
     ye = NDArray(yedges, [len(yedges)])
     return (H, xe, ye)
 
+"""histogram2d(x: NDArray, y: NDArray, bins,
+               range: [f64]? = None) -> (NDArray, NDArray, NDArray): np.histogram2d: (H, xedges, yedges), with `bins` one count for both axes or [nx, ny] and `range` given as [xmin, xmax, ymin, ymax]."""
 fn histogram2d(x: NDArray, y: NDArray, bins,
                range: [f64]? = None) -> (NDArray, NDArray, NDArray):
     # np.histogram2d. `bins` is an int (same count both axes) or [nx, ny]
@@ -246,6 +252,8 @@ fn histogram2d(x: NDArray, y: NDArray, bins,
 
 # --- bincount ------------------------------------------------------------------
 
+"""bincount(x: NDArray, weights: NDArray? = None,
+            minlength: i64 = 0) -> NDArray: np.bincount over the flattened non-negative integers: the counts, or the summed `weights` when they are given; the result is max(max(x)+1, minlength) long."""
 fn bincount(x: NDArray, weights: NDArray? = None,
             minlength: i64 = 0) -> NDArray:
     # np.bincount: counts of non-negative integer values in flattened x.
@@ -307,12 +315,14 @@ fn _percentile_sorted(sx: [f64], q: f64) -> f64:
 fn _flatten_sorted(a: NDArray) -> [f64]:
     return _sorted(a.data)
 
+"""percentile(a: NDArray, q: f64) -> f64: the q-th percentile of the flattened array by numpy's linear interpolation, `q` in [0, 100]."""
 fn percentile(a: NDArray, q: f64) -> f64:
     # np.percentile scalar-q, flattened ('linear' method).
     # q is in [0, 100].
     sx = _flatten_sorted(a)
     return _percentile_sorted(sx, q / 100.0)
 
+"""percentile_list(a: NDArray, q: [f64]) -> NDArray: the percentiles of the flattened array for each q in the list, shaped [len(q)]."""
 fn percentile_list(a: NDArray, q: [f64]) -> NDArray:
     # np.percentile with array q, flattened. Returns shape [len(q)].
     sx = _flatten_sorted(a)
@@ -321,11 +331,13 @@ fn percentile_list(a: NDArray, q: [f64]) -> NDArray:
         out.append(_percentile_sorted(sx, qi / 100.0))
     return NDArray(out, [len(out)])
 
+"""quantile(a: NDArray, q: f64) -> f64: the q-th quantile of the flattened array (linear interpolation), `q` in [0, 1] — percentile(q * 100)."""
 fn quantile(a: NDArray, q: f64) -> f64:
     # np.quantile scalar-q, flattened; q in [0, 1].
     sx = _flatten_sorted(a)
     return _percentile_sorted(sx, q)
 
+"""quantile_list(a: NDArray, q: [f64]) -> NDArray: the quantiles of the flattened array for each q in [0, 1], shaped [len(q)]."""
 fn quantile_list(a: NDArray, q: [f64]) -> NDArray:
     sx = _flatten_sorted(a)
     out = []
@@ -339,11 +351,13 @@ fn _norm_axis(axis: i64, nd: i64) -> i64:
         a = a + nd
     return a
 
+"""percentile_axis(a: NDArray, q: f64, axis: i64) -> NDArray: the q-th percentile along `axis` (1-D or 2-D input), with the reduced axis dropped from the result shape."""
 fn percentile_axis(a: NDArray, q: f64, axis: i64) -> NDArray:
     # percentile along `axis` for 1-D or 2-D input; q in [0, 100].
     # Returns 1-D NDArray (one value per slice) for 2-D, 0-d for 1-D.
     return _percentile_axis_q(a, q / 100.0, axis)
 
+"""quantile_axis(a: NDArray, q: f64, axis: i64) -> NDArray: the q-th quantile along `axis`, with the reduced axis dropped."""
 fn quantile_axis(a: NDArray, q: f64, axis: i64) -> NDArray:
     # quantile along `axis`; q in [0, 1].
     return _percentile_axis_q(a, q, axis)
@@ -383,6 +397,7 @@ fn _percentile_axis_q(a: NDArray, q: f64, axis: i64) -> NDArray:
     panic("percentile_axis: only 1-D/2-D supported")
     return NDArray([], [0])
 
+"""percentile_axis_list(a: NDArray, q: [f64], axis: i64) -> NDArray: the percentiles along `axis` for each q in the list, `q` becoming the leading axis of the result."""
 fn percentile_axis_list(a: NDArray, q: [f64], axis: i64) -> NDArray:
     # percentile along axis for a list of q values (q in [0, 100]).
     # Returns shape [len(q), nres] (q axis first, like NumPy).
@@ -407,6 +422,7 @@ fn percentile_axis_list(a: NDArray, q: [f64], axis: i64) -> NDArray:
             out.append(v)
     return NDArray(out, [len(q), nres])
 
+"""median(a: NDArray) -> f64: the median of the flattened array, the mean of the two middle values for an even count; panics on an empty array."""
 fn median(a: NDArray) -> f64:
     # np.median flattened ('linear'): mean of two middle values for even n.
     sx = _flatten_sorted(a)
@@ -417,6 +433,7 @@ fn median(a: NDArray) -> f64:
         return sx[n // 2]
     return (sx[n // 2 - 1] + sx[n // 2]) / 2.0
 
+"""median_axis(a: NDArray, axis: i64) -> NDArray: the median along `axis` (1-D or 2-D input)."""
 fn median_axis(a: NDArray, axis: i64) -> NDArray:
     # np.median along `axis` (1-D or 2-D). 1-D -> 0-d NDArray.
     return _percentile_axis_q(a, 0.5, axis)
@@ -476,6 +493,7 @@ fn _rows_of(a: NDArray) -> [[f64]]:
         panic("cov/corrcoef: only 1-D/2-D supported")
     return rows
 
+"""cov(a: NDArray, y: NDArray? = None, ddof: i64 = 1) -> NDArray: np.cov: the covariance matrix with `ddof` (1 by default, the sample convention); passing `y` adds a second variable."""
 fn cov(a: NDArray, y: NDArray? = None, ddof: i64 = 1) -> NDArray:
     # np.cov with rowvar=True, no weights. ddof defaults to 1 (unbiased).
     # 1-D a alone -> 0-d NDArray (use .data[0] for the scalar).
@@ -493,6 +511,7 @@ fn cov(a: NDArray, y: NDArray? = None, ddof: i64 = 1) -> NDArray:
                 panic("cov: inconsistent observation counts")
     return _cov_rows(rows, ddof)
 
+"""corrcoef(x: NDArray, y: NDArray? = None) -> NDArray: np.corrcoef: the correlation matrix derived from cov (passing `y` adds a second variable)."""
 fn corrcoef(x: NDArray, y: NDArray? = None) -> NDArray:
     # np.corrcoef with rowvar=True. Returns correlation matrix NDArray;
     # scalar covariance (single variable) -> 0-d NDArray.
@@ -519,6 +538,7 @@ fn corrcoef(x: NDArray, y: NDArray? = None) -> NDArray:
 
 # --- digitize / interp -----------------------------------------------------------
 
+"""digitize(x: NDArray, bins: NDArray, right: bool = false) -> NDArray: np.digitize: the bin index of each element, with `right` choosing which edge of a bin is closed."""
 fn digitize(x: NDArray, bins: NDArray, right: bool = false) -> NDArray:
     # np.digitize: indices i such that (increasing bins)
     #   right=False: bins[i-1] <= x < bins[i]
@@ -591,6 +611,7 @@ fn _interp_scalar(xv: f64, xp: [f64], fp: [f64]) -> f64:
     t = (xv - x0) / (x1 - x0)
     return fp[i] + t * (fp[i + 1] - fp[i])
 
+"""interp_scalar(x: f64, xp: NDArray, fp: NDArray) -> f64: np.interp for one x: linear between the `xp` sample points with `fp` values, clamped to fp[0]/fp[-1] outside that range."""
 fn interp_scalar(x: f64, xp: NDArray, fp: NDArray) -> f64:
     # np.interp for a scalar x; xp/fp must be 1-D, xp increasing.
     # Out-of-range clamps to fp[0]/fp[-1] (NumPy default left/right).
@@ -598,6 +619,7 @@ fn interp_scalar(x: f64, xp: NDArray, fp: NDArray) -> f64:
         panic("interp: xp and fp must have the same length")
     return _interp_scalar(x, xp.data, fp.data)
 
+"""interp(x: NDArray, xp: NDArray, fp: NDArray) -> NDArray: np.interp over an array, the same shape as `x`."""
 fn interp(x: NDArray, xp: NDArray, fp: NDArray) -> NDArray:
     # np.interp elementwise over flattened-then-reshaped x.
     if len(xp.data) != len(fp.data):
@@ -609,6 +631,7 @@ fn interp(x: NDArray, xp: NDArray, fp: NDArray) -> NDArray:
 
 # --- gradient / trapz / diff / ediff1d ---------------------------------------------
 
+"""gradient_axis(a: NDArray, axis: i64, dx: f64 = 1.0) -> NDArray: np.gradient along one axis with central differences inside and one-sided differences at the ends, `dx` as the spacing."""
 fn gradient_axis(a: NDArray, axis: i64, dx: f64 = 1.0) -> NDArray:
     # np.gradient edge_order=1 along `axis` with uniform spacing dx.
     # Supports 1-D and 2-D.
@@ -667,6 +690,7 @@ fn gradient_axis(a: NDArray, axis: i64, dx: f64 = 1.0) -> NDArray:
     panic("gradient: only 1-D/2-D supported")
     return NDArray([], [0])
 
+"""gradient(f: NDArray) -> NDArray: np.gradient of a 1-D array with unit spacing."""
 fn gradient(f: NDArray) -> NDArray:
     # np.gradient(f) along the last axis, edge_order=1, unit spacing.
     return gradient_axis(f, -1, 1.0)
@@ -687,6 +711,7 @@ fn _trapz_1d(y: [f64], x: [f64]?, dx: f64) -> f64:
         i = i + 1
     return total
 
+"""trapz(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64: the trapezoidal integral of the 1-D `y` over the sample points in `x`, or over uniform spacing `dx` when `x` is omitted."""
 fn trapz(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64:
     # np.trapezoid for 1-D y -> scalar. x optional 1-D sample points.
     if len(y.shape) != 1:
@@ -699,6 +724,8 @@ fn trapz(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64:
         xl = xv.data
     return _trapz_1d(y.data, xl, dx)
 
+"""trapz_axis(y: NDArray, axis: i64 = -1,
+              x: NDArray? = None, dx: f64 = 1.0) -> NDArray: the trapezoidal integral along `axis` (1-D or 2-D input), with `x` an optional 1-D array of sample points along that axis."""
 fn trapz_axis(y: NDArray, axis: i64 = -1,
               x: NDArray? = None, dx: f64 = 1.0) -> NDArray:
     # np.trapezoid along `axis` for 1-D/2-D -> NDArray.
@@ -739,12 +766,15 @@ fn trapz_axis(y: NDArray, axis: i64 = -1,
     panic("trapz_axis: only 1-D/2-D supported")
     return NDArray([], [0])
 
+"""trapezoid(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64: np.trapezoid, the NumPy 2 name for the same trapezoidal integral as `trapz`."""
 fn trapezoid(y: NDArray, x: NDArray? = None, dx: f64 = 1.0) -> f64:
     # NumPy 2.0 spelling of `trapz` (`np.trapz` is deprecated in favour of
     # `np.trapezoid`); identical semantics, kept as a thin forwarder so both
     # spellings stay bit-identical.
     return trapz(y, x, dx)
 
+"""trapezoid_axis(y: NDArray, axis: i64 = -1,
+                  x: NDArray? = None, dx: f64 = 1.0) -> NDArray: np.trapezoid along `axis`, the NumPy 2 name for `trapz_axis`."""
 fn trapezoid_axis(y: NDArray, axis: i64 = -1,
                   x: NDArray? = None, dx: f64 = 1.0) -> NDArray:
     # np.trapezoid along `axis`; forwarder for trapz_axis.
@@ -758,6 +788,7 @@ fn _diff_1d(xs: [f64]) -> [f64]:
         i = i + 1
     return out
 
+"""diff(a: NDArray, n: i64 = 1, axis: i64 = -1) -> NDArray: np.diff: the n-th forward difference along `axis`."""
 fn diff(a: NDArray, n: i64 = 1, axis: i64 = -1) -> NDArray:
     # np.diff: n-th finite difference along `axis`. 1-D and 2-D supported.
     # axis=-1 -> last axis (rows for 2-D), axis=-2/0 -> first axis.
@@ -810,6 +841,8 @@ fn _diff_once(a: NDArray, axis: i64) -> NDArray:
     panic("diff: only 1-D/2-D supported")
     return NDArray([], [0])
 
+"""ediff1d(ary: NDArray, to_end: [f64]? = None,
+           to_begin: [f64]? = None) -> NDArray: np.ediff1d: the consecutive differences of the flattened array, with `to_begin`/`to_end` values prepended/appended."""
 fn ediff1d(ary: NDArray, to_end: [f64]? = None,
            to_begin: [f64]? = None) -> NDArray:
     # np.ediff1d: 1-D differences of flattened input, with optional
@@ -835,6 +868,8 @@ fn ediff1d(ary: NDArray, to_end: [f64]? = None,
         out.append(v)
     return NDArray(out, [len(out)])
 
+"""unwrap(p: NDArray, discont: f64 = 0.0,
+          period: f64 = 6.283185307179586, axis: i64 = -1) -> NDArray: np.unwrap: remove the phase jumps larger than `discont` along `axis` (a `discont` below period/2 behaves like period/2, the NumPy rule)."""
 fn unwrap(p: NDArray, discont: f64 = 0.0,
           period: f64 = 6.283185307179586, axis: i64 = -1) -> NDArray:
     # np.unwrap: unwrap phase along `axis` (1-D/2-D). period default 2*pi.
@@ -898,6 +933,7 @@ fn _unwrap_1d(xs: [f64], thresh: f64, period: f64) -> [f64]:
 
 # --- window functions -------------------------------------------------------------
 
+"""bartlett(M: i64) -> NDArray: the length-M Bartlett (triangular) window."""
 fn bartlett(M: i64) -> NDArray:
     # np.bartlett (triangular/Bartlett window), denominator M-1.
     if M <= 0:
@@ -912,6 +948,7 @@ fn bartlett(M: i64) -> NDArray:
         n.append(w)
     return NDArray(n, [M])
 
+"""blackman(M: i64) -> NDArray: the length-M Blackman window."""
 fn blackman(M: i64) -> NDArray:
     # np.blackman
     if M <= 0:
@@ -926,6 +963,7 @@ fn blackman(M: i64) -> NDArray:
         n.append(w)
     return NDArray(n, [M])
 
+"""hamming(M: i64) -> NDArray: the length-M Hamming window."""
 fn hamming(M: i64) -> NDArray:
     # np.hamming
     if M <= 0:
@@ -938,6 +976,7 @@ fn hamming(M: i64) -> NDArray:
         n.append(w)
     return NDArray(n, [M])
 
+"""hann(M: i64) -> NDArray: the length-M Hann window."""
 fn hann(M: i64) -> NDArray:
     # np.hanning (Hann window)
     if M <= 0:
@@ -950,6 +989,7 @@ fn hann(M: i64) -> NDArray:
         n.append(w)
     return NDArray(n, [M])
 
+"""hanning(M: i64) -> NDArray: the length-M Hann window (NumPy's `hanning` alias)."""
 fn hanning(M: i64) -> NDArray:
     # alias of hann (NumPy spells it hanning)
     return hann(M)
@@ -1031,6 +1071,7 @@ fn _i0B() -> [f64]:
         8.04490411014108831608E-1
     ]
 
+"""i0(x: f64) -> f64: the modified Bessel function of order zero at one point (np.i0)."""
 fn i0(x: f64) -> f64:
     # np.i0: modified Bessel function of the first kind, order 0.
     # Cephes algorithm: Chebyshev expansions on |x|<=8 and |x|>8.
@@ -1043,6 +1084,7 @@ fn i0(x: f64) -> f64:
     he = exp(ax / 2.0)
     return he * (_chbevl(32.0 / ax - 2.0, _i0B()) / sqrt(ax)) * he
 
+"""i0_arr(a: NDArray) -> NDArray: np.i0 applied elementwise."""
 fn i0_arr(a: NDArray) -> NDArray:
     # elementwise i0 over an NDArray
     out = []
@@ -1050,6 +1092,7 @@ fn i0_arr(a: NDArray) -> NDArray:
         out.append(i0(v))
     return NDArray(out, a.shape)
 
+"""kaiser(M: i64, beta: f64) -> NDArray: the length-M Kaiser window with shape parameter `beta`."""
 fn kaiser(M: i64, beta: f64) -> NDArray:
     # np.kaiser: I0(beta*sqrt(1-x^2)) / I0(beta), x = 2n/(M-1) - 1
     if M <= 0:
@@ -1069,6 +1112,7 @@ fn kaiser(M: i64, beta: f64) -> NDArray:
 
 # --- meshgrid -----------------------------------------------------------------------
 
+"""meshgrid(x: NDArray, y: NDArray) -> [NDArray]: np.meshgrid with 'xy' indexing: the [X, Y] coordinate arrays."""
 fn meshgrid(x: NDArray, y: NDArray) -> [NDArray]:
     # np.meshgrid default indexing='xy': X varies along columns.
     # x, y must be 1-D. X[i,j] = x[j], Y[i,j] = y[i]; shape [len(y), len(x)].
@@ -1085,6 +1129,7 @@ fn meshgrid(x: NDArray, y: NDArray) -> [NDArray]:
             yd[i * nx + j] = y.data[i]
     return [NDArray(xd, [ny, nx]), NDArray(yd, [ny, nx])]
 
+"""meshgrid_ij(x: NDArray, y: NDArray) -> [NDArray]: np.meshgrid with 'ij' indexing: the [X, Y] coordinate arrays."""
 fn meshgrid_ij(x: NDArray, y: NDArray) -> [NDArray]:
     # np.meshgrid indexing='ij': X varies along rows. shape [len(x), len(y)].
     nx = len(x.data)
@@ -1100,12 +1145,14 @@ fn meshgrid_ij(x: NDArray, y: NDArray) -> [NDArray]:
             yd[i * ny + j] = y.data[j]
     return [NDArray(xd, [nx, ny]), NDArray(yd, [nx, ny])]
 
+"""meshgrid_list(xs: [f64], ys: [f64]) -> [NDArray]: np.meshgrid from two plain f64 lists, 'xy' indexing."""
 fn meshgrid_list(xs: [f64], ys: [f64]) -> [NDArray]:
     # convenience: meshgrid over plain lists (xy indexing)
     return meshgrid(NDArray(xs, [len(xs)]), NDArray(ys, [len(ys)]))
 
 # --- index helpers -----------------------------------------------------------------
 
+"""diag_indices(n: i64, ndim: i64 = 2) -> [NDArray]: np.diag_indices: one index array per axis, together selecting the main diagonal of an `ndim`-dimensional array of side `n`."""
 fn diag_indices(n: i64, ndim: i64 = 2) -> [NDArray]:
     # np.diag_indices: tuple of `ndim` arrays, each of shape [n]*ndim,
     # where array k holds the k-th coordinate of the diagonal.
@@ -1134,6 +1181,7 @@ fn diag_indices(n: i64, ndim: i64 = 2) -> [NDArray]:
         res.append(NDArray(outs[k], shape))
     return res
 
+"""tril_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray): np.tril_indices: the (rows, cols) index arrays of the lower triangle, `k` diagonals below the main one, over an n-by-m grid."""
 fn tril_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray):
     # np.tril_indices: (row, col) index arrays for lower triangle of n x m.
     # Keeps j - i <= k. m defaults to n. Row-major order.
@@ -1149,6 +1197,7 @@ fn tril_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray):
                 cols.append(float(j))
     return (NDArray(rows, [len(rows)]), NDArray(cols, [len(cols)]))
 
+"""triu_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray): np.triu_indices: the (rows, cols) index arrays of the upper triangle, `k` diagonals above the main one, over an n-by-m grid."""
 fn triu_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray):
     # np.triu_indices: (row, col) index arrays for upper triangle of n x m.
     # Keeps j - i >= k. m defaults to n. Row-major order.
@@ -1169,6 +1218,7 @@ fn triu_indices(n: i64, k: i64 = 0, m: i64? = None) -> (NDArray, NDArray):
 # they live here so tensor code doesn't recompose them from ufuncs +
 # reductions by hand. All are f64 NDArray -> NDArray.
 
+"""softmax(a: NDArray, axis: i64 = -1) -> NDArray: a numerically stable softmax along `axis` (the axis max is subtracted before exp)."""
 fn softmax(a: NDArray, axis: i64 = -1) -> NDArray:
     # Numerically stable softmax along `axis` (default: last axis).
     # subtract-max -> exp -> normalize; the reduced axis is kept via
@@ -1182,6 +1232,7 @@ fn softmax(a: NDArray, axis: i64 = -1) -> NDArray:
     s = expand_dims(_ax_sum(e, ax), ax)
     return _u_div(e, s)
 
+"""layernorm(x: NDArray, g: NDArray, b: NDArray, eps: f64 = 0.00001) -> NDArray: layer normalisation over the last axis with gain `g` and bias `b`, `eps` added inside the square root."""
 fn layernorm(x: NDArray, g: NDArray, b: NDArray, eps: f64 = 0.00001) -> NDArray:
     # LayerNorm over the last dimension (torch.nn.LayerNorm semantics):
     # x is (..., D); each leading-dims row is normalized to zero mean /
@@ -1228,6 +1279,7 @@ fn layernorm(x: NDArray, g: NDArray, b: NDArray, eps: f64 = 0.00001) -> NDArray:
         i = i + 1
     return NDArray(data, shape)
 
+"""gelu_tanh(x: NDArray) -> NDArray: GELU with the tanh approximation 0.5x(1+tanh(sqrt(2/pi)(x+0.044715x^3)))."""
 fn gelu_tanh(x: NDArray) -> NDArray:
     # GELU tanh approximation (torch.nn.GELU(approximate='tanh')):
     # 0.5*x*(1+tanh(sqrt(2/pi)*(x+0.044715*x^3))). sqrt(2/pi) =
@@ -1237,6 +1289,7 @@ fn gelu_tanh(x: NDArray) -> NDArray:
     t = _u_muls(inner, 0.7978845608028654)
     return _u_muls(_u_mul(x, _u_adds(_u_tanh(t), 1.0)), 0.5)
 
+"""gelu(x: NDArray) -> NDArray: GELU with the exact erf form."""
 fn gelu(x: NDArray) -> NDArray:
     # Exact GELU (torch.nn.GELU default): 0.5*x*(1+erf(x/sqrt(2))).
     # erf is scalar-only in this stdlib, so map it elementwise by hand
@@ -1285,6 +1338,7 @@ fn _last_axis_move(a: NDArray, axis: i64) -> (NDArray, i64, bool):
         return (a, ax, false)
     return (moveaxis(a, ax, nd - 1), ax, true)
 
+"""argsort(a: NDArray, axis: i64 = -1) -> NDArray: the indices that sort `a` along `axis`, as an array of the same shape."""
 fn argsort(a: NDArray, axis: i64 = -1) -> NDArray:
     # indices that sort `a` along `axis` (ascending, stable).
     b = a
@@ -1321,6 +1375,7 @@ fn argsort(a: NDArray, axis: i64 = -1) -> NDArray:
         res = moveaxis(res, nd - 1, ax)
     return res
 
+"""sort(a: NDArray, axis: i64 = -1) -> NDArray: `a` sorted along `axis` (the values only; argsort gives the indices)."""
 fn sort(a: NDArray, axis: i64 = -1) -> NDArray:
     # sorted values of `a` along `axis` (ascending, stable; same NaN caveat
     # as argsort).
@@ -1358,10 +1413,12 @@ fn sort(a: NDArray, axis: i64 = -1) -> NDArray:
 
 # --- NumPy 2.x spelling: unique / searchsorted / nan-reductions ------------------
 
+"""unique(a: NDArray) -> NDArray: the distinct values in ascending order."""
 fn unique(a: NDArray) -> NDArray:
     # np.unique: sorted unique values of the flattened array
     return unique_sorted(a)
 
+"""searchsorted(a: NDArray, v: [f64], side: str = "left") -> NDArray: np.searchsorted: for each value in `v`, the index in the sorted `a` where it would be inserted, `side` choosing left or right of a run of equal values."""
 fn searchsorted(a: NDArray, v: [f64], side: str = "left") -> NDArray:
     # np.searchsorted on a sorted 1-D array: index where each v would be
     # inserted. side="left" -> first index >= v, "right" -> first index > v.
@@ -1383,6 +1440,7 @@ fn searchsorted(a: NDArray, v: [f64], side: str = "left") -> NDArray:
         out.append(lo + 0.0)
     return NDArray(out, [len(v)])
 
+"""nanmedian(a: NDArray) -> f64: the median of the elements that are not NaN."""
 fn nanmedian(a: NDArray) -> f64:
     # np.nanmedian: median ignoring NaN (returns nan if everything is nan)
     xs = []
@@ -1398,6 +1456,7 @@ fn nanmedian(a: NDArray) -> f64:
         return ys[n // 2]
     return (ys[n // 2 - 1] + ys[n // 2]) / 2.0
 
+"""nanargmin(a: NDArray) -> i64: the flat index of the smallest element, ignoring NaN."""
 fn nanargmin(a: NDArray) -> i64:
     # np.nanargmin: flat index of the smallest non-NaN value
     best = -1
@@ -1415,6 +1474,7 @@ fn nanargmin(a: NDArray) -> i64:
         return 0
     return best
 
+"""nanargmax(a: NDArray) -> i64: the flat index of the largest element, ignoring NaN."""
 fn nanargmax(a: NDArray) -> i64:
     # np.nanargmax: flat index of the largest non-NaN value
     best = -1

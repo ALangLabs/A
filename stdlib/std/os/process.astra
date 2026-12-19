@@ -42,24 +42,31 @@ fn getcwdb():
 fn chdir(path):
     fs.chdir(path)
 
+"""getpid() -> i64: this process's id."""
 fn getpid():
     return fs.getpid()
 
+"""getppid() -> i64: the parent process's id."""
 fn getppid():
     return fs.getppid()
 
+"""getuid() -> i64: real user id."""
 fn getuid():
     return fs.getuid()
 
+"""geteuid() -> i64: effective user id."""
 fn geteuid():
     return fs.geteuid()
 
+"""getgid() -> i64: real group id."""
 fn getgid():
     return fs.getgid()
 
+"""getegid() -> i64: effective group id."""
 fn getegid():
     return fs.getegid()
 
+"""getlogin() -> str: the login name, falling back to $USER then $LOGNAME (and USERNAME on Windows); "" when none is available."""
 fn getlogin():
     return fs.getlogin()
 
