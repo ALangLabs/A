@@ -20,6 +20,7 @@
 #include "name-resolution/builtin_docs_net.hpp"
 #include "name-resolution/builtin_docs_kernels.hpp"
 #include "name-resolution/builtin_docs_terminal.hpp"
+#include "name-resolution/builtin_docs_fs.hpp"
 #include "name-resolution/builtin_docs_intrinsics.hpp"
 
 namespace a {
@@ -43,6 +44,7 @@ inline const StringMap<BuiltinDoc>& builtinDocs() {
     addNetDocs(result);
     addKernelsDocs(result);
     addTerminalDocs(result);
+    addFsDocs(result);
     addIntrinsicsDocs(result);
     return result;
   }();

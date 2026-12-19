@@ -179,14 +179,15 @@ def parse_builtin_docs():
             name = match.group(1)
             literals = re.findall(STRING, match.group(0))
             values = [c_unescape(lit[1:-1]) for lit in literals]
-            # literals[0] is the display name; the rest are signature/summary/...
+            # literals[0] is the map key and literals[1] the entry's own name
+            # field, which repeats it; signature/summary/example/see_also follow.
             docs.setdefault(
                 name,
                 {
-                    "signature": values[1] if len(values) > 1 else "",
-                    "summary": values[2] if len(values) > 2 else "",
-                    "example": values[3] if len(values) > 3 else "",
-                    "see_also": values[4] if len(values) > 4 else "",
+                    "signature": values[2] if len(values) > 2 else "",
+                    "summary": values[3] if len(values) > 3 else "",
+                    "example": values[4] if len(values) > 4 else "",
+                    "see_also": values[5] if len(values) > 5 else "",
                     "source": "src/astra/frontend/name-resolution/" + entry,
                 },
             )
@@ -196,20 +197,56 @@ def parse_builtin_docs():
 # ---------------------------------------------------------------- runtime
 
 
+FUNCTION_DEF = re.compile(
+    r"\baval\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*uint64_t\s+n\s*,\s*aval\s*\*\s*argv\s*\)")
+
+
 def parse_runtime_builtins():
-    """symbol -> {"arity": (min, max) | None, "dispatch": bool}."""
-    arity = {}
+    """(fn_arity, want_names, dispatch) from the runtime sources.
+
+    `fn_arity` is keyed by the C function that contains the `want_args` call,
+    which is the only attribution that cannot collide: keying by the string
+    the call passes would let `len`/`set` (generic dispatch names) hand their
+    range to an unrelated module member. `want_names` keeps the raw strings
+    for the orphan check, and `dispatch` is the builtin table.
+    """
+    fn_arity = {}
+    want_names = set()
     for entry in sorted(os.listdir(RUNTIME)):
         if not entry.endswith(".c"):
             continue
         text = read(os.path.join(RUNTIME, entry))
-        for match in re.finditer(r'want_args\(\s*"([A-Za-z_][A-Za-z0-9_]*)",\s*n,\s*(\d+),\s*(\d+)', text):
-            arity[match.group(1)] = (int(match.group(2)), int(match.group(3)))
+        defs = [(m.start(), m.group(1)) for m in FUNCTION_DEF.finditer(text)]
+        for i, (pos, fn) in enumerate(defs):
+            end = defs[i + 1][0] if i + 1 < len(defs) else len(text)
+            match = re.search(
+                r'want_args\(\s*"([A-Za-z_][A-Za-z0-9_.]*)",\s*n,\s*(\d+),\s*(\d+)',
+                text[pos:end],
+            )
+            if not match:
+                continue
+            want_names.add(match.group(1))
+            want_names.add(match.group(1).replace(".", "_"))
+            fn_arity.setdefault(fn, (int(match.group(2)), int(match.group(3))))
     dispatch = {}
     table = read(os.path.join(RUNTIME, "a_runtime.c"))
     for match in re.finditer(r'\{\s*"([A-Za-z_][A-Za-z0-9_]*)",\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}', table):
-        dispatch[match.group(1)] = True
-    return arity, dispatch
+        dispatch[match.group(1)] = match.group(2)
+    return fn_arity, want_names, dispatch
+
+
+def arity_for(symbol, name, fn_arity, dispatch):
+    """The want_args range of the function that actually implements `symbol`.
+
+    Resolution goes through the builtin table and the C naming convention,
+    never through a bare short name, so a generic `len`/`set` cannot lend its
+    range to `collections.len` or `json.set`. Unknown stays unknown (None).
+    """
+    for candidate in (dispatch.get(symbol), dispatch.get(name), symbol,
+                      "bi_" + symbol, "bi_" + symbol + "_builtin"):
+        if candidate and candidate in fn_arity:
+            return fn_arity[candidate]
+    return None
 
 
 # ---------------------------------------------------------------- stdlib
@@ -303,14 +340,17 @@ def parse_stdlib(a_binary):
 def build_index(a_binary):
     modules = parse_native_modules()
     docs = parse_builtin_docs()
-    arity, dispatch = parse_runtime_builtins()
+    fn_arity, want_names, dispatch = parse_runtime_builtins()
 
     builtins = []
     for module in sorted(modules):
         for name in sorted(modules[module]["functions"]):
             symbol = modules[module]["functions"][name]
-            info = docs.get(name) or {}
-            range_ = arity.get(symbol) or arity.get(name)
+            # The docs table is keyed by the resolved symbol (what
+            # NativeFunction returns), so a module member's short name has to
+            # fall back to it: `trace.end` is documented as `trace_end`.
+            info = docs.get(symbol) or docs.get(name) or {}
+            range_ = arity_for(symbol, name, fn_arity, dispatch)
             builtins.append(
                 {
                     "name": name,
@@ -354,7 +394,7 @@ def render(index):
 # ---------------------------------------------------------------- coverage
 
 
-def coverage(index, docs, arity):
+def coverage(index, docs, want_names):
     """Findings for the docs-vs-code check, by kind.
 
     `orphaned_builtin_doc` and `arity_mismatch` are contradictions between the
@@ -389,7 +429,7 @@ def coverage(index, docs, arity):
                 )
 
     for name in sorted(docs):
-        if name in documented_code or name in arity or name.startswith("__"):
+        if name in documented_code or name in want_names or name.startswith("__"):
             continue
         findings["orphaned_builtin_doc"].append(name)
 
@@ -466,8 +506,8 @@ def main(argv):
     index = build_index(args.a)
     rendered = render(index)
     docs = parse_builtin_docs()
-    arity, _dispatch = parse_runtime_builtins()
-    findings = coverage(index, docs, arity)
+    _fn_arity, want_names, _dispatch = parse_runtime_builtins()
+    findings = coverage(index, docs, want_names)
     counts = {kind: len(items) for kind, items in findings.items()}
     total = sum(counts.values())
 
