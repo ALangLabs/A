@@ -39,6 +39,12 @@ aval method_dict(aval obj, const char *name, uint64_t n, aval *argv) {
             }
             break;
         case 'r':
+            if (!strcmp(name, "reserve")) {
+                want_args(name, n, 1, 1);
+                int64_t want = expect_int64(argv[0], "n");
+                if (want > 0) dict_reserve_to(d, (uint64_t)want);
+                return A_NONE;
+            }
             if (!strcmp(name, "remove_at")) {
                 want_args(name, n, 1, 1);
                 int64_t i = dict_find(d, argv[0]);

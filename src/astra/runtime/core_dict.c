@@ -455,6 +455,14 @@ void dict_remove_at(ADict *d, uint64_t i) {
     }
 }
 
+/* Size both the pair array and the probe table once, for `n` entries, so a
+   build that knows its final size pays no growth steps or rehashes. Advisory:
+   a wrong hint only costs capacity, correctness never depends on it. */
+void dict_reserve_to(ADict *d, uint64_t n) {
+    if (n <= d->h.len) return;
+    dict_reserve(d, n);
+}
+
 void dict_clear(ADict *d) {
     /* Release both buffers: a cleared dict that stays empty (or is only
        refilled with a few entries) should not pin its peak capacity.

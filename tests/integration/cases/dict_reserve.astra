@@ -1,0 +1,29 @@
+# d.reserve(n) pre-sizes the table. It is advisory: a right hint skips growth,
+# a wrong one only costs capacity, and the iteration-order contract is
+# unaffected either way.
+big = {}
+big.reserve(20000)
+for i in range(20000):
+    big[i] = i * 2
+print(len(big), big[0], big[19999])
+
+# Reserve smaller than the current length is a no-op.
+big.reserve(1)
+print(len(big), big[19999])
+
+# Order after reserve + delete + reinsert is still insertion order with the
+# reinserted key last.
+d = {}
+d.reserve(8)
+for k in ["a", "b", "c"]:
+    d[k] = len(k)
+d.pop("a")
+d["a"] = 9
+print(d.keys())
+
+# An empty reserve leaves an ordinary dict that later grows normally.
+e = {}
+e.reserve(0)
+e.reserve(100)
+e["x"] = 1
+print(len(e), e["x"], e.keys())

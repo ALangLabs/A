@@ -415,6 +415,12 @@ TypePtr Sema::checkMethodCall(const TypePtr& objectType, FieldExpr& field, CallE
       }
       return typeVoid();
     }
+    if (method == "reserve") {
+      if (!arity(1, 1, "1 argument (count)")) return typeError();
+      checkArgAgainst(*call.args[0].value, typeInt(64, true),
+                      "in the argument to 'reserve'");
+      return typeVoid();
+    }
     if (method == "len") {
       if (!arity(0, 0, "no arguments")) return typeError();
       return typeInt(64, true);

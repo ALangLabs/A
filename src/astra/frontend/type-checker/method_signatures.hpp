@@ -52,6 +52,7 @@ inline const std::vector<MethodSig>& mapMethods() {
       {"update", "update(other)", "Copies every entry of another map into this one."},
       {"copy", "copy()", "Returns a shallow copy of the map."},
       {"clear", "clear()", "Removes every entry."},
+      {"reserve", "reserve(n)", "Pre-sizes the table for n entries so a known-size build does not rehash."},
       {"len", "len()", "Number of entries; same as the len() builtin."},
   };
   return methods;
