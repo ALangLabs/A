@@ -41,6 +41,7 @@ CASES=(
   lambda_capture_typed    # closure env holding avals
   async_spawn             # fibers + their stacks as roots
   parfor_sequential       # pool path (serial body)
+  matmul_tiled_shapes     # kernel tiling: same digits with the pool at 8/1 threads
 )
 
 # Cases that allocate without ever freeing under A_GC=0: skipped there so the

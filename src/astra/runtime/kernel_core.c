@@ -91,18 +91,28 @@ typedef struct {
     int64_t k, cols;
 } KcMatmulCtx;
 
+/* Output is walked in KC_TILE x KC_TILE blocks: one column tile per row is
+ * not enough blocking, because then every row re-streams the whole right
+ * operand (a 1024-square product touches ~4 GB of b for 2 GFLOP, so the loop
+ * runs on stride and latency rather than on bandwidth or FLOPs). With the row
+ * block held too, a tile reads KC_TILE rows of a and KC_TILE columns of b and
+ * reuses both KC_TILE times. k stays the outermost loop of the tile, so each
+ * output element still accumulates ascending in k: the result is bit-identical
+ * to the unblocked loop and to the serial path. */
 static void kc_matmul_row(void *vctx, int64_t lo, int64_t hi) {
     KcMatmulCtx *c = (KcMatmulCtx *)vctx;
-    for (int64_t i = lo; i < hi; i++) {
-        double *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
-        const double *arow = c->ad + (uint64_t)i * (uint64_t)c->k;
+    for (int64_t ii = lo; ii < hi; ii += KC_TILE) {
+        int64_t iend = ii + KC_TILE < hi ? ii + KC_TILE : hi;
         for (int64_t jj = 0; jj < c->cols; jj += KC_TILE) {
             int64_t jend = jj + KC_TILE < c->cols ? jj + KC_TILE : c->cols;
             for (int64_t t = 0; t < c->k; t++) {
-                double a = arow[t];
                 const double *brow = c->bd + (uint64_t)t * (uint64_t)c->cols;
-                for (int64_t j = jj; j < jend; j++)
-                    orow[j] = fma(a, brow[j], orow[j]);
+                for (int64_t i = ii; i < iend; i++) {
+                    double a = c->ad[(uint64_t)i * (uint64_t)c->k + (uint64_t)t];
+                    double *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
+                    for (int64_t j = jj; j < jend; j++)
+                        orow[j] = fma(a, brow[j], orow[j]);
+                }
             }
         }
     }
@@ -128,18 +138,22 @@ typedef struct {
 
 /* The double core's row worker with float loads and float fma: same tile
  * order, same accumulation sequence per output element. */
+/* kc_matmul_row's blocking, with float loads and float fma: same tile order,
+ * same per-element accumulation order. */
 static void kc_matmul_f32_row(void *vctx, int64_t lo, int64_t hi) {
     KcMatmulF32Ctx *c = (KcMatmulF32Ctx *)vctx;
-    for (int64_t i = lo; i < hi; i++) {
-        float *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
-        const float *arow = c->ad + (uint64_t)i * (uint64_t)c->k;
+    for (int64_t ii = lo; ii < hi; ii += KC_TILE) {
+        int64_t iend = ii + KC_TILE < hi ? ii + KC_TILE : hi;
         for (int64_t jj = 0; jj < c->cols; jj += KC_TILE) {
             int64_t jend = jj + KC_TILE < c->cols ? jj + KC_TILE : c->cols;
             for (int64_t t = 0; t < c->k; t++) {
-                float a = arow[t];
                 const float *brow = c->bd + (uint64_t)t * (uint64_t)c->cols;
-                for (int64_t j = jj; j < jend; j++)
-                    orow[j] = fmaf(a, brow[j], orow[j]);
+                for (int64_t i = ii; i < iend; i++) {
+                    float a = c->ad[(uint64_t)i * (uint64_t)c->k + (uint64_t)t];
+                    float *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
+                    for (int64_t j = jj; j < jend; j++)
+                        orow[j] = fmaf(a, brow[j], orow[j]);
+                }
             }
         }
     }
