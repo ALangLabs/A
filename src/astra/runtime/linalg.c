@@ -827,6 +827,7 @@ aval bi_f32s(uint64_t n, aval *argv) {
         (uint64_t)count > UINT32_MAX)
         panicf("f32s: range out of bounds");
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->store = NULL;   /* not sharing a CoW store */
     a->h.type = T_LIST;
     a->h.len = (uint32_t)count;
     a->h.cap = (uint64_t)count;

@@ -84,7 +84,10 @@ void pybuf_write(APyBuf *b, int64_t i, aval v) {
 /*                    A_NONE for open bounds (slice spec)                */
 /*   x[a..b]       -> a_slice(obj, lo, hi, step)  (axis-0 slice)         */
 /* An all-integer full-rank spec returns the f64 element; anything else */
-/* returns a new NDArray (a copy — slices do not alias the source).     */
+/* returns a new NDArray. A contiguous selection is a copy-on-write view */
+/* over the parent's element buffer (a_arr_view_of): reads share it, the */
+/* first write on either side detaches (arr_cow), so no program can      */
+/* observe the sharing. A strided selection is still copied.             */
 /* ------------------------------------------------------------------ */
 
 static int64_t slice_step(aval v);
@@ -270,33 +273,58 @@ static aval nd_getitem(aval obj, aval spec) {
     int64_t total = 1;
     for (int64_t j = 0; j < outndim; ++j) total *= odim[j];
 
-    AVec outv = { NULL, 0, 0 };
-    int64_t *coord = (int64_t *)xmalloc((size_t)(outndim ? outndim : 1) *
-                                        sizeof(int64_t));
-    for (int64_t p = 0; p < total; ++p) {
-        int64_t rem = p;
-        for (int64_t j = outndim - 1; j >= 0; --j) {
-            coord[j] = odim[j] ? rem % odim[j] : 0;
-            if (odim[j]) rem /= odim[j];
-        }
-        int64_t off = base;
-        for (int64_t j = 0; j < outndim; ++j) {
-            int64_t a = oaxis[j];
-            off += (rstart[a] + coord[j] * rstep[a]) * stride[a];
-        }
-        avec_push(&outv, arr_elem(darr, (uint64_t)off));
-    }
-
     /* Result shape: one entry per kept axis. */
     AVec shpv = { NULL, 0, 0 };
     for (int64_t j = 0; j < outndim; ++j)
         avec_push(&shpv, mkint_full(odim[j]));
-
-    aval outData = list_from_vec(outv.p, (uint64_t)outv.len, 0);
     aval outShape = list_from_vec(shpv.p, (uint64_t)shpv.len, 0);
-    free(outv.p);
     free(shpv.p);
-    free(coord);
+
+    /* Contiguous selection: hand back a view over the parent's elements
+       rather than copying them. The view is an ordinary list header whose
+       element pointer sits at the selection's first element and whose flags
+       mirror the parent's, so every read (arr_elem, kernels, iteration,
+       printing) is unchanged - including f32 storage staying f32. Writes are
+       the only difference, and they detach first (arr_cow), so a program can
+       never observe that the two arrays shared a buffer. */
+    int contiguous = total > 0 && darr->h.type == T_LIST;
+    int seen_axis = 0;
+    for (int64_t a = 0; a < ndim && contiguous; ++a) {
+        if (kind[a] != 1) continue;
+        if (rstep[a] != 1) {
+            contiguous = 0;      /* stepped selection: keep copying */
+            break;
+        }
+        if (seen_axis && (rstart[a] != 0 || rcount[a] != dims[a]))
+            contiguous = 0;      /* inner axes not full: not one block */
+        ++seen_axis;
+    }
+
+    aval outData;
+    if (contiguous) {
+        outData = a_arr_view_of(data, (uint64_t)base, (uint64_t)total);
+    } else {
+        AVec outv = { NULL, 0, 0 };
+        int64_t *coord = (int64_t *)xmalloc((size_t)(outndim ? outndim : 1) *
+                                            sizeof(int64_t));
+        for (int64_t p = 0; p < total; ++p) {
+            int64_t rem = p;
+            for (int64_t j = outndim - 1; j >= 0; --j) {
+                coord[j] = odim[j] ? rem % odim[j] : 0;
+                if (odim[j]) rem /= odim[j];
+            }
+            int64_t off = base;
+            for (int64_t j = 0; j < outndim; ++j) {
+                int64_t a = oaxis[j];
+                off += (rstart[a] + coord[j] * rstep[a]) * stride[a];
+            }
+            avec_push(&outv, arr_elem(darr, (uint64_t)off));
+        }
+        free(coord);
+        outData = list_from_vec(outv.p, (uint64_t)outv.len, 0);
+        free(outv.p);
+    }
+
     free(oaxis);
     free(odim);
     free(rcount);
@@ -341,6 +369,9 @@ static aval nd_setitem(aval obj, aval spec, aval val) {
         off += i * st;
         st *= dim;
     }
+    /* A store-backed `data` may be shared with the array this one was sliced
+       from: detach before the element write so the slice keeps its values. */
+    arr_cow(darr);
     /* Store a canonical f64 element, mirroring list assignment barriers. */
     aval dv = mkdouble(num_to_double(val));
     if (arr_f32(darr)) {
@@ -461,6 +492,10 @@ aval a_setitem(aval obj, aval idx, aval val) {
         }
         case K_LIST: {
             AArr *a = (AArr *)obj_of(obj);
+            /* Shared element buffer (an NDArray view, or an array a view was
+               sliced from): the write must not be visible through the other
+               header, so this one takes a private copy first. */
+            arr_cow(a);
             int64_t i = normalize_index(expect_int64(idx, "index"), a->h.len);
             if (arr_boolb(a)) {
                 if (val == A_TRUE || val == A_FALSE) {

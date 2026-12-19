@@ -54,6 +54,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 if (arr_packed(a)) {
                     /* packed int copy stays packed */
                     AArr *out = (AArr *)xmalloc(sizeof(AArr));
+                    out->store = NULL;   /* not sharing a CoW store */
                     out->h.type = a->h.type;
                     out->h.len = a->h.len;
                     out->h.cap = a->h.len;
@@ -66,6 +67,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 }
                 if (arr_f32(a)) {  /* copy keeps float32 storage */
                     AArr *out = (AArr *)xmalloc(sizeof(AArr));
+                    out->store = NULL;   /* not sharing a CoW store */
                     out->h.type = a->h.type;
                     out->h.len = a->h.len;
                     out->h.cap = a->h.len;
@@ -138,6 +140,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 if (i < 0) i += (int64_t)a->h.len;
                 if (i < 0) i = 0;
                 if (i > (int64_t)a->h.len) i = (int64_t)a->h.len;
+                arr_cow(a);
                 if (arr_packed(a) && is_int_val(argv[1])) {
                     arr_reserve_i64(a, (uint64_t)a->h.len + 1);
                     memmove(a->iitems + i + 1, a->iitems + i,
@@ -239,6 +242,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
             }
             if (!strcmp(name, "reverse")) {
                 want_args(name, n, 0, 0);
+                arr_cow(a);   /* never permute a buffer another header reads */
                 if (arr_packed(a)) {
                     for (uint64_t i = 0; i < a->h.len / 2; ++i) {
                         uint64_t j = a->h.len - 1 - i;
@@ -285,11 +289,12 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
             }
             break;
         case 'c':
-            if (!strcmp(name, "clear")) { want_args(name, n, 0, 0); a->h.len = 0; arr_shrink(a); return A_NONE; }
+            if (!strcmp(name, "clear")) { want_args(name, n, 0, 0); arr_cow(a); a->h.len = 0; arr_shrink(a); return A_NONE; }
             break;
         case 's':
             if (!strcmp(name, "sort")) {
                 want_args(name, n, 0, 0);
+                arr_cow(a);   /* never reorder a buffer another header reads */
                 if (arr_packed(a)) {  /* list of ints: sort int64 storage in place */
                     sort_ints(a->iitems, a->h.len);
                     return A_NONE;

@@ -24,7 +24,116 @@ static uint64_t arr_next_cap(uint64_t cap, uint64_t need) {
     return nc;
 }
 
+/* ------------------------------------------------------------------ */
+/* shared element storage (copy-on-write NDArray views)                */
+/* ------------------------------------------------------------------ */
+
+static uint32_t store_kind_of(const AArr *a) {
+    if (arr_packed(a)) return ASTORE_I64;
+    if (arr_boolb(a)) return ASTORE_BOOLB;
+    if (arr_f32(a)) return ASTORE_F32;
+    if (a->flags & ARR_F_F64) return ASTORE_F64;
+    return ASTORE_AVAL;
+}
+
+/* F64 storage is aval words holding raw double bits, i.e. `items`, not
+   `iitems` - only the int/byte/float kinds live in iitems. */
+static int store_uses_items(uint32_t kind) {
+    return kind == ASTORE_AVAL || kind == ASTORE_F64;
+}
+
+static size_t store_elem_size(uint32_t kind) {
+    switch (kind) {
+        case ASTORE_I64: case ASTORE_F64: return sizeof(int64_t);
+        case ASTORE_BOOLB: return 1;
+        case ASTORE_F32: return sizeof(float);
+        default: return sizeof(aval);
+    }
+}
+
+/* First element of `a` inside its buffer, whatever the storage kind. */
+static void *arr_elem_base(const AArr *a) {
+    if (a->items) return (void *)a->items;
+    return (void *)a->iitems;
+}
+
+/* Hand `a`'s current buffer to a fresh store with rc 1 and take a reference
+   from `a` itself. Idempotent: an array already backed by a store keeps it. */
+static AStore *arr_store_own(AArr *a) {
+    if (a->store) return a->store;
+    AStore *st = (AStore *)xmalloc(sizeof(AStore));
+    st->rc = 1;
+    st->kind = store_kind_of(a);
+    st->len = a->h.cap;            /* buffer extent, in elements */
+    st->data = arr_elem_base(a);
+    a->store = st;
+    a->flags |= ARR_F_STORE;
+    return st;
+}
+
+aval a_arr_view_of(aval parent, uint64_t off, uint64_t len) {
+    AArr *p = (AArr *)obj_of(parent);
+    if (!p) panicf("internal: view of a non-array");
+    AStore *st = arr_store_own(p);
+    st->rc++;
+    AArr *v = (AArr *)xmalloc(sizeof(AArr));
+    v->store = NULL;   /* not sharing a CoW store */
+    v->h.type = p->h.type == T_TUPLE ? T_TUPLE : T_LIST;
+    v->h.len = (uint32_t)len;
+    v->h.cap = (uint32_t)len;      /* exact: never grows in place */
+    v->store = st;
+    v->flags = p->flags & (ARR_F_PACKED | ARR_F_BOOLB | ARR_F_F64 | ARR_F_F32 |
+                           ARR_F_NOMIX | ARR_F_STORE);
+    size_t esz = store_elem_size(st->kind);
+    char *base = (char *)arr_elem_base(p) + (size_t)off * esz;
+    if (store_uses_items(st->kind)) {
+        v->items = (aval *)base;
+        v->iitems = NULL;
+    } else {
+        v->items = NULL;
+        v->iitems = (int64_t *)base;
+    }
+    return mkobj(&v->h);
+}
+
+int arr_cow(AArr *a) {
+    if (!a->store) return 0;
+    if (a->store->rc < 2) {
+        /* Sole holder: take the buffer back so this header owns it again and
+           may reallocate or free it. Leaving the store attached would let a
+           later reserve/convert free a buffer the store still names. */
+        AStore *st = a->store;
+        a->store = NULL;
+        a->flags &= ~ARR_F_STORE;
+        a->h.cap = st->len;
+        st->rc = 0;
+        a_gc_free(st);
+        return 1;
+    }
+    uint32_t kind = a->store->kind;
+    size_t esz = store_elem_size(kind);
+    uint64_t n = a->h.len;
+    void *nb = xmalloc((size_t)(n ? n : 1) * esz);
+    memcpy(nb, arr_elem_base(a), (size_t)n * esz);
+    a->store->rc--;
+    a->store = NULL;
+    a->flags &= ~ARR_F_STORE;
+    a->h.cap = n;
+    if (store_uses_items(kind)) {
+        a->items = (aval *)nb;
+        a->iitems = NULL;
+        /* F64 buffers are all-double words: no pointers to scan. */
+        if (kind == ASTORE_F64) a_gc_set_noscan(nb, 1);
+    } else {
+        a->items = NULL;
+        a->iitems = (int64_t *)nb;
+        arr_iitems_raw(a);          /* int64/float/byte buffers hold no avals */
+    }
+    return 1;
+}
+
 void arr_reserve(AArr *a, uint64_t need) {
+    arr_cow(a);            /* shared buffer: take a private copy */
     /* Safety net: any caller that reserved aval capacity on a packed
        or byte-packed array first converts it back to aval storage. */
     if (arr_packed(a) || arr_boolb(a) || arr_f32(a)) arr_ensure_aval(a);
@@ -38,6 +147,7 @@ void arr_reserve(AArr *a, uint64_t need) {
 }
 
 void arr_reserve_i64(AArr *a, uint64_t need) {
+    arr_cow(a);
     if (need <= a->h.cap) return;
     uint64_t nc = arr_next_cap(a->h.cap, need);
     a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(int64_t));
@@ -50,6 +160,7 @@ int arr_boolb(const AArr *a) { return (a->flags & ARR_F_BOOLB) != 0; }
 int arr_f32(const AArr *a) { return (a->flags & ARR_F_F32) != 0; }
 
 void arr_reserve_f32(AArr *a, uint64_t need) {
+    arr_cow(a);
     if (need <= a->h.cap) return;
     uint64_t nc = arr_next_cap(a->h.cap, need);
     a->iitems = (int64_t *)xrealloc(a->iitems, (size_t)nc * sizeof(float));
@@ -61,6 +172,7 @@ void arr_reserve_f32(AArr *a, uint64_t need) {
    reversible: nothing here sets ARR_F_NOMIX, so a later arr_push_int /
    arr_try_pack may pack the array again if it is still all-integer. */
 void arr_ensure_aval(AArr *a) {
+    arr_cow(a);            /* converts this header, never a shared buffer */
     if (arr_f32(a)) {
         /* float -> double is exact, so every element keeps its value and
            only the aval encoding changes. */
@@ -118,6 +230,7 @@ void arr_try_pack(AArr *a) {
     if (a->h.type != T_LIST || arr_packed(a) || arr_boolb(a) || arr_f32(a) ||
         (a->flags & ARR_F_NOMIX) || (a->flags & ARR_F_HAS_VIEW))
         return;
+    arr_cow(a);   /* packing reinterprets the buffer in place */
     for (uint64_t i = 0; i < a->h.len; ++i)
         if (!is_int_val(a->items[i])) {
             a->flags |= ARR_F_NOMIX;
@@ -137,6 +250,7 @@ aval arr_try_scalar(aval v) {
     if (arr_packed(a) || arr_boolb(a) || arr_f32(a) ||
         (a->flags & ARR_F_F64) || !a->items || a->h.len == 0)
         return v;
+    arr_cow(a);   /* densification reinterprets the buffer in place */
     uint64_t n = a->h.len;
     int all_bool = 1, all_int = 1, all_dbl = 1;
     for (uint64_t i = 0; i < n; ++i) {
@@ -177,6 +291,7 @@ aval arr_elem(const AArr *a, uint64_t i) {
    would leave its accesses out of bounds. Sets are never view parents,
    tuples never shrink, so the type check is just T_LIST/T_SET. */
 void arr_shrink(AArr *a) {
+    arr_cow(a);
     if (a->h.type != T_LIST && a->h.type != T_SET) return;
     if (a->flags & ARR_F_HAS_VIEW) return;
     if (a->h.cap < 32 || a->h.len * 8 >= a->h.cap) return;
@@ -231,6 +346,7 @@ static void arr_boolb_reserve(AArr *a, uint64_t need) {
 }
 
 void arr_push(AArr *a, aval v) {
+    arr_cow(a);
     if (a->h.len == UINT32_MAX) panicf("array too large");
     if (arr_boolb(a)) {
         if (v == A_TRUE || v == A_FALSE) {
@@ -283,6 +399,7 @@ void arr_push(AArr *a, aval v) {
    T_LIST an int value triggers a one-time all-int scan that promotes
    the array to packed storage when every existing element is an int. */
 void arr_push_int(AArr *a, aval v) {
+    arr_cow(a);
     if (a->h.len == UINT32_MAX) panicf("array too large");
     if (arr_boolb(a)) arr_ensure_aval(a);
     /* An f32 list keeps single-precision storage for int pushes too:
@@ -329,6 +446,10 @@ aval a_list_to_f32(aval v) {
     AObj *o = obj_of(v);
     if (!o || o->type != T_LIST) return v;
     AArr *a = (AArr *)o;
+    /* A view's buffer belongs to its store, and this conversion frees the
+       old buffer: detach first, and leave an exclusive store-backed array in
+       aval storage rather than reinterpret a buffer the store owns. */
+    arr_cow(a);
     if (arr_f32(a) || (a->flags & ARR_F_HAS_VIEW)) return v;
     uint64_t n = a->h.len;
     for (uint64_t i = 0; i < n; ++i)
