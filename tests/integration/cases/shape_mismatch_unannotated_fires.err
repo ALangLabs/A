@@ -1,0 +1,2 @@
+Argument 1 to '_scale' has shape [[float]], but the parameter expects [float].
+The argument is a 2-D list and the parameter is a 1-D list.
