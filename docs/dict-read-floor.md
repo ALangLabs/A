@@ -143,6 +143,12 @@ loop's pre-header and probes inline, calling the runtime for the hash
   that mem2reg promotes rather than block arguments; and a map below
   `DICT_HASH_MIN` pairs keeps **no slot table** (`scap == 0`), so the pre-header
   requires a hashed layout and small maps keep the call.
+* **`for` loops take the same licence** when the iterable cannot run A code: a
+  `a..b` range, a list literal, or the `range` builtin. Measured at the A level
+  on a `for j in 0..n` read loop: 41.73 → 28.38 ns/get (**−32%**, load ~25, old
+  and new compilers interleaved). A `for` over a variable, a user iterable, or
+  a call keeps the per-get call — the `__next__` of a user iterable can write
+  the map, and that is its own proof.
 * The inventory of every map-read site and the licence it rides is
   `tooling/check/dict_read_sites.py`; the invalidation paths are pinned by
   `tests/integration/cases/dict_hoist_*.astra` (alias write, two names for one

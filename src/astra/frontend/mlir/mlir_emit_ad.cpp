@@ -3315,6 +3315,33 @@ class MlirDialectEmitter {
     }
   }
 
+  // True when the iterable may appear in a hoistable `for`; the sub-expressions
+  // are scanned for uses of the binding, the container itself is not a use.
+  static bool dictHoistIterable(const Expr* e, const std::string& name, bool& ok) {
+    if (!e) { ok = false; return false; }
+    if (e->kind == ExprKind::Range) {
+      const RangeExpr& r = static_cast<const RangeExpr&>(*e);
+      if (r.start) dictHoistExpr(*r.start, name, false, ok);
+      if (r.end) dictHoistExpr(*r.end, name, false, ok);
+      if (r.step) dictHoistExpr(*r.step, name, false, ok);
+      return true;
+    }
+    if (e->kind == ExprKind::ArrayLit) {
+      for (const ExprPtr& el : static_cast<const ArrayLitExpr&>(*e).elements)
+        if (el) dictHoistExpr(*el, name, false, ok);
+      return true;
+    }
+    if (e->kind == ExprKind::Call) {
+      const CallExpr& c = static_cast<const CallExpr&>(*e);
+      if (!(c.calleeIsBuiltin && c.calleeBuiltin == "range")) { ok = false; return false; }
+      for (const CallArg& a : c.args)
+        if (a.value) dictHoistExpr(*a.value, name, false, ok);
+      return true;
+    }
+    ok = false;
+    return false;
+  }
+
   static void dictHoistStmt(const Stmt& st, const std::string& name, bool& ok) {
     if (!ok) return;
     switch (st.kind) {
@@ -3377,6 +3404,19 @@ class MlirDialectEmitter {
         for (const StmtPtr& inner : dw.body)
           if (inner) dictHoistStmt(*inner, name, ok);
         if (ok && dw.cond) dictHoistExpr(*dw.cond, name, false, ok);
+        return;
+      }
+      case StmtKind::For: {
+        // `for` is allowed only over an iterable whose iteration cannot run a
+        // line of A code: a `a..b` range, a list literal, or the `range`
+        // builtin. Anything else (a user iterable's __next__, a variable, a
+        // call) keeps the per-get call. The loop variable must not be the map
+        // itself, and the bounds/index expressions must not touch it.
+        const ForStmt& fs = static_cast<const ForStmt&>(st);
+        if (fs.var == name) { ok = false; return; }
+        if (!dictHoistIterable(fs.iterable.get(), name, ok)) return;
+        for (const StmtPtr& inner : fs.body)
+          if (inner) dictHoistStmt(*inner, name, ok);
         return;
       }
       case StmtKind::Break:
@@ -3466,6 +3506,34 @@ class MlirDialectEmitter {
       default: return;
     }
   }
+
+  // Every loop emitter opens a hoist scope before its own preheader and closes
+  // it after the loop, so a `for` gets the same licence a `while` does.
+  void pushLoopDictHoists(const std::vector<StmtPtr>& body) {
+    dictHoistScopes_.emplace_back();
+    std::set<std::string> names;
+    for (const StmtPtr& inner : body)
+      if (inner) collectDictReadNames(*inner, names);
+    if (hoistDebug())
+      fprintf(stderr, "[hoist] loop at %s: %zu candidate name(s)\n",
+              curFnDecl_ ? curFnDecl_->name.c_str() : "?", names.size());
+    for (const std::string& nm : names) {
+      bool clean = true;
+      for (const StmtPtr& inner : body)
+        if (inner) dictHoistStmt(*inner, nm, clean);
+      if (hoistDebug())
+        fprintf(stderr, "[hoist]   %s clean=%d\n", nm.c_str(), (int)clean);
+      if (!clean) continue;
+      if (lookupDictHoist(nm)) continue;  // an outer loop already hoisted it
+      MlBinding* b = lookup(nm);
+      if (hoistDebug())
+        fprintf(stderr, "[hoist]   %s binding=%p type=%s\n", nm.c_str(),
+                (void*)b, b ? b->type.c_str() : "-");
+      if (!b || b->type != "aval") continue;
+      dictHoistScopes_.back()[nm] = emitDictHoist(load(b->slot));
+    }
+  }
+  void popLoopDictHoists() { dictHoistScopes_.pop_back(); }
 
   // Pre-header: hoist the receiver guard and the three header loads. The values
   // land in allocas that mem2reg promotes, so the loop body reads registers
@@ -5121,30 +5189,7 @@ class MlirDialectEmitter {
     // Hoisted map reads: licence-checked candidates get their receiver guard
     // and three header loads pulled into a pre-header that dominates the body.
     // Anything the scan cannot prove clean keeps the per-get call.
-    dictHoistScopes_.emplace_back();
-    {
-      std::set<std::string> names;
-      for (const StmtPtr& inner : ws.body)
-        if (inner) collectDictReadNames(*inner, names);
-      if (hoistDebug())
-        fprintf(stderr, "[hoist] while at %s: %zu candidate name(s)\n",
-                curFnDecl_ ? curFnDecl_->name.c_str() : "?", names.size());
-      for (const std::string& nm : names) {
-        bool clean = true;
-        for (const StmtPtr& inner : ws.body)
-          if (inner) dictHoistStmt(*inner, nm, clean);
-        if (hoistDebug())
-          fprintf(stderr, "[hoist]   %s clean=%d\n", nm.c_str(), (int)clean);
-        if (!clean) continue;
-        if (lookupDictHoist(nm)) continue;  // an outer loop already hoisted it
-        MlBinding* b = lookup(nm);
-        if (hoistDebug())
-          fprintf(stderr, "[hoist]   %s binding=%p type=%s\n", nm.c_str(),
-                  (void*)b, b ? b->type.c_str() : "-");
-        if (!b || b->type != "aval") continue;
-        dictHoistScopes_.back()[nm] = emitDictHoist(load(b->slot));
-      }
-    }
+    pushLoopDictHoists(ws.body);
     fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lcond << ":\n";
     terminated_ = false;
@@ -5161,7 +5206,7 @@ class MlirDialectEmitter {
     if (!terminated_) fn_ << "  llvm.br ^" << lcond << "\n";
     fn_ << "^" << lafter << ":\n";
     terminated_ = false;
-    dictHoistScopes_.pop_back();
+    popLoopDictHoists();
     breakLabels_.pop_back();
     contLabels_.pop_back();
   }
@@ -5219,6 +5264,7 @@ class MlirDialectEmitter {
     fn_ << "  llvm.unreachable\n";
     fn_ << "^" << zo << ":\n";
 
+    pushLoopDictHoists(s.body);
     std::string cur = allocaI64();
     store(cur, lo);
     // The assign-kind scan is per-function and may not have covered this
@@ -5269,6 +5315,7 @@ class MlirDialectEmitter {
     emitStatements(s.body);
     --loopNestDepth_;
     popScope();
+    popLoopDictHoists();
     if (!terminated_) fn_ << "  llvm.br ^" << lincr << "\n";
     fn_ << "^" << lincr << ":\n";
     std::string nxt = nv();
@@ -5372,6 +5419,7 @@ class MlirDialectEmitter {
         return;
       }
     }
+    pushLoopDictHoists(fs.body);
     std::string coll = evalExpr(*fs.iterable);
     std::string it = callI64("a_iter_new", {coll});
     std::string itemSlot = allocaI64();
@@ -5403,6 +5451,7 @@ class MlirDialectEmitter {
     if (!terminated_) fn_ << "  llvm.br ^" << lhead << "\n";
     fn_ << "^" << lend << ":\n";
     terminated_ = false;
+    popLoopDictHoists();
     breakLabels_.pop_back();
     contLabels_.pop_back();
   }
