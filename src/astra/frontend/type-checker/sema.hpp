@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -237,6 +239,25 @@ class Sema {
   void registerFunctionSignature(FnDecl& decl);
   void registerMethodSignatures(StructDecl& decl);
   void checkFunctionBody(FnDecl& decl, const FnSig& sig);
+  // Depth the callee's *body* demands of a parameter's element type, recorded
+  // while that body was checked: 1 when the element is used as a value
+  // (arithmetic, comparison with a scalar, a call that takes a value), 2 when
+  // the element is itself indexed or iterated, 0 when the body says nothing —
+  // never touched, only compared against another value of the same type,
+  // passed onward, or the parameter was already pinned when the body started.
+  // 0 is the safe default: a call site's depth is only checked against a
+  // recorded usage, never against an earlier call site's argument.
+  int bodyElementDepth(const FnDecl* decl, std::size_t param) const;
+  // Per-parameter body usage: >0 the element is used as a value at that depth,
+  // <0 the value at depth |n| must itself be a sequence, 0 silent. Computed by
+  // walking the body (sema_param_use.cpp), never from a call site's argument.
+  std::vector<int> paramUseDepth(const FnDecl& decl, const std::vector<TypePtr>& params);
+  void recordParamBodyUse(FnDecl& decl, const std::vector<TypePtr>& params);
+  const std::vector<int>* paramBodyUse(const FnDecl* decl) const {
+    auto found = paramBodyUse_.find(decl);
+    return found == paramBodyUse_.end() ? nullptr : &found->second;
+  }
+  std::map<const FnDecl*, std::vector<int>> paramBodyUse_;
   // `extern fn` ABI restriction: only the flat scalar types the C-ABI lowering
   // supports may appear in the signature.
   void checkExternSignature(FnDecl& decl, const FnSig& sig);

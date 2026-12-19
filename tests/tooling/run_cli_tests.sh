@@ -293,4 +293,43 @@ grep -qx '\[\]' "$WORK_DIR/args_none.out"
 "$WORK_DIR/args_bin" beta gamma >"$WORK_DIR/args_bin.out"
 grep -q '\["beta", "gamma"\]' "$WORK_DIR/args_bin.out"
 
-echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), run cache, and run argv forwarding"
+# The call-site shape check consults what a callee's *body* demands of each
+# parameter's element (A_DEBUG_PARAM_USE prints the readings). The readings
+# must come from the body, not from a call site: `_add` uses the element in
+# arithmetic (1), `chain` iterates it as a list (2), `assert_eq` only compares
+# (0, silent), and `_first` only hands it back (0, silent).
+USE_SRC="$WORK_DIR/param_use.astra"
+cat >"$USE_SRC" <<'EOF'
+fn _add(a, b):
+    out = []
+    i = 0
+    while i < len(a):
+        out.append(a[i] + b[i])
+        i = i + 1
+    return out
+
+fn _chain(lists):
+    out = []
+    for sub in lists:
+        for x in sub:
+            out.append(x)
+    return out
+
+fn _assert_eq(a, b):
+    assert(a == b)
+
+fn _first(xs):
+    return xs[0]
+
+print(_add([1.0], [2.0]))
+print(_chain([[1]]))
+print(_first([1]))
+EOF
+A_DEBUG_PARAM_USE=1 "$A_BIN" check "$USE_SRC" 2>"$WORK_DIR/param_use.err"
+grep -q "param-use _add a=1" "$WORK_DIR/param_use.err"
+grep -q "param-use _add b=1" "$WORK_DIR/param_use.err"
+grep -q "param-use _chain lists=-1" "$WORK_DIR/param_use.err"
+grep -q "param-use _assert_eq a=0" "$WORK_DIR/param_use.err"
+grep -q "param-use _first xs=0" "$WORK_DIR/param_use.err"
+
+echo "OK: fmt, doc, check (incl. parallel/async), test CLI (incl. scan), run cache, run argv forwarding, and parameter body-use readings"
