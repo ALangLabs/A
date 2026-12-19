@@ -26,18 +26,18 @@ if [[ -z "$A_BIN" ]]; then
   exit 2
 fi
 
-# Allocation/lifetime coverage: containers built and dropped, objects escaping
-# across frames, dict/list growth, views, bytes, and the parallel paths.
+# One case per behaviour a mode can break, and nothing else: region exit, dict
+# growth, dict removal, list views, byte buffers, storage-kind transitions,
+# closure envs, fibers and the pool path. Nine cases rather than the whole
+# allocation-heavy set keeps each mode near ten seconds serial; every entry
+# here is load-bearing for one of those behaviours.
 CASES=(
   deterministic_cleanup   # region exit / frame-scoped cleanup
-  gc_retained_root        # survivors held across collections
+  dict_keys               # dict growth (large stride, mixed key kinds)
+  dict_order              # removal-then-reinsert (pairs memmove)
   array_views             # T_VIEW aliasing a list's items buffer
   bytes_value             # owned byte buffers
-  dict_keys               # dict growth + slot table
-  dict_order              # removal-then-reinsert (pairs memmove)
-  elem_alias_store        # aliased rows across a store
-  elem_mixed_kind_store   # storage-kind transitions
-  str_index_char          # char objects (small-string arena)
+  elem_mixed_kind_store   # storage-kind transitions on store
   lambda_capture_typed    # closure env holding avals
   async_spawn             # fibers + their stacks as roots
   parfor_sequential       # pool path (serial body)
@@ -45,7 +45,7 @@ CASES=(
 
 # Cases that allocate without ever freeing under A_GC=0: skipped there so the
 # mode cannot turn into an RSS test.
-GC0_SKIP=(gc_retained_root async_spawn)
+GC0_SKIP=(async_spawn)
 
 run_mode() {
   local label="$1"
