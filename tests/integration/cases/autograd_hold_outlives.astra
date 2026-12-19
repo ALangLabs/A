@@ -1,0 +1,39 @@
+# The held values must outlive the caller's bindings: the graph is built inside
+# a function that returns only the loss id, so every array is unreachable once
+# build() returns. A hold that did not keep the element store reachable would
+# read reclaimed bytes here.
+#
+# y = sum(x*x*x) with x = [0.5, -1.5, 2.0], so dy/dx = 3x^2 = [0.75, 6.75, 12].
+import std:autograd
+from "std/autograd/tape.astra" import Tape
+from "std/math/ndarray.astra" import NDArray
+
+fn _micro(x: f64) -> i64:
+    return int(x * 1000000.0 + 0.5)
+
+fn _build(t: Tape) -> i64:
+    xa = NDArray([0.5, -1.5, 2.0], [3])
+    x = t.leaf(xa)
+    sq = t.multiply(x, x)
+    cu = t.multiply(sq, x)
+    return t.sum(cu, 0)
+
+entry main():
+    t = autograd.new_tape()
+    loss = _build(t)
+    t.backward(loss)
+    g = t.grad(0)
+    # closed form, computed without the tape: d(x^3)/dx = 3x^2
+    ref = []
+    for xv in [0.5, -1.5, 2.0]:
+        ref.append(3.0 * xv * xv)
+    ok = 1
+    for i in 0..3:
+        diff = g.data[i] - ref[i]
+        if diff < 0.0:
+            diff = 0.0 - diff
+        if diff > 0.000001:
+            ok = 0
+    print("grad " + str(_micro(g.data[0])) + " " + str(_micro(g.data[1])) + " " + str(_micro(g.data[2])))
+    print("matches_closed_form " + str(ok))
+    print("copies " + str(t.copies_taken()) + " holds " + str(t.holds_taken()))

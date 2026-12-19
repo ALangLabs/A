@@ -1,0 +1,54 @@
+# The common case must stay zero-cost: a training step over arrays that are
+# never sliced and never mutated takes holds, never copies. Same MLP as
+# autograd_train.astra, one step, with the save accounting printed.
+import std:autograd
+from "std/autograd/tape.astra" import Tape
+from "std/math/ndarray.astra" import NDArray
+
+D = 2
+H = 6
+C = 1
+B = 8
+
+fn _xs() -> [f64]:
+    out = []
+    for i in 0..(B * D):
+        out.append(0.5 * float(i % 5) - 1.0)
+    return out
+
+fn _ys() -> [f64]:
+    out = []
+    for i in 0..B:
+        xv = 0.5 * float((i * D) % 5) - 1.0
+        out.append(0.8 * xv * xv - 0.3)
+    return out
+
+fn _seg(xs: [f64], off: i64, n: i64, shape: [i64]) -> NDArray:
+    out = []
+    for i in 0..n:
+        out.append(xs[off + i])
+    return NDArray(out, shape)
+
+fn _micro(x: f64) -> i64:
+    return int(x * 1000000.0 + 0.5)
+
+entry main():
+    theta = []
+    for i in 0..(D * H + H + H * C + C):
+        theta.append(0.1 * float(i % 7) - 0.3)
+    t = autograd.new_tape()
+    xb = t.leaf(NDArray(_xs(), [B, D]))
+    yb = t.leaf(NDArray(_ys(), [B, C]))
+    w1 = t.leaf(_seg(theta, 0, D * H, [D, H]))
+    b1 = t.leaf(_seg(theta, D * H, H, [1, H]))
+    w2 = t.leaf(_seg(theta, D * H + H, H * C, [H, C]))
+    b2 = t.leaf(_seg(theta, D * H + H + H * C, C, [1, C]))
+    h = t.tanh(t.add(t.matmul(xb, w1), b1))
+    out = t.add(t.matmul(h, w2), b2)
+    d = t.subtract(out, yb)
+    loss = t.mean(t.mean(t.multiply(d, d), 1, true), 0, true)
+    t.backward(loss)
+    print("copies " + str(t.copies_taken()) + " holds " + str(t.holds_taken()))
+    print("nodes " + str(t.size()))
+    print("loss_micro " + str(_micro(t.value_scalar(loss))))
+    print("grad_w1 " + str(_micro(t.grad(w1).data[0])) + " " + str(_micro(t.grad(w1).data[11])))

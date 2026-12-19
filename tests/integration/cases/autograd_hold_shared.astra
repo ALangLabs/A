@@ -1,0 +1,23 @@
+# One array saved twice in one node (x*x holds x in two slots), and a reset
+# that releases every hold: residency must return to zero.
+import std:autograd
+from "std/autograd/tape.astra" import Tape
+from "std/math/ndarray.astra" import NDArray
+
+fn _micro(x: f64) -> i64:
+    return int(x * 1000000.0 + 0.5)
+
+entry main():
+    t = autograd.new_tape()
+    a = NDArray([1.0, 2.0], [2])
+    x = t.leaf(a)
+    sq = t.multiply(x, x)
+    loss = t.sum(sq, 0)
+    t.backward(loss)
+    g = t.grad(x)
+    print("grad " + str(_micro(g.data[0])) + " " + str(_micro(g.data[1])))
+    print("copies " + str(t.copies_taken()) + " holds " + str(t.holds_taken()))
+    held = t.saved_bytes()
+    t.reset()
+    print("held_bytes_positive " + str(t.copies_taken()) + " " + str(held > 0))
+    print("residency_after_reset " + str(t.saved_bytes()))
