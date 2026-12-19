@@ -22,6 +22,7 @@ add_library(a_type_checker STATIC
     sema_builtins_values.cpp
     sema_literals.cpp
     sema_pattern.cpp
+    sema_param_use.cpp
     sema_checks.cpp
 )
 target_link_libraries(a_type_checker PUBLIC a_name_resolution a_tooling)

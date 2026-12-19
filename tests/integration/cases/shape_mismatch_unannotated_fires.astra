@@ -1,0 +1,14 @@
+# The papercut from examples/llm: `_scale(xs, k)` has no annotation, its body
+# does `xs[i] * k`, so the element must be a value. The first call pins the
+# parameter at 1-D; the second passes a 2-D list, which used to fall through and
+# die at runtime inside the callee with "internal: not a number".
+fn _scale(xs, k):
+    out = []
+    for i in range(len(xs)):
+        out.append(xs[i] * k)
+    return out
+
+flat = [1.0, 2.0]
+print(_scale(flat, 2.0))
+grid = [[1.0, 2.0], [3.0, 4.0]]
+print(_scale(grid, 2.0))

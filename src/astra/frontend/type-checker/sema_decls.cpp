@@ -1,6 +1,8 @@
 #include "type-checker/sema_internal.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 
 namespace a {
 // ------------------------------------------------------------ declarations
@@ -191,6 +193,7 @@ void Sema::registerFunctionSignature(FnDecl& decl) {
   }
   makeSignatureTypes(decl, nullptr, sig);
   genericParams_ = std::move(saved);
+  recordParamBodyUse(decl, sig.paramTypes);
   signatures_[&decl] = std::move(sig);
 }
 
@@ -266,6 +269,7 @@ void Sema::registerMethodSignatures(StructDecl& decl) {
     }
     makeSignatureTypes(method, selfType, sig);
     genericParams_ = std::move(savedGeneric);
+    recordParamBodyUse(method, sig.paramTypes);
     signatures_[&method] = sig;
     sym.methods[method.name] = std::move(sig);
   }

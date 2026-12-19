@@ -181,16 +181,25 @@ TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
       // Dynamically typed parameter: refine its inferred type from the value but
       // do not turn the shared signature variable into a hard constraint.
       //
-      // Rank is NOT checked here. The shared variable keeps whatever an
-      // earlier call site pinned, and a polymorphic helper legitimately uses
-      // one parameter at several depths — `assert_eq(a, b)` compares a
-      // `[[i64]]` against a `[i64]` in std.iter's own selftest, `chain([])`
-      // passes an empty list to a parameter first seen as `[[i64]]`. Whether
-      // a new depth is wrong depends on the *body* (a `+` on the element
-      // demands a number; `==` does not), and the body's index depth is not
-      // recorded on the parameter type. So a mismatch here stays what it was:
-      // a refinement that does not apply, decided at runtime.
-      unify(inferExpr(*call.args[i].value), effective.paramTypes[i]);
+      // The depth is checked only against what the callee's *body* demands
+      // (recorded by sema_param_use.cpp), never against what an earlier call
+      // site pinned: polymorphic helpers legitimately use one parameter at
+      // several depths, and `assert_eq(a, b)` comparing `[[i64]]` with
+      // `[i64]` must stay legal. A body that only compares, only passes the
+      // value on, or never touches it records 0 and is never checked here.
+      TypePtr actual = inferExpr(*call.args[i].value);
+      const int bodyDepth = bodyElementDepth(sig.decl, i);
+      if (std::getenv("A_DEBUG_PARAM_USE"))
+        std::fprintf(stderr, "param-call %s arg%zu bodyDepth=%d pinnedRank=%d argRank=%d\n",
+                     effective.name.c_str(), i + 1, bodyDepth,
+                     listRank(effective.paramTypes[i]), listRank(actual));
+      if (bodyDepth > 0 && listRank(effective.paramTypes[i]) == bodyDepth &&
+          reportShapeMismatch(actual, effective.paramTypes[i], call.args[i].value->span,
+                              "in argument " + std::to_string(i + 1) + " to '" +
+                                  effective.name + "'")) {
+        continue;
+      }
+      unify(actual, effective.paramTypes[i]);
       continue;
     }
     checkArgAgainst(*call.args[i].value, effective.paramTypes[i],

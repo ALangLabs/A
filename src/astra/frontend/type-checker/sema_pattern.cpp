@@ -587,6 +587,19 @@ void Sema::checkCompoundOp(TypePtr targetType) {
       const int actualRank = listRank(actualResolved);
       const int expectedRank = listRank(expectedResolved);
       if (actualRank == 0 || expectedRank == 0 || actualRank == expectedRank) return false;
+      // A dynamic leaf on either side means the shape is not knowable here:
+      // `[]`/`[any]` fit any nesting, and the runtime decides.
+      auto leafDynamic = [this](const TypePtr& t) {
+        TypePtr current = resolveType(t);
+        while (current && current->kind == TypeKind::Array) current = resolveType(current->elem);
+        if (!current) return true;
+        switch (current->kind) {
+          case TypeKind::Any: case TypeKind::Union: case TypeKind::Error: return true;
+          case TypeKind::Var: return current->constraint == Constraint::None;
+          default: return false;
+        }
+      };
+      if (leafDynamic(actualResolved) || leafDynamic(expectedResolved)) return false;
       std::string what = context;
       if (what.rfind("in ", 0) == 0) what = what.substr(3);
       if (!what.empty()) what[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(what[0])));
