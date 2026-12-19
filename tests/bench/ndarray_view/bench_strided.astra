@@ -1,0 +1,58 @@
+import std:math
+
+ROWS = 8192
+COLS = 4096
+NCOL = 512
+
+w = math.zeros([ROWS, COLS]).astype("f32")
+
+# a) column views: x[:, k] shares the buffer
+t0 = now()
+acc = 0.0
+k = 0
+while k < NCOL:
+    c = w[:, k]
+    acc = acc + c.data[0] + float(len(c.data))
+    k = k + 1
+t1 = now()
+
+# b) the same selection forced to copy (a 2-D slice whose inner axis is not
+#    full), i.e. what the pre-view code did for every x[:, k]
+t2 = now()
+acc2 = 0.0
+k = 0
+while k < NCOL:
+    c = w[0..ROWS, k..k+1]
+    acc2 = acc2 + c.data[0] + float(len(c.data))
+    k = k + 1
+t3 = now()
+
+print("col_views_ms=" + str(t1 - t0))
+print("col_copies_ms=" + str(t3 - t2))
+
+# c) attention-shaped: q,k [4096,64] f32 -> scores = q @ k^T, then softmax @ v
+q = math.zeros([4096, 64]).astype("f32")
+kt = math.zeros([4096, 64]).astype("f32")
+vv = math.zeros([4096, 64]).astype("f32")
+t4 = now()
+s = math.matmul_t(q, kt)
+t5 = now()
+p = math.softmax(s)
+t6 = now()
+o = math.matmul(p, vv)
+t7 = now()
+print("qkT_ms=" + str(t5 - t4) + " shape=" + str(s.shape))
+print("softmax_ms=" + str(t6 - t5))
+print("sv_ms=" + str(t7 - t6) + " out=" + str(o.shape))
+
+# d) S4 regression: 8 contiguous head slices of the same tensor
+t8 = now()
+tot = 0
+h = 0
+while h < 8:
+    head = w[h * 1024..(h + 1) * 1024, :]
+    tot = tot + len(head.data)
+    h = h + 1
+t9 = now()
+print("contig8_ms=" + str(t9 - t8) + " elems=" + str(tot))
+print("acc=" + str(acc > 0.0) + str(acc2 > 0.0))

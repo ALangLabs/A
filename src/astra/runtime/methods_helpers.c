@@ -267,6 +267,7 @@ aval make_keys_values_items(aval v, int mode) {
     ADict *d = (ADict *)obj_of(v);
     AArr *out = (AArr *)xmalloc(sizeof(AArr));
     out->store = NULL;   /* not sharing a CoW store */
+    out->stride = 1;
     out->h.type = T_LIST;
     out->h.len = 0;
     out->h.cap = d->h.len;
@@ -435,6 +436,7 @@ static int set_op_out_has(AArr *out, aval v) {
 static AArr *set_out_new(uint64_t cap_elems) {
     AArr *out = (AArr *)xmalloc(sizeof(AArr));
     out->store = NULL;   /* not sharing a CoW store */
+    out->stride = 1;
     out->h.type = T_SET;
     out->h.len = 0;
     out->h.cap = cap_elems;

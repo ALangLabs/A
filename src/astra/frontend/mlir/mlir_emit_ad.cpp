@@ -2243,6 +2243,21 @@ class MlirDialectEmitter {
     // unpacked: items @16 -> aval elem
     fn_ << "^" << lunp << "(" << iup << ": i64):\n";
     {
+      /* A strided view addresses element i as items[i*stride]; the raw load
+         here is only valid for stride 1, so bail to a_getitem (which reads
+         through the stride) whenever ARR_F_STRIDED is set. */
+      std::string fl4 = objField(op, 32);
+      std::string fv4 = ld(fl4, "i32");
+      std::string fs = nv(), fsz = nv(), fst = nv(), lst = nl();
+      fn_ << "  " << fs << " = llvm.mlir.constant(128 : i32) : i32\n";
+      fn_ << "  " << fsz << " = llvm.mlir.zero : i32\n";
+      std::string band = nv();
+      fn_ << "  " << band << " = llvm.and " << fv4 << ", " << fs << " : i32\n";
+      fn_ << "  " << fst << " = llvm.icmp \"ne\" " << band << ", " << fsz
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fst << ", ^" << lslow << ", ^" << lst
+          << "\n";
+      fn_ << "^" << lst << ":\n";
       std::string ip = objField(op, 16);
       std::string ipv = ld(ip, "!llvm.ptr");
       std::string ep = elemPtr(ipv, iup);
@@ -2421,7 +2436,7 @@ class MlirDialectEmitter {
       std::string f4b = nv(), fzb = nv();
       // ARR_F_F64 or ARR_F_F32: items[] is not an aval slot for this value
       // (a_setitem decides whether to truncate or to widen the storage).
-      fn_ << "  " << f4b << " = llvm.mlir.constant(36 : i32) : i32\n";
+      fn_ << "  " << f4b << " = llvm.mlir.constant(228 : i32) : i32\n";
       fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
       std::string ff = nv(), ffb = nv();
       fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
@@ -2609,6 +2624,21 @@ class MlirDialectEmitter {
     // unpacked: items @16 -> aval elem
     fn_ << "^" << lunp << "(" << iup << ": i64):\n";
     {
+      /* A strided view addresses element i as items[i*stride]; the raw load
+         here is only valid for stride 1, so bail to a_getitem (which reads
+         through the stride) whenever ARR_F_STRIDED is set. */
+      std::string fl4 = objField(op, 32);
+      std::string fv4 = ld(fl4, "i32");
+      std::string fs = nv(), fsz = nv(), fst = nv(), lst = nl();
+      fn_ << "  " << fs << " = llvm.mlir.constant(128 : i32) : i32\n";
+      fn_ << "  " << fsz << " = llvm.mlir.zero : i32\n";
+      std::string band = nv();
+      fn_ << "  " << band << " = llvm.and " << fv4 << ", " << fs << " : i32\n";
+      fn_ << "  " << fst << " = llvm.icmp \"ne\" " << band << ", " << fsz
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << fst << ", ^" << lslow << ", ^" << lst
+          << "\n";
+      fn_ << "^" << lst << ":\n";
       std::string ip = objField(op, 16);
       std::string ipv = ld(ip, "!llvm.ptr");
       std::string ep = elemPtr(ipv, iup);
@@ -2822,7 +2852,7 @@ class MlirDialectEmitter {
     // or f32 (32) array keeps its values in iitems/bits, so items[] is not
     // readable here.
     std::string fm = nv(), fz = nv(), fhit = nv(), fhb = nv();
-    fn_ << "  " << fm << " = llvm.mlir.constant(53 : i32) : i32\n";
+    fn_ << "  " << fm << " = llvm.mlir.constant(181 : i32) : i32\n";
     fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
     fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
     fn_ << "  " << fhb << " = llvm.icmp \"eq\" " << fhit << ", " << fz << " : i32\n";
@@ -3066,15 +3096,18 @@ class MlirDialectEmitter {
       std::string val = boxToAval(vt);
       std::string vptr = isPtrAval(val);
       std::string lstor = nl(), lchk = nl();
-      if (vt.kind == "f64") {
-        fn_ << "  llvm.br ^" << lchk << "\n";
-      } else {
+      {
+        /* An f64-typed value may store into an all-double list directly only
+           while that list owns a contiguous aval buffer. A store-backed or
+           strided list (a CoW view) must go through a_setitem, which detaches
+           first; writing items[] there would mutate the array the view was
+           sliced from. */
         // reload flags (same address as before the branch)
         std::string fl2 = objField(op, 32);
         std::string fv2 = ld(fl2, "i32");
         std::string f4b = nv(), fzb = nv();
         // ARR_F_F64 or ARR_F_F32 storage: a_setitem owns both.
-        fn_ << "  " << f4b << " = llvm.mlir.constant(36 : i32) : i32\n";
+        fn_ << "  " << f4b << " = llvm.mlir.constant(228 : i32) : i32\n";
         fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
         std::string ff = nv(), ffb = nv();
         fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";

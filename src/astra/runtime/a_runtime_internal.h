@@ -160,6 +160,12 @@ typedef struct AObj {
                             Storage kinds PACKED/BOOLB/F32 are mutually
                             exclusive and all live in iitems. */
 
+#define ARR_F_STRIDED 128u /* element buffer is shared and read with a stride
+                            != 1 (a strided view). Raw-pointer consumers and
+                            the emitter's direct element load/store fast paths
+                            must not touch it: they would read or write the
+                            wrong element. Any write detaches (arr_cow), which
+                            clears this flag along with the store. */
 #define ARR_F_STORE 64u /* element buffer is owned by a shared AStore (see
                            AStore below). `store` is non-NULL; the array must
                            never realloc or free the buffer itself. Every
@@ -247,7 +253,13 @@ enum {
 };
 
 typedef struct { AObj h; aval *items; int64_t *iitems; uint32_t flags;
-                 AStore *store; } AArr;
+                 AStore *store;
+                 /* Elements between consecutive logical elements. 1 for an
+                    ordinary array and for a contiguous view; >1 for a strided
+                    view (x[:, k], x[a..b:s]), where logical element i lives at
+                    buffer index i*stride. Every raw-pointer consumer must see
+                    stride 1 or copy - see a_arr_f64_ptr/a_arr_f32_ptr. */
+                 int64_t stride; } AArr;
 typedef struct { aval k, v; } APair;
 /* pairs keeps insertion order; slots is an open-addressed index (power-of-two
    scap, 0 = empty) mapping hash -> pair index for O(1) dict_find. Each slot
@@ -450,6 +462,9 @@ int arr_cow(AArr *a);
    `len` elements (core_arr.c). `parent` must be a T_LIST/T_TUPLE; the caller
    owns no copy. Mutating either header detaches it (arr_cow). */
 aval a_arr_view_of(aval parent, uint64_t off, uint64_t len);
+/* Same, with an element stride: logical element i of the view is buffer
+   element off + i*stride. Used for x[:, k] and stepped axis-0 slices. */
+aval a_arr_view_strided(aval parent, uint64_t off, uint64_t len, int64_t stride);
 static inline int arr_shared(const AArr *a) {
     return a->store && a->store->rc > 1;
 }
@@ -720,10 +735,11 @@ static inline double a_num_aval(aval v, const char *msg) {
 
 static inline double a_arr_num(const AArr *a, uint64_t i,
                                const char *msg) {
-    if (arr_packed(a)) return (double)a->iitems[i];
-    if (arr_f32(a)) return (double)arr_f32_items(a)[i];  /* promote */
+    size_t k = (size_t)i * (size_t)a->stride;
+    if (arr_packed(a)) return (double)a->iitems[k];
+    if (arr_f32(a)) return (double)arr_f32_items(a)[k];  /* promote */
     if (arr_boolb(a)) panicf("%s", msg);   /* bools are not numeric */
-    return a_num_aval(a->items[i], msg);
+    return a_num_aval(a->items[k], msg);
 }
 
 /* Strict T_LIST check (unlike arr_of, tuples/sets are rejected).
@@ -737,7 +753,9 @@ static inline AArr *a_list_arr(aval v, const char *what) {
 /* Verified all-double aval storage -> raw double view (caches
    ARR_F_F64 on the array; mutating writes clear the flag). */
 static inline const double *a_arr_f64_ptr(AArr *a) {
-    if (arr_packed(a) || !a->items) return NULL;
+    /* A strided view has no contiguous double view: callers fall back to
+       a_arr_to_f64, which reads element by element through the stride. */
+    if (arr_packed(a) || !a->items || a->stride != 1) return NULL;
     if (!(a->flags & ARR_F_F64)) {
         for (uint64_t i = 0; i < a->h.len; i++)
             if (!a_is_double(a->items[i])) return NULL;
@@ -774,13 +792,15 @@ static inline const double *a_arr_as_f64(const AArr *a, uint64_t need,
 /* Raw float32 element view of an ARR_F_F32 list for the dense kernels,
    NULL for every other storage kind. */
 static inline const float *a_arr_f32_ptr(AArr *a) {
-    return arr_f32(a) ? arr_f32_items(a) : NULL;
+    if (!arr_f32(a) || a->stride != 1) return NULL;   /* strided: copy */
+    return arr_f32_items(a);
 }
 
 /* New T_LIST (ARR_F_F32-marked) from a float buffer. */
 static inline aval a_f32_list(uint64_t n, const float *src) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
@@ -796,6 +816,7 @@ static inline aval a_f32_list(uint64_t n, const float *src) {
 static inline aval a_f64_list(uint64_t n, const double *src) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;

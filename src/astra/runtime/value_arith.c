@@ -203,6 +203,7 @@ static aval concat_arr(aval l, aval r) {
     int is_tuple = a->h.type == T_TUPLE;
     AArr *out = (AArr *)xmalloc(sizeof(AArr));
     out->store = NULL;   /* not sharing a CoW store */
+    out->stride = 1;
     out->h.type = is_tuple ? T_TUPLE : T_LIST;
     out->h.len = 0;
     out->h.cap = (uint64_t)a->h.len + b->h.len;
@@ -246,6 +247,7 @@ static aval repeat_arr(aval listv, int64_t n) {
     uint64_t len = (uint64_t)a->h.len;
     AArr *out = (AArr *)xmalloc(sizeof(AArr));
     out->store = NULL;   /* not sharing a CoW store */
+    out->stride = 1;
     out->h.type = is_tuple ? T_TUPLE : T_LIST;
     out->iitems = NULL;
     out->flags = 0;

@@ -289,20 +289,54 @@ static aval nd_getitem(aval obj, aval spec) {
        never observe that the two arrays shared a buffer. */
     int contiguous = total > 0 && darr->h.type == T_LIST;
     int seen_axis = 0;
-    for (int64_t a = 0; a < ndim && contiguous; ++a) {
+    int nkept = 0;
+    int64_t kept_axis = -1;
+    int64_t first_kept = ndim;
+    for (int64_t a = 0; a < ndim; ++a) {
         if (kind[a] != 1) continue;
+        ++nkept;
+        kept_axis = a;
+        if (first_kept == ndim) first_kept = a;
+        if (!contiguous) continue;
         if (rstep[a] != 1) {
-            contiguous = 0;      /* stepped selection: keep copying */
-            break;
+            contiguous = 0;      /* stepped selection: not one block */
+            continue;
         }
         if (seen_axis && (rstart[a] != 0 || rcount[a] != dims[a]))
             contiguous = 0;      /* inner axes not full: not one block */
         ++seen_axis;
     }
+    /* One block also needs the kept axes to be a *suffix* of the axis list
+       and their strides to chain through the full inner extents. Without
+       this, `x[:, 0]` (axis 0 kept, axis 1 fixed) looked like one block
+       because only kept axes were examined, and the view it built read the
+       parent's first `total` elements at stride 1: [1.0, 2.0] instead of
+       [1.0, 4.0]. An axis gap between kept axes (`x[:, 0, :]`) breaks the
+       chain the same way. */
+    if (contiguous && first_kept != ndim - nkept) contiguous = 0;
+    if (contiguous) {
+        int64_t exp = 1;
+        for (int64_t a = ndim - 1; a >= first_kept; --a) {
+            if (rstep[a] != 1 || stride[a] != exp) { contiguous = 0; break; }
+            if (a != first_kept && (rstart[a] != 0 || rcount[a] != dims[a])) {
+                contiguous = 0; break;
+            }
+            exp *= dims[a];
+        }
+    }
 
     aval outData;
     if (contiguous) {
         outData = a_arr_view_of(data, (uint64_t)base, (uint64_t)total);
+    } else if (nkept == 1 && total > 0 && darr->h.type == T_LIST &&
+               rstep[kept_axis] > 0) {
+        /* One varying axis and everything else fixed: the selection is an
+           arithmetic progression through the buffer, so it is a strided view
+           - x[:, k] and x[a..b:s] stop copying. A negative step (x[::-1])
+           still copies: the view stride is positive by construction. */
+        int64_t st = rstep[kept_axis] * stride[kept_axis];
+        outData = a_arr_view_strided(data, (uint64_t)base,
+                                     (uint64_t)rcount[kept_axis], st);
     } else {
         AVec outv = { NULL, 0, 0 };
         int64_t *coord = (int64_t *)xmalloc((size_t)(outndim ? outndim : 1) *

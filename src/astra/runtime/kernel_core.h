@@ -56,9 +56,19 @@ void a_kcore_softmax(double *out, const double *x, uint64_t len);
 void a_kcore_matmul_f32(float *out, const float *a, const float *b,
                         int64_t m, int64_t k, int64_t cols);
 
+/* out = a @ b^T with a [m][k] and b [cols][k] row-major: the layout a
+ * transposed right operand already has, so Q@K^T never materializes the
+ * transpose. Same per-output ascending-t accumulation as a_kcore_matmul. */
+void a_kcore_matmul_nt(double *out, const double *a, const double *b,
+                       int64_t m, int64_t k, int64_t cols);
+
 /* Max and total stay in double so a single-precision accumulator cannot
  * degrade the probabilities; only the loads, the fill and the result are
  * binary32. */
 void a_kcore_softmax_f32(float *out, const float *x, uint64_t len);
+
+/* Binary32 twin of a_kcore_matmul_nt. */
+void a_kcore_matmul_nt_f32(float *out, const float *a, const float *b,
+                           int64_t m, int64_t k, int64_t cols);
 
 #endif /* ASTRA_KERNEL_CORE_H */
