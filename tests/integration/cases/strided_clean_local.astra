@@ -1,0 +1,32 @@
+# The emitter's clean-local licence (cleanElemNames_/cleanLocalElem_) is
+# syntactic: it admits a local bound from a field read (`e = v.data`) because
+# it looks at the binder's Sema type, not at where the storage came from. This
+# case pins the shapes that would take a contiguous typed load if the emitted
+# loads were unguarded - a strided source must still be read through its
+# stride, so the licence is harmless while every contiguity-assuming load
+# carries an ARR_F_STRIDED flag test.
+import std:math
+
+wide = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+col = wide[:, 0]
+e = col.data
+
+# a read in a loop with a variable index: the clean-local map/typed shape
+i = 0
+sum = 0.0
+while i < len(e):
+    sum = sum + e[i]
+    i = i + 1
+print("loop_sum=" + str(sum))
+
+# a second clean local from another strided field read
+col2 = wide[:, 2]
+e2 = col2.data
+print("e2_1=" + str(e2[1]))
+print("e2_0=" + str(e2[0]))
+
+# the same value through an `any` parameter, which bypasses static proofs
+fn second_of(xs: any) -> f64:
+    return float(xs[1])
+
+print("any_read=" + str(second_of(e)))

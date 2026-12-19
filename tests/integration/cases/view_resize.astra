@@ -1,4 +1,9 @@
+# In-place mutation through a plain-list slice detaches it, like every other
+# write: the slice grows on its own buffer and the root keeps its length and
+# values. (Before the slice CoW change this panicked with "Cannot 'append' a
+# view.")
 xs = [1, 2, 3]
 view = xs[0..2]
 view.append(4)
 print(view)
+print(xs)
