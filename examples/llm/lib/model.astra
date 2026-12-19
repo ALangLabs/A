@@ -121,15 +121,16 @@ fn _add_rows(a, b):
         i = i + 1
     return out
 
-# Causal multi-head self attention over a whole prefix.
-#   x: [n][D_MODEL] already normalised
-#   returns [n][D_MODEL]
+# Causal multi-head self attention, split so that the whole-prefix pass and the
+# single-token step share every inner loop. Two identically-shaped copies of
+# this arithmetic would drift, and the cache is only trustworthy while the two
+# paths agree bit for bit.
 #
 # Heads are addressed by offset into the same row instead of being sliced out
 # into their own lists: a slice per (query, key, head) triple is thousands of
 # short-lived lists per layer, and this runtime's allocator never reuses a
 # released block, so the slices show up as RSS rather than as garbage.
-fn attention(l, x, n):
+fn _project(l, x: [[float]], n: i64) -> ([[float]], [[float]], [[float]]):
     q = []
     k = []
     v = []
@@ -137,38 +138,112 @@ fn attention(l, x, n):
         q.append(nn.linear(l.wq, x[i], l.bq))
         k.append(nn.linear(l.wk, x[i], l.bk))
         v.append(nn.linear(l.wv, x[i], l.bv))
-    out = []
+    return (q, k, v)
+
+# One query row over keys/values 0 .. upto-1, i.e. the causal mask is the
+# caller's `upto`. Returns the concatenated head row, before `wo`.
+fn _attend_row(qi: [float], ks: [[float]], vs: [[float]], upto: i64) -> [float]:
+    row = []
     scale = 1.0 / sqrt(D_HEAD + 0.0)
+    for h in range(N_HEADS):
+        off = h * D_HEAD
+        scores = []
+        for j in range(upto):
+            acc = 0.0
+            kj = ks[j]
+            base = off
+            while base < off + D_HEAD:
+                acc = acc + qi[base] * kj[base]
+                base = base + 1
+            scores.append(acc * scale)
+        weights = nn.softmax(scores)
+        for d in range(D_HEAD):
+            row.append(0.0)
+        slot = off
+        while slot < off + D_HEAD:
+            acc = 0.0
+            for j in range(upto):
+                acc = acc + weights[j] * vs[j][slot]
+            row[slot] = acc
+            slot = slot + 1
+    return row
+
+# Causal multi-head self attention over a whole prefix.
+#   x: [n][D_MODEL] already normalised
+#   returns [n][D_MODEL]
+fn attention(l, x: [[float]], n: i64) -> [[float]]:
+    q, k, v = _project(l, x, n)
+    out = []
     for i in range(n):
-        row = []
-        for h in range(N_HEADS):
-            off = h * D_HEAD
-            scores = []
-            for j in range(i + 1):
-                acc = 0.0
-                kj = k[j]
-                qi = q[i]
-                base = off
-                while base < off + D_HEAD:
-                    acc = acc + qi[base] * kj[base]
-                    base = base + 1
-                scores.append(acc * scale)
-            weights = nn.softmax(scores)
-            for d in range(D_HEAD):
-                row.append(0.0)
-            slot = off
-            while slot < off + D_HEAD:
-                acc = 0.0
-                for j in range(i + 1):
-                    acc = acc + weights[j] * v[j][slot]
-                row[slot] = acc
-                slot = slot + 1
-        out.append(nn.linear(l.wo, row, l.bo))
+        out.append(nn.linear(l.wo, _attend_row(q[i], k, v, i + 1), l.bo))
     return out
 
-# Logits of the *last* position of `ids` (all a greedy decoder needs). The
-# optional `times` dict collects per-stage wall-clock milliseconds.
-fn forward(w, ids, times):
+# ------------------------------------------------------------------ kv cache
+#
+# Decoding one token at a time recomputes the whole prefix through both layers
+# for every token. The cache keeps each layer's projected keys and values, so a
+# step projects only the new position and attends over the stored rows.
+#
+# cache[l] is [keys, values], each a list of D_MODEL rows in position order.
+# Nothing is invalidated: a cache belongs to one decode of one sequence, and
+# `forward` always returns a fresh one (see `new_cache`).
+
+fn new_cache():
+    c = []
+    for l in range(N_LAYERS):
+        c.append([[], []])
+    return c
+
+# Logits for the single position `pos` (0-based), given a cache filled up to
+# `pos`. Appends to the cache.
+fn step(w, id: i64, pos: i64, cache, times) -> [float]:
+    if pos >= SEQ:
+        panic("position " + str(pos) + " exceeds the model's " + str(SEQ) + " positions")
+    t0 = time.now()
+    h = _add(w.tok_emb[id], w.pos_emb[pos])
+    if times != None:
+        times["embed"] = time.now() - t0
+
+    for li in range(N_LAYERS):
+        l = w.layers[li]
+        t0 = time.now()
+        x = nn.layer_norm(h, EPS, l.ln1_g, l.ln1_b)
+        q, k, v = _project(l, [x], 1)
+        ks = cache[li][0]
+        vs = cache[li][1]
+        if len(ks) != pos:
+            panic("cache holds " + str(len(ks)) + " positions, expected " + str(pos))
+        ks.append(k[0])
+        vs.append(v[0])
+        h = _add(h, nn.linear(l.wo, _attend_row(q[0], ks, vs, pos + 1), l.bo))
+        if times != None:
+            times["attn" + str(li)] = time.now() - t0
+
+        t0 = time.now()
+        x = nn.layer_norm(h, EPS, l.ln2_g, l.ln2_b)
+        h = _add(h, nn.linear(l.w2, nn.gelu(nn.linear(l.w1, x, l.b1)), l.b2))
+        if times != None:
+            times["mlp" + str(li)] = time.now() - t0
+
+    t0 = time.now()
+    logits = _head(w, h)
+    if times != None:
+        times["head"] = time.now() - t0
+    return logits
+
+# Logits over the vocabulary for one hidden row (final layer norm + the
+# tied output head).
+fn _head(w, hrow: [float]) -> [float]:
+    last = nn.layer_norm(hrow, EPS, w.lnf_g, w.lnf_b)
+    logits = []
+    for row in w.tok_emb:
+        logits.append(_dot(last, row))
+    return logits
+
+# Logits of the *last* position of `ids` (all a greedy decoder needs), plus the
+# cache that lets a decoder continue from that position. The optional `times`
+# dict collects per-stage wall-clock milliseconds.
+fn forward(w, ids: [i64], times) -> ([float], [[[[float]]]]):
     n = len(ids)
     if n > SEQ:
         panic("sequence of " + str(n) + " exceeds the model's " + str(SEQ) + " positions")
@@ -180,13 +255,19 @@ fn forward(w, ids, times):
     if times != None:
         times["embed"] = time.now() - t0
 
+    cache = new_cache()
     for li in range(N_LAYERS):
         l = w.layers[li]
         t0 = time.now()
         x = []
         for row in h:
             x.append(nn.layer_norm(row, EPS, l.ln1_g, l.ln1_b))
-        att = attention(l, x, n)
+        q, k, v = _project(l, x, n)
+        cache[li][0] = k
+        cache[li][1] = v
+        att = []
+        for i in range(n):
+            att.append(nn.linear(l.wo, _attend_row(q[i], k, v, i + 1), l.bo))
         h = _add_rows(h, att)
         if times != None:
             times["attn" + str(li)] = time.now() - t0
@@ -202,10 +283,7 @@ fn forward(w, ids, times):
             times["mlp" + str(li)] = time.now() - t0
 
     t0 = time.now()
-    last = nn.layer_norm(h[n - 1], EPS, w.lnf_g, w.lnf_b)
-    logits = []
-    for row in w.tok_emb:
-        logits.append(_dot(last, row))
+    logits = _head(w, h[n - 1])
     if times != None:
         times["head"] = time.now() - t0
-    return logits
+    return (logits, cache)

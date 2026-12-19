@@ -7,10 +7,11 @@
 #   1. tokenize the prompt with the checkpoint's own BPE merges
 #   2. one forward pass -> last-position logits, compared with
 #      reference_logits.npy (max |diff| must be < 1e-4)
-#   3. greedy continuation compared token-for-token with reference.txt
-#   4. throughput, per-stage timings and peak RSS
+#   3. greedy continuation compared token-for-token with reference.txt, decoded
+#      from a KV cache and cross-checked against a full-prefix recompute
+#   4. throughput, per-stage timings and per-step cost at three prefix lengths
 from "lib/bpe.astra" import load_bpe
-from "lib/model.astra" import load_weights, forward, D_MODEL, N_HEADS, D_FF, N_LAYERS, SEQ
+from "lib/model.astra" import load_weights, forward, step, D_MODEL, N_HEADS, D_FF, N_LAYERS, SEQ
 import std:math.io
 import std:time
 import std:os
@@ -44,6 +45,35 @@ fn _argmax(xs):
         i = i + 1
     return best
 
+# Average milliseconds per generated token starting from a prefix of
+# `n_prompt` tokens. The prefix is prefilled once, then every step projects only
+# its own position and attends over the cache.
+fn _per_step(w, ids, n_prompt, n_steps) -> float:
+    seq = []
+    i = 0
+    while i < n_prompt:
+        seq.append(ids[i])
+        i = i + 1
+    (logits, cache) = forward(w, seq, None)
+    t0 = time.now()
+    steps = 0
+    while steps < n_steps:
+        nxt = _argmax(logits)
+        seq.append(nxt)
+        logits = step(w, nxt, len(seq) - 1, cache, None)
+        steps = steps + 1
+    return (time.now() - t0) / n_steps
+
+fn _worst_diff(a, b) -> float:
+    worst = 0.0
+    i = 0
+    while i < len(a):
+        d = abs(a[i] - b[i])
+        if d > worst:
+            worst = d
+        i = i + 1
+    return worst
+
 entry main():
     print("tiny decoder — " + str(N_LAYERS) + " layers, d_model " + str(D_MODEL)
           + ", " + str(N_HEADS) + " heads, ff " + str(D_FF) + ", seq " + str(SEQ))
@@ -64,7 +94,7 @@ entry main():
     # 2. forward + numerical agreement with NumPy
     times = {}
     t0 = time.now()
-    logits = forward(w, ids, times)
+    (logits, cache) = forward(w, ids, times)
     t_fwd = time.now() - t0
     ref = io.load(REF_LOGITS).data
     worst = 0.0
@@ -77,16 +107,19 @@ entry main():
     print("logits         " + str(len(logits)) + "  max|A - numpy| = " + str(worst))
     print("agrees within " + str(TOLERANCE) + ": " + str(worst < TOLERANCE))
 
-    # 3. greedy continuation
+    # 3. greedy continuation from the KV cache: the prompt is prefilled once,
+    # then each token projects only its own position and attends over the
+    # stored keys and values.
     seq = []
     for id in ids:
         seq.append(id)
     t0 = time.now()
     steps = 0
     while steps < N_GREEDY:
-        nxt = _argmax(forward(w, seq, None))
+        nxt = _argmax(logits)
         seq.append(nxt)
         steps = steps + 1
+        logits = step(w, nxt, len(seq) - 1, cache, None)
     t_gen = time.now() - t0
     got = []
     i = len(ids)
@@ -96,6 +129,13 @@ entry main():
     ref_greedy = _ref_line("greedy")
     print("greedy         " + str(got))
     print("matches reference greedy ids: " + str(got == ref_greedy))
+
+    # The cache is only worth anything if it is the same arithmetic: the last
+    # steered token's logits must equal the whole-prefix pass bit for bit.
+    warm, _unused = forward(w, seq, None)
+    cache_diff = _worst_diff(logits, warm)
+    print("cache vs recompute max|diff| = " + str(cache_diff)
+          + "  identical: " + str(cache_diff == 0.0))
     print("continuation:  " + repr(tok.decode(got)))
 
     # 4. cost
@@ -107,3 +147,9 @@ entry main():
     print("generate       " + str(t_gen) + " ms for " + str(N_GREEDY)
           + " tokens (" + str(t_per_step) + " ms/token, "
           + str(1000.0 / t_per_step) + " tokens/s)")
+    print("")
+    print("per-step ms by prefix length (cached decode, " + str(N_GREEDY) + " steps each):")
+    for n_prompt in [1, 8, 20]:
+        per = _per_step(w, ids, n_prompt, N_GREEDY)
+        print("  prefix " + str(n_prompt) + "  " + str(per) + " ms/token  "
+              + str(1000.0 / per) + " tokens/s")

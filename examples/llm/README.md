@@ -5,7 +5,9 @@ embedding lookup, layernorm, causal multi-head attention, GELU MLP, tied
 output head and greedy sampling. It loads its parameters from a real `.npz`
 checkpoint (`f32`, the format small models ship) and **checks its own
 arithmetic**: the logits must match a NumPy reference computed from the same
-weights, and the greedy continuation must match token for token.
+weights, and the greedy continuation must match token for token. Decoding runs
+from a KV cache, and the cached logits are checked bit for bit against a
+whole-prefix recompute.
 
 It is a numerical-fidelity test with a model in it, not a demo of intelligence
 — the weights are random, so the text is nonsense by construction.
@@ -21,12 +23,17 @@ logits         384  max|A - numpy| = 6.661338147750939e-16
 agrees within 0.0001: true
 greedy         [79, 305, 82, 86, 56, 82, 374, 82]
 matches reference greedy ids: true
+cache vs recompute max|diff| = 0.0  identical: true
 continuation:  "O appRV8R kR"
-
-forward pass   25 ms for 20 tokens
-  stages ms    {"embed": 0, "attn0": 7, "mlp0": 5, "attn1": 7, "mlp1": 5, "head": 1}
+forward pass   27 ms for 20 tokens
+  stages ms    {"embed": 0, "attn0": 7, "mlp0": 6, "attn1": 7, "mlp1": 6, "head": 1}
 tokenize       1 ms
-generate       240 ms for 8 tokens (30.0 ms/token, 33.3 tokens/s)
+generate       19 ms for 8 tokens (2.375 ms/token, 421.05263157894734 tokens/s)
+
+per-step ms by prefix length (cached decode, 8 steps each):
+  prefix 1  2.5 ms/token  400.0 tokens/s
+  prefix 8  2.625 ms/token  380.95238095238096 tokens/s
+  prefix 20  2.375 ms/token  421.05263157894734 tokens/s
 ```
 
 Those numbers are from the compiled binary (`./build/a build examples/llm/main.astra -o /tmp/llm`),
@@ -51,6 +58,11 @@ A_LLM_DIR=/somewhere/else ./build/a run examples/llm/main.astra
    order.
 3. **greedy ids** — 8 sampled ids must match the reference exactly. Logits
    that agree to 1e-16 make argmax agreement a real check rather than luck.
+4. **cache vs recompute** — the last steered token's logits, computed from the
+   KV cache, must equal a fresh whole-prefix pass **bit for bit**
+   (`max|diff| = 0.0`). The cache shares every inner loop with the batch path
+   so this can hold exactly; a difference of any size means the two paths
+   drifted.
 
 ## Regenerate the checkpoint and the reference
 
@@ -80,19 +92,43 @@ config against each other so a mismatched checkpoint fails at load.
 
 | file | what it is |
 |---|---|
-| `main.astra` | the run: tokenizer, forward, the three checks, timings |
+| `main.astra` | the run: tokenizer, forward, the four checks, timings |
 | `lib/bpe.astra` | byte-level BPE: `encode`, `decode`, `roundtrip` |
-| `lib/model.astra` | checkpoint loading (`.npz` via `std:math.io`) and the forward pass |
+| `lib/model.astra` | checkpoint loading (`.npz` via `std:math.io`), the whole-prefix forward pass, and the KV-cached step |
 | `tools/gen_weights.py` | weight/tokenizer/reference generator (numpy) |
 | `weights/` | the committed checkpoint, merges and reference outputs |
 
-## What is slow, and what is not the language's fault
+## The KV cache
 
-Attention dominates, and it is written the naive way: every step of the greedy
-loop re-runs the whole prefix (no KV cache), and each head's scores are built
-as an allocated `[float]` per query. A KV cache and head-major buffers are the
-obvious next steps; neither needs a language change, and both are deliberately
-left out so the measured agreement stays the thing being tested.
+Decoding one token at a time used to re-run the whole prefix through both
+layers for every token, so per-token cost grew with the prefix. `lib/model.astra`
+now keeps each layer's projected keys and values (`cache[l] = [keys, values]`)
+and `step` projects only the new position and attends over the stored rows, with
+the causal mask expressed as "attend to 0 .. pos" — no mask tensor, and no
+change to the model's arithmetic.
+
+The whole-prefix pass and the step pass share `_project` and `_attend_row`
+rather than keeping two copies of the same loops, which is what makes the
+bit-for-bit check above meaningful.
+
+The sample output above is one quiet run of the compiled binary; the table
+below is five interleaved before/after pairs from the same build on a shared
+machine, which is why its absolute numbers are larger (the laptop drifts ±20%
+between runs, so the speedup and the flatness are the claims, not the ms):
+
+| | before | after |
+|---|---|---|
+| greedy decode | 55–83 ms/token | **4.1–7.9 ms/token** |
+| speedup (min of 5 pairs) | — | **13.4×** (median 10.7×) |
+| prefill, 20 tokens | 45 ms | 47 ms (unchanged) |
+| per-step at prefix 1 / 8 / 20 | grows with the prefix | 2.5 / 2.6 / 2.4 ms — **flat** |
+| peak RSS | 77 MB | 77 MB |
+
+The cache costs one tuple per layer per token and adds nothing to the
+checkpoint. What is still naive, and is not the language's fault: each head's
+scores are built as an allocated `[float]` per query, and `std:nn.linear` is a
+row-at-a-time loop rather than a packed matmul. Head-major buffers and a packed
+GEMM are the next steps.
 
 Two things the language did make awkward, recorded here because they are
 roadmap input:

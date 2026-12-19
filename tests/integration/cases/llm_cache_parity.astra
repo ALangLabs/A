@@ -1,0 +1,35 @@
+# KV-cache parity: one cached step must reproduce the whole-prefix pass bit for
+# bit on the committed checkpoint. This is the check that licenses decoding from
+# the cache — it fails if the two attention paths ever drift apart.
+from "../../../examples/llm/lib/model.astra" import load_weights, forward, step
+
+WEIGHTS = "../../../examples/llm/weights/tiny_gpt.npz"
+PROMPT = [116, 257, 381, 32, 106]
+
+entry main():
+    w = load_weights(WEIGHTS)
+    (logits, cache) = forward(w, PROMPT, None)
+    next_id = 0
+    best = logits[0]
+    i = 1
+    while i < len(logits):
+        if logits[i] > best:
+            best = logits[i]
+            next_id = i
+        i = i + 1
+    cached = step(w, next_id, len(PROMPT), cache, None)
+    full = []
+    for id in PROMPT:
+        full.append(id)
+    full.append(next_id)
+    (recomputed, _unused) = forward(w, full, None)
+    worst = 0.0
+    i = 0
+    while i < len(cached):
+        d = abs(cached[i] - recomputed[i])
+        if d > worst:
+            worst = d
+        i = i + 1
+    print("next id " + str(next_id))
+    print("cache vs recompute max|diff| = " + str(worst))
+    print("identical: " + str(worst == 0.0))
