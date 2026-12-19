@@ -1,0 +1,21 @@
+# A user type that owns a method named like a fast-pathed builtin must win,
+# and a receiver whose type is not pinned down must keep dynamic dispatch.
+class Bag:
+    items: [i64]
+    label: str
+
+    fn append(self, v: i64) -> i64:
+        self.items.append(v * 10)
+        return self.items.len()
+
+fn touch(x: any) -> i64:
+    x.append(99)
+    return x.len()
+
+entry main():
+    b = Bag([], "bag")
+    print(b.append(2), b.append(3), b.items)
+    xs = [1]
+    print(touch(xs), xs)
+    ys = [1.0]
+    print(touch(ys), ys)

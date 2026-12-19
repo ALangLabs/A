@@ -318,9 +318,18 @@ static aval deepcopy(aval v, int depth, DCMap *m) {
             na->h.type = o->type == T_TUPLE ? T_TUPLE : T_LIST;
             na->h.len = (uint32_t)n;
             na->h.cap = n;
-            na->items = (aval *)xmalloc((size_t)(n ? n : 1) * sizeof(aval));
             na->iitems = NULL;
             na->flags = 0;
+            if (o->type == T_LIST && arr_f32(a)) {
+                /* copy() of an [f32] list keeps 4-byte element storage */
+                na->items = NULL;
+                na->iitems = (int64_t *)xmalloc((size_t)(n ? n : 1) * sizeof(float));
+                if (n) memcpy(na->iitems, a->iitems, (size_t)n * sizeof(float));
+                arr_iitems_raw(na);
+                na->flags = ARR_F_F32;
+                return mkobj(&na->h);
+            }
+            na->items = (aval *)xmalloc((size_t)(n ? n : 1) * sizeof(aval));
             aval nv = mkobj(&na->h);
             dcmap_put(m, o, nv);
             /* arr_elem reads packed int64 storage too, so the copy is

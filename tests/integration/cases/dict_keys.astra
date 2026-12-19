@@ -1,0 +1,30 @@
+# Dict key kinds and hashing corners: int, string, mixed, negative/large ints.
+ints = {}
+for i in range(64):
+    ints[i * 7919] = i
+print(len(ints), ints[0], ints[7919 * 63])
+
+strs = {}
+words = ["alpha", "beta", "gamma", "delta", "epsilon"]
+for w in words:
+    strs[w] = len(w)
+print(len(strs), strs["alpha"], strs["epsilon"])
+
+mixed = {}
+mixed[1] = "one"
+mixed["1"] = "string one"
+mixed[2.5] = "two and a half"
+b = 1 == 1
+mixed[b] = "yes"
+print(len(mixed), mixed[1], mixed["1"], mixed[2.5], mixed[b])
+
+neg = {}
+for i in range(8):
+    neg[-i - 1] = i
+big = 9223372036854775000
+neg[big] = -1
+neg[-big] = -2
+print(neg[-1], neg[-8], neg[big], neg[-big], len(neg))
+
+empty_key = {"" : "empty", "x": "x"}
+print(empty_key[""], len(empty_key))

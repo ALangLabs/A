@@ -31,10 +31,9 @@ Implemented and exercised by `tests/mlir/` (`a mlir-opt` golden suite):
 - **`a-canonicalize` pass**: DONE — folds `to_aval`/`from_aval` round-trips,
   `from_aval(a.const int)` chains, identity `to_aval`, and `a.gep` with a
   constant-zero index; wired before the lowering passes.
-- **Typed values M1+M2: DONE and DEFAULT.** `a.to_aval`/`a.from_aval`
+- **Typed values M1+M2: DONE and the only mode.** `a.to_aval`/`a.from_aval`
   boxing plus unboxed `i64`/`f64`/`i1` scalar emission for Sema-proven
-  Int/Float/Bool bindings (`A_MLIR_TYPED=0` selects the boxed
-  llvm-dialect emitter). Only exact-semantics ops stay unboxed: i64
+  Int/Float/Bool bindings. Only exact-semantics ops stay unboxed: i64
   bitwise/comparisons, all f64 arith, i1 logic; `+ - * << >>` and unary
   `-` on ints keep the boxed aval path (runtime promotes int64 overflow
   to f64 and panics on out-of-range shifts). See
@@ -52,32 +51,26 @@ Implemented and exercised by `tests/mlir/` (`a mlir-opt` golden suite):
   `<name>.ambc.srcs` for whole-graph packages): a changed or missing
   source falls through to the normal pipeline. Packages written before
   staleness tracking (no `src` records) are still trusted
-  unconditionally. Module units and entry.mlir are emitted with the
-  `a`-dialect typed emitter when `A_MLIR_TYPED` is on (the default) and
-  the boxed llvm-dialect emitter when it is off, matching `a run`/
-  `a build`.
+  unconditionally. Module units and entry.mlir go through the same
+  `a`-dialect typed emitter `a run`/`a build` use.
 - **In-process LLVM bridge**: implemented in
-  `src/astra/mlir/codegen.cpp`/`native.cpp` (parse llvm-dialect text ->
-  LLVM IR -> `llvm::PassBuilder` -> `TargetMachine` -> `.o`) and is the
-  DEFAULT on non-Windows hosts.
-- **Defaults**: the in-process MLIR path is the default for
-  `a build`/`a run`; the subprocess pipeline
-  (`mlir-translate`/`opt`/`llc`/`clang`) remains as the escape hatch via
-  `A_MLIR_NATIVE=0` or `A_BACKEND=subprocess` (aliases
-  `mlir-subprocess`/`llvm-subprocess`/`tools`). `A_BACKEND=mlir-native`
-  (or `native`) selects it explicitly. Scalar emission is typed by
-  default (`A_MLIR_TYPED=0` selects the boxed llvm-dialect emitter).
-  Windows and no-MLIR builds always
-  use the subprocess path. `a check`/`a fmt`/`a doc`/LSP never touch
-  either backend.
+  `src/astra/mlir/codegen.cpp`/`native.cpp` (parse MLIR text ->
+  LLVM IR -> `llvm::PassBuilder` -> `TargetMachine` -> `.o`).
+- **One codegen path**: `a build`/`a run`/`a test`/`a precompile` always
+  compile in-process. There is no subprocess `mlir-translate`/`opt`/`llc`
+  chain and no boxed-emitter fallback — those were deleted along with
+  their env knobs. MLIR 18 (or newer) dev files are a hard configure-time
+  requirement; `clang` (or `cc`) is still needed to link the object against
+  `libaruntime.a`. `a check`/`a fmt`/`a doc`/LSP never touch the backend.
 
 ## Environment facts (verified)
 
 - MLIR 18 dev is installed: headers `/usr/lib/llvm-18/include/mlir`,
   libs `/usr/lib/llvm-18/lib/libMLIR*.a` (333 libs), CMake package at
   `/usr/lib/llvm-18/lib/cmake/mlir/MLIRConfig.cmake` (`find_package(MLIR)`).
-- Tools on disk (not PATH): `/usr/lib/llvm-18/bin/{mlir-opt,mlir-translate,
-  mlir-tblgen,mlir-cat,mlir-reduce}`.
+- Build-time tool: `mlir-tblgen` from `/usr/lib/llvm-18/bin` (TableGen for
+  the `a` dialect). Nothing else from the LLVM bin dir is needed at build or
+  run time — codegen is linked into `a`.
 - Compiler is C++20, `namespace a`, warnings-as-errors in CI.
 - Existing paths: frontend at `src/astra/frontend/`, runtime at
   `src/astra/runtime/`, stdlib `stdlib/`, tests `tests/integration/cases/`.
@@ -107,7 +100,7 @@ Phase 1 keeps the current aval/boxed semantics so behavior is identical:
   `a.if`, `a.for`, `a.return`, `a.alloca`, `a.load`, `a.store`,
   `a.runtime.call` (escape hatch to `a_*` runtime fns), `a.fib.call`.
 - Lowering `a` -> `llvm` dialect reproduces exactly what
-  `frontend/mlir/mlir_emit.cpp` emits today (boxed i64, runtime calls).
+  `frontend/mlir/mlir_emit_ad.cpp` emits today (aval words, runtime calls).
 
 Phase 2 (later, not this pass): typed values (`!a.int`, `!a.float`, `!a.simd`),
 SROA/Mem2Reg on aggregates, real optimization. Structure the dialect so types
@@ -129,10 +122,10 @@ package (parse + sema only, like `mojo precompile`).
   `g++ -std=c++20 -fsyntax-only` against MLIR headers
   (`-I/usr/lib/llvm-18/include -I/usr/lib/llvm-18/include/mlir/IR` etc.) or a
   private build dir `build-<name>` if you must configure.
-- Keep `emitMLIR` (llvm-dialect text path) and `emitMLIRDialect` (`a`-dialect
-  path) intact — the legacy `llvm_emit.cpp` fallback has been removed; the
-  in-process paths are now the default on non-Windows — `A_MLIR_NATIVE=0`
-  or `A_BACKEND=subprocess` and `A_AMBC=0` are the escape hatches.
+- `emitMLIRDialect` (`a`-dialect text path, `mlir_emit_ad.cpp`) is the only
+  emitter: the boxed llvm-dialect twin (`mlir_emit.cpp`) and its
+  `A_MLIR_TYPED` selector were removed. `A_AMBC=0` disables the `.ambc`
+  package fast path; `A_MLIR_DUMP=<path>` writes the emitted text.
 - Namespace `a`, C++20, no warnings (CI = Werror).
 - MLIR 18 API: use `mlir::` dialect registration, `PassManager`,
   `BytecodeWriter`/`BytecodeReader`, `translateModuleToLLVMIR`,

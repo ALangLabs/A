@@ -6,7 +6,11 @@ dialect, bridged to the boxed world by `a.to_aval`/`a.from_aval`. The C
 runtime (`src/astra/runtime/*.c`, ~22k lines) only understands `aval`
 (`uint64_t`, `a_runtime.h:36`). This spec answers: what breaks in GC, what
 the call boundary must look like, exact box/unbox encodings, fiber
-impact, and top migration hazards. Refs are `path:line` vs working tree.
+impact, and top migration hazards. Refs are `path:line` vs working tree;
+the `mlir_emit.cpp:<n>` refs are from the boxed llvm-dialect emitter, deleted
+in the single-codegen-path cleanup (the equivalent code is in
+`src/astra/frontend/mlir/mlir_emit_ad.cpp` plus
+`src/astra/mlir/passes/ALowerToLLVM.cpp`).
 
 ## 0. Aval encoding ground truth (two layers, must not conflate)
 

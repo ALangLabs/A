@@ -218,6 +218,18 @@ static aval concat_arr(aval l, aval r) {
         out->flags |= ARR_F_PACKED;
         return mkobj(&out->h);
     }
+    if (!is_tuple && arr_f32(a) && arr_f32(b)) {
+        /* float32 + float32 keeps the 4-byte element storage */
+        out->items = NULL;
+        out->iitems = (int64_t *)xmalloc((size_t)(out->h.cap ? out->h.cap : 1) * sizeof(float));
+        arr_iitems_raw(out);
+        memcpy(out->iitems, a->iitems, (size_t)a->h.len * sizeof(float));
+        memcpy((float *)(void *)out->iitems + a->h.len, b->iitems,
+               (size_t)b->h.len * sizeof(float));
+        out->h.len = a->h.len + b->h.len;
+        out->flags |= ARR_F_F32;
+        return mkobj(&out->h);
+    }
     arr_ensure_aval(a);
     arr_ensure_aval(b);
     out->items = (aval *)xmalloc((size_t)(out->h.cap ? out->h.cap : 1) * sizeof(aval));
@@ -252,6 +264,18 @@ static aval repeat_arr(aval listv, int64_t n) {
         for (uint64_t i = 0; i < (uint64_t)n; ++i)
             memcpy(out->iitems + i * len, a->iitems, (size_t)len * sizeof(int64_t));
         out->flags |= ARR_F_PACKED;
+        return mkobj(&out->h);
+    }
+    if (!is_tuple && arr_f32(a)) {
+        /* float32 source: repeat the 4-byte pattern directly */
+        out->items = NULL;
+        out->iitems = (int64_t *)xmalloc((size_t)total * sizeof(float));
+        arr_iitems_raw(out);
+        float *fo = (float *)(void *)out->iitems;
+        const float *fs = arr_f32_items(a);
+        for (uint64_t i = 0; i < (uint64_t)n; ++i)
+            memcpy(fo + i * len, fs, (size_t)len * sizeof(float));
+        out->flags |= ARR_F_F32;
         return mkobj(&out->h);
     }
     if (!is_tuple && arr_boolb(a)) {

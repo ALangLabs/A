@@ -229,8 +229,6 @@ TypePtr Sema::inferUnary(UnaryExpr& expr) {
 
   TypePtr resolved = resolveType(operand);
   if (expr.op == "-") {
-    // Element-wise negation on fixed-width vectors.
-    if (resolved->kind == TypeKind::Vector) return operand;
     // Union/any operands are decided at runtime.
     if (resolved->kind == TypeKind::Union || resolved->kind == TypeKind::Any) {
       return operand;
@@ -265,9 +263,26 @@ TypePtr Sema::numericBinaryResult(TypePtr lhs, TypePtr rhs) {
       bool ln = isNumericType(l) || l->kind == TypeKind::Var;
       bool rn = isNumericType(r) || r->kind == TypeKind::Var;
       if (ln && rn) {
-        if (l->kind == TypeKind::Var) constrainVar(lhs, Constraint::Numeric);
-        if (r->kind == TypeKind::Var) constrainVar(rhs, Constraint::Numeric);
+        // Only an unconstrained variable is widened to Numeric: a float
+        // literal already carries Constraint::Floating, and downgrading it
+        // would type `(i + j) * 0.25` as int (the int operand used to win)
+        // even though the runtime computes a double.
+        if (l->kind == TypeKind::Var && l->constraint == Constraint::None)
+          constrainVar(lhs, Constraint::Numeric);
+        if (r->kind == TypeKind::Var && r->constraint == Constraint::None)
+          constrainVar(rhs, Constraint::Numeric);
         if (l->kind == TypeKind::Float || r->kind == TypeKind::Float) return typeFloat(64);
+        const bool lFloatLit =
+            l->kind == TypeKind::Var && l->constraint == Constraint::Floating;
+        const bool rFloatLit =
+            r->kind == TypeKind::Var && r->constraint == Constraint::Floating;
+        if (lFloatLit || rFloatLit) {
+          // int op float-literal: both sides become float (the same
+          // promotion promotedNumeric applies inside a container literal).
+          if (lFloatLit) unify(lhs, typeFloat(64));
+          if (rFloatLit) unify(rhs, typeFloat(64));
+          return typeFloat(64);
+        }
         return lhs;
       }
       if (l->kind == TypeKind::Var || r->kind == TypeKind::Var) return lhs;
@@ -426,74 +441,6 @@ TypePtr Sema::numericBinaryResult(TypePtr lhs, TypePtr rhs) {
         return typeError();
       default:
         return typeBool();  // dynamic: runtime compares
-    }
-  }
-
-  // Fixed-width vectors: element-wise arithmetic between two vectors of the
-  // same lane count, or between a vector and a numeric scalar (broadcast).
-  // Comparisons were already handled above ('=='/'!=' compare the boxed
-  // list representation); ordered comparisons on vectors are rejected there.
-  {
-    TypePtr lv = resolveType(lhs);
-    TypePtr rv = resolveType(rhs);
-    const bool lVec = lv && lv->kind == TypeKind::Vector;
-    const bool rVec = rv && rv->kind == TypeKind::Vector;
-    if (lVec || rVec) {
-      const std::string vname = typeName(lVec ? lv : rv);
-      bool ok = true;
-      if (lVec && rVec) {
-        if (lv->length != rv->length) {
-          sink_.error(expr.opSpan,
-                      "Cannot apply '" + op + "' to vectors with different "
-                      "lane counts (" + std::to_string(lv->length) + " vs " +
-                      std::to_string(rv->length) + ").");
-          ok = false;
-        } else if (!unify(lv->elem, rv->elem)) {
-          sink_.error(expr.opSpan,
-                      "Cannot apply '" + op + "' to vectors with element "
-                      "types " + typeName(lv->elem) + " and " +
-                      typeName(rv->elem) + ".");
-          ok = false;
-        }
-      } else {
-        // Vector OP scalar (or scalar OP vector): the scalar broadcasts.
-        TypePtr scalarSide = lVec ? rhs : lhs;
-        TypePtr sc = resolveType(scalarSide);
-        if (sc->kind == TypeKind::Var) {
-          constrainVar(scalarSide, Constraint::Numeric);
-        } else if (!isNumericType(sc)) {
-          sink_.error(expr.opSpan,
-                      "Operator '" + op + "' on " + vname +
-                          " requires a numeric scalar operand, found " +
-                          typePhrase(sc) + ".");
-          ok = false;
-        }
-      }
-      if (!ok) return typeError();
-      if (op == "**") {
-        sink_.error(expr.opSpan,
-                    "Operator '**' is not supported on vectors.");
-        return typeError();
-      }
-      // Result element type: the vector operand's element, promoted to
-      // float when a float scalar broadcasts into an int vector.
-      TypePtr vecSide = lVec ? lv : rv;
-      TypePtr scalarSide = lVec ? rv : lv;
-      TypePtr elem = vecSide->elem;
-      if (!rVec || !lVec) {
-        TypePtr sc = resolveType(scalarSide);
-        if (sc && sc->kind == TypeKind::Float &&
-            resolveType(elem)->kind == TypeKind::Int) {
-          elem = typeFloat(64);
-        }
-      } else {
-        TypePtr le = resolveType(lv->elem), re = resolveType(rv->elem);
-        if ((le && le->kind == TypeKind::Float) ||
-            (re && re->kind == TypeKind::Float)) {
-          elem = typeFloat(64);
-        }
-      }
-      return typeVector(elem, vecSide->length);
     }
   }
 

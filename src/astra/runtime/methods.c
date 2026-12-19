@@ -111,6 +111,18 @@ aval a_getattr(aval obj, const char *name) {
     return A_NONE;
 }
 
+/* Static fast path for `list.pop([i])`: the emitter proves the receiver is a
+   list from Sema's type and guards the runtime kind, so this skips the
+   a_method kind switch and method_seq's name dispatch. A receiver that is not
+   a T_LIST at run time keeps the dynamic contract (and its error text). */
+aval a_list_pop(aval list, aval idx, int64_t has_idx) {
+    AObj *o = obj_of(list);
+    if (o && o->type == T_LIST)
+        return list_pop(list, has_idx ? expect_int64(idx, "index") : 0, has_idx != 0);
+    aval args[1] = { idx };
+    return a_method(list, "pop", (uint64_t)(has_idx != 0), 0, args);
+}
+
 aval a_method(aval obj, const char *name, uint64_t n, uint64_t nkw, aval *argv) {
     /* Named args only have meaning for Python-interop receivers; every
        other kind rejects them (sema already rejects them statically for

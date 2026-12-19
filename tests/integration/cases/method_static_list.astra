@@ -1,0 +1,15 @@
+xs = [1, 2, 3]
+xs.append(4)
+xs.append(5.5)
+print(xs, len(xs), xs.len())
+print(xs.pop(), xs.pop(0))
+print(xs)
+ys: [i64] = [7]
+ys.append(8)
+print(ys.pop(), ys.len(), ys)
+
+# A slice view is typed like a list but is not one at run time: the fast entry
+# must not fire (the emitted runtime kind guard sends it to dynamic dispatch).
+big = [10, 20, 30, 40]
+v = big[1:3]
+print(v.len(), len(v), v)

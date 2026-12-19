@@ -5,11 +5,11 @@
 // integration-point spec.
 //
 // Link deps (integrator): this TU calls into the frontend pipeline
-// (runFrontendPipeline -> a_pipeline), the MLIR text emitter (emitMLIR ->
-// frontend a_mlir), and the native/bytecode bridge (parseMlirText /
-// sharedMlirContext / writeModuleBytecode / bytecodeIsCompatible ->
-// a_mlir_core). Whatever library owns package.cpp must link
-// a::pipeline + a::mlir (frontend emitter) + a::mlir_core.
+// (runFrontendPipeline -> a_pipeline), the MLIR text emitter
+// (emitMLIRDialect -> frontend a_mlir), and the native/bytecode bridge
+// (parseMlirText / sharedMlirContext / writeModuleBytecode /
+// bytecodeIsCompatible -> a_mlir_core). Whatever library owns package.cpp
+// must link a::pipeline + a::mlir (frontend emitter) + a::mlir_core.
 //
 //===----------------------------------------------------------------------===//
 
@@ -25,7 +25,6 @@
 
 #include "bytecode.hpp"
 #include "diagnostics/diagnostics.hpp"
-#include "mlir/mlir_emit.hpp"
 #include "mlir/mlir_emit_ad.hpp"
 #include "module_merge.hpp"
 #include "name-resolution/module_loader.hpp"
@@ -37,13 +36,6 @@
 #include "mlir/IR/OwningOpRef.h"
 
 namespace a {
-
-// Per-module emitter provided by the frontend MLIR backend
-// (src/astra/frontend/mlir/mlir_emit.cpp, owned by a parallel workstream).
-// Forward-declared here so this TU compiles before that symbol lands; the
-// declaration matches the one being added to mlir/mlir_emit.hpp.
-bool emitModuleMLIR(const ModuleGraph& graph, const SemaResult& sema,
-                    int moduleId, std::string& out, std::string& error);
 
 namespace fs = std::filesystem;
 namespace {
@@ -208,7 +200,7 @@ bool writeAmbcMeta(const fs::path& outDir, const ModuleGraph& graph,
     if (ok) meta << "src " << sourcePaths[id] << "\t" << mt << "\n";
   }
   // `key` record: compiler/env fingerprint so ambcFastBuild rejects the
-  // package after a compiler rebuild or A_BACKEND/A_MLIR_* change.
+  // package after a compiler rebuild or a codegen-knob change.
   meta << "key " << codegenFingerprint() << "\n";
   return static_cast<bool>(meta);
 }
@@ -254,21 +246,15 @@ int precompilePackageModules(const std::string& packageDirOrFile,
 
   mlir::MLIRContext& ctx = sharedMlirContext();
 
-  // A_MLIR_TYPED selects the `a`-dialect emitters so precompiled packages
-  // carry the same typed scalar ops `a run`/`a build` emit.
-  const bool typed = mlirTypedEmissionEnabled();
-
   // The entry fn's body statements (entry.mlir) and the module-level
   // support ops merged into the entry module's .ambc come from ONE
   // runEntryBody pass — the emitEntryBody*/emitEntrySupport* pair each
   // ran the whole entry-body emission and discarded half the result.
   std::string entryBodyText, entrySupportText, entryEmitError;
-  const bool entryEmitted = typed
-      ? emitEntryBodyAndSupportMLIRDialect(graph, *compiled.sema,
-                                           entryBodyText, entrySupportText,
-                                           entryEmitError)
-      : emitEntryBodyAndSupportMLIR(graph, *compiled.sema, entryBodyText,
-                                    entrySupportText, entryEmitError);
+  // The `a`-dialect emitters are the only ones: precompiled packages carry
+  // exactly the typed scalar ops `a run`/`a build` emit.
+  const bool entryEmitted = emitEntryBodyAndSupportMLIRDialect(
+      graph, *compiled.sema, entryBodyText, entrySupportText, entryEmitError);
   if (!entryEmitted) {
     err << "error: entry-body emission failed: " << entryEmitError << "\n";
     return kCErr;
@@ -282,10 +268,8 @@ int precompilePackageModules(const std::string& packageDirOrFile,
 
     std::string mlirText;
     std::string mlirError;
-    const bool emitted = typed
-        ? emitModuleMLIRDialect(graph, *compiled.sema, id, mlirText,
-                                mlirError)
-        : emitModuleMLIR(graph, *compiled.sema, id, mlirText, mlirError);
+    const bool emitted = emitModuleMLIRDialect(graph, *compiled.sema, id,
+                                               mlirText, mlirError);
     if (!emitted) {
       err << "error: per-module MLIR emission failed for '" << m.path
           << "' (module " << id << "): " << mlirError << "\n";
@@ -414,7 +398,7 @@ int precompilePackage(const std::string& packageDirOrFile,
   if (!readTextFile(entry, source, err)) return kNoIn;
 
   // Full frontend pipeline through ownership analysis — identical to what
-  // `a build`/`a run` feed to emitMLIR, minus codegen.
+  // `a build`/`a run` feed to emitMLIRDialect, minus codegen.
   DiagnosticSink sink;
   CompiledModule compiled =
       runFrontendPipeline(entry, std::move(source), config, sink, err, err);
@@ -422,9 +406,8 @@ int precompilePackage(const std::string& packageDirOrFile,
 
   std::string mlirText;
   std::string mlirError;
-  const bool mlirOk = mlirTypedEmissionEnabled()
-      ? emitMLIRDialect(*compiled.graph, *compiled.sema, mlirText, mlirError)
-      : emitMLIR(*compiled.graph, *compiled.sema, mlirText, mlirError);
+  const bool mlirOk =
+      emitMLIRDialect(*compiled.graph, *compiled.sema, mlirText, mlirError);
   if (!mlirOk) {
     err << "error: MLIR emission failed for '" << entry << "': " << mlirError
         << "\n";

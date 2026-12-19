@@ -109,6 +109,28 @@ static uint64_t dict_key_hash(aval k) {
     return UINT64_C(0x9e3779b97f4a7c15);
 }
 
+/* `d[k]` read for codegen that already knows the receiver is a dict: the
+   same panic-on-miss contract as a_getitem's T_DICT branch, without the
+   kind switch and index unboxing in front of it. A receiver that is not a
+   dict at run time keeps that path (the emitter guards on the object type
+   and calls a_getitem in its slow block). */
+aval a_dict_at(aval d, aval k) {
+    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    if (i < 0) {
+        uint64_t kl = 0;
+        const char *kp = kind_of(k) == K_STR ? str_data(k, &kl) : NULL;
+        if (kp) {
+            char buf[256];
+            uint64_t n = kl < 255 ? kl : 255;
+            memcpy(buf, kp, (size_t)n);
+            buf[n] = '\0';
+            panicf("Key %s is not in the map.", buf);
+        }
+        panicf("key not found");
+    }
+    return ((ADict *)obj_of(d))->pairs[i].v;
+}
+
 /* Rebuild slots from pairs[0..len), re-deriving each key hash (the slot
    word carries the hash tag, so there is no separate hash array).
    ncap must be a power of two with load factor < 1. */
@@ -125,8 +147,10 @@ static inline uint32_t dict_tag(uint64_t h) { return (uint32_t)(h >> 32); }
 #define DICT_HASH_MIN 8
 
 static void dict_rehash(ADict *d, uint64_t ncap) {
-    free(d->slots);
-    d->slots = (uint64_t *)xmalloc((size_t)ncap * sizeof(uint64_t));
+    /* Grow the probe table in place when the allocator can extend it: every
+       dict_put that trips the load factor otherwise pays a fresh page-table
+       allocation on top of the memset, which dominates large builds. */
+    d->slots = (uint64_t *)xrealloc(d->slots, (size_t)ncap * sizeof(uint64_t));
     memset(d->slots, 0, (size_t)ncap * sizeof(uint64_t));
     d->scap = ncap;
     uint64_t mask = ncap - 1;
@@ -140,12 +164,13 @@ static void dict_rehash(ADict *d, uint64_t ncap) {
 
 static void dict_reserve(ADict *d, uint64_t need) {
     if (need > d->h.cap) {
-        /* ~1.5x growth (pairs need no power-of-two size); see arr_next_cap. */
+        /* Doubling (pairs need no power-of-two size; see arr_next_cap for the
+           1.5x array policy). A dict build allocates its pair array several
+           times over, and the runtime's allocator never reuses released
+           blocks, so each growth step is fresh pages: halving the number of
+           steps halves that churn for a ~12% larger steady-state array. */
         uint64_t nc = d->h.cap ? d->h.cap : 4;
-        while (nc < need) {
-            uint64_t step = nc / 2;
-            nc += step ? step : 1;
-        }
+        while (nc < need) nc *= 2;
         d->pairs = (APair *)xrealloc(d->pairs, (size_t)nc * sizeof(APair));
         d->h.cap = nc;
     }

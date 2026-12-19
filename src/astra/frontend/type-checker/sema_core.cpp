@@ -257,7 +257,6 @@ bool Sema::occursIn(TypePtr var, TypePtr type) {
     case TypeKind::Range:
     case TypeKind::Optional:
     case TypeKind::Result:
-    case TypeKind::Vector:
       return occursIn(var, type->elem) || occursIn(var, type->errorType);
     case TypeKind::Map:
     case TypeKind::Set:
@@ -315,6 +314,18 @@ bool Sema::bindVar(TypePtr var, TypePtr type) {
   }
 
   if (occursIn(var, resolved)) return false;
+  // An unannotated parameter takes its type from its call sites. Once it has
+  // absorbed an unknown shape or a second, concrete one, there is no single
+  // type to pin, so it stays dynamic instead of being fixed by whichever call
+  // the checker happened to see last.
+  if (var->paramPlaceholder) {
+    TypePtr previous = resolveType(var->link);
+    if (var->allowUnresolved || (previous && previous->kind != TypeKind::Var)) {
+      var->allowUnresolved = true;
+      var->link = nullptr;
+      return true;
+    }
+  }
   var->link = resolved;
   return true;
 }
@@ -339,6 +350,13 @@ bool Sema::unify(TypePtr a, TypePtr b) {
       if (x == y) return x;
       if (x == Constraint::Numeric) return y;
       if (y == Constraint::Numeric) return x;
+      // An int literal joined with a float literal is a float (the same
+      // promotion promotedNumeric applies inside a literal): `[1.5]`
+      // initialised or assigned through `xs[0] = 7` must stay a float
+      // array, not default to Int and mis-type every later read.
+      if ((x == Constraint::Integer && y == Constraint::Floating) ||
+          (x == Constraint::Floating && y == Constraint::Integer))
+        return Constraint::Floating;
       return Constraint::Numeric;
     };
     b->constraint = merge(a->constraint, b->constraint);
@@ -348,6 +366,7 @@ bool Sema::unify(TypePtr a, TypePtr b) {
     // unresolved: it has been inferred.
     b->allowUnresolved = (a->allowUnresolved || b->allowUnresolved) &&
                          b->constraint == Constraint::None;
+    b->paramPlaceholder = a->paramPlaceholder || b->paramPlaceholder;
     a->link = b;
     return true;
   }
@@ -427,8 +446,6 @@ bool Sema::unify(TypePtr a, TypePtr b) {
     case TypeKind::Array:
       if (a->length >= 0 && b->length >= 0 && a->length != b->length) return false;
       return unify(a->elem, b->elem);
-    case TypeKind::Vector:
-      return a->length == b->length && unify(a->elem, b->elem);
     case TypeKind::Range:
     case TypeKind::Optional:
       return unify(a->elem, b->elem);
@@ -651,42 +668,6 @@ TypePtr Sema::resolveTypeExprImpl(TypeExpr& expr) {
       }
       return typeOptional(resolveTypeExpr(*named->typeArgs[0]));
     }
-    // Fixed-width SIMD vectors: `vector[T, N]` (alias `simd[T, N]`) where T
-    // is a numeric element type and N is a comptime lane count (1..64).
-    if ((named->name == "vector" || named->name == "simd") &&
-        !named->typeArgs.empty()) {
-      if (named->typeArgs.size() != 2) {
-        sink_.error(named->span,
-                    "'" + named->name + "' takes two type arguments: " +
-                        named->name + "[T, N] (element type, lane count).");
-        return typeError();
-      }
-      TypePtr elem = resolveTypeExpr(*named->typeArgs[0]);
-      TypePtr elemResolved = resolveType(elem);
-      if (!elemResolved ||
-          (elemResolved->kind != TypeKind::Int &&
-           elemResolved->kind != TypeKind::Float)) {
-        sink_.error(named->typeArgs[0]->span,
-                    "Vector element type must be numeric (int or float), found " +
-                        typeName(elem) + ".");
-        return typeError();
-      }
-      auto* lanesArg = dynamic_cast<ConstTypeExpr*>(named->typeArgs[1].get());
-      if (!lanesArg) {
-        sink_.error(named->typeArgs[1]->span,
-                    "Vector lane count must be an integer literal, e.g. " +
-                        named->name + "[float, 4].");
-        return typeError();
-      }
-      if (lanesArg->value < 1 || lanesArg->value > 64) {
-        sink_.error(named->typeArgs[1]->span,
-                    "Vector lane count must be between 1 and 64, found " +
-                        std::to_string(lanesArg->value) + ".");
-        return typeError();
-      }
-      return typeVector(elem, lanesArg->value);
-    }
-
     // ---- Python-typing compatibility names -------------------------------
     // These are recognized after user-defined structs/enums/aliases so a
     // user type with the same name still shadows them.

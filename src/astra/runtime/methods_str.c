@@ -419,6 +419,18 @@ static aval str_affix_fast(aval v, int64_t width, aval fillv, int mode) {
     return buf_take(&b);
 }
 
+/* Static fast path for the 0-argument case-folding methods: the emitter proves
+   a str receiver (and the runtime kind is guarded), so this skips the a_method
+   kind switch and method_str's name dispatch. mode matches str_case_fast:
+   1 upper, 0 lower, 2 capitalize, 3 title. */
+aval a_str_case0(aval v, int64_t mode) {
+    AObj *o = obj_of(v);
+    if (o && o->type == T_STR) return str_case_fast(v, (int)mode);
+    static const char *names[4] = {"lower", "upper", "capitalize", "title"};
+    if (mode < 0 || mode > 3) mode = 0;
+    return a_method(v, names[mode], 0, 0, NULL);
+}
+
 aval method_str(aval obj, const char *name, uint64_t n, aval *argv) {
         AStr *s = astr_flat(obj);
         if (!strcmp(name, "upper")) { want_args(name, n, 0, 0); return str_case_fast(obj, 1); }
@@ -485,7 +497,7 @@ aval method_str(aval obj, const char *name, uint64_t n, aval *argv) {
                path, which raises the proper type error on item 0. */
             if (io && (io->type == T_LIST || io->type == T_TUPLE ||
                        io->type == T_SET) &&
-                !arr_packed((AArr *)io))
+                !arr_packed((AArr *)io) && !arr_f32((AArr *)io))
                 return join_items_aval(obj, ((AArr *)io)->h.len,
                                        ((AArr *)io)->items);
             /* Generic iterable: stream into an AVec (an iterator cannot

@@ -49,18 +49,32 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
                            "Canonical name for matvec_t(x, w, bias, nout, nin).",
                            ">>> linalg_matvec_t([1.0, 2.0], [1.0, 0.0, 0.0, 1.0], [0.0, 0.0], 2, 2)\n[1.0, 2.0]",
                            "linalg_matvec"}},
-      {"linalg_matmul", {"linalg_matmul", "linalg_matmul(a, b, m, k, n) -> [f64]",
-                         "Blocked dense matmul: flat row-major m×k times k×n, cache-tiled with fused multiply-add.",
+      {"linalg_matmul", {"linalg_matmul",
+                         "linalg_matmul(a, b, m, k, n, dtype?: int) -> [f64] | [f32]",
+                         "Blocked dense matmul: flat row-major m×k times k×n, cache-tiled with fused multiply-add. "
+                         "The optional dtype tag selects the element storage: 32 runs binary32 in and out "
+                         "(fmaf, half the memory traffic), 64 forces fp64, and omitting it follows the operands "
+                         "(two f32-storage operands multiply in fp32).",
                          "matmul"}},
-      {"linalg_softmax", {"linalg_softmax", "linalg_softmax(x) -> [f64]",
-                          "Numerically stable softmax (max-subtracted) in one pass.",
+      {"linalg_softmax", {"linalg_softmax", "linalg_softmax(x, dtype?: int) -> [f64] | [f32]",
+                          "Numerically stable softmax (max-subtracted) in one pass. The optional dtype tag "
+                          "selects binary32 (32) result storage; reductions stay in double.",
                           "softmax"}},
       {"linalg_attention", {"linalg_attention", "linalg_attention(q, k, v, nk, dk, dv) -> [f64]",
                             "Fused single-query scaled dot-product attention: scores, stable softmax, weighted sum with no intermediate lists.",
                             "attention"}},
       {"f32s", {"f32s", "f32s(data: String | Bytes, byte_offset: int, count: int) -> [f64]",
                 "Bulk-decodes count little-endian binary32 values starting at byte_offset; the fast path for binary weight files (safetensors).",
-                "matvec, read_bytes"}},
+                "f32list, matvec, read_bytes"}},
+      {"f32list", {"f32list", "f32list(seq) -> [f32]",
+                   "Copies a sequence into a list whose element storage is IEEE binary32 (4 bytes per element "
+                   "instead of 8). Reads promote to f64, stores round to binary32, and a non-numeric element "
+                   "widens the storage back to aval elements.",
+                   "f32s, array_dtype"}},
+      {"array_dtype", {"array_dtype", "array_dtype(xs) -> str",
+                       "The element storage an array actually has: \"f32\", \"f64\", \"i64\", \"bool\" or "
+                       "\"object\". Derived from the buffer, so it never disagrees with what a kernel will read.",
+                       "f32list"}},
       {"linalg_bmm", {"linalg_bmm", "linalg_bmm(a, b, nbatch, m, k, n) -> [f64]",
                       "Internal kernel: batched matmul over equal contiguous batch dims; flat (nbatch,m,k) times (nbatch,k,n) row-major.",
                       "linalg_matmul"}},

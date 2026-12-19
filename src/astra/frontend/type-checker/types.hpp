@@ -40,10 +40,6 @@ enum class TypeKind {
   // First-class byte buffer (Bytes(...)): a growable char buffer. Indexing
   // yields i64 0..255, iteration yields bytes, and len() is O(1).
   Bytes,
-  // Fixed-width numeric SIMD vector `vector[T, N]` (also spelled `simd[T, N]`):
-  // N lanes of numeric element type T, lowered to a native LLVM `<N x ty>`
-  // vector inside expressions and boxed as a list of N avals at boundaries.
-  Vector,
   // Python-typing `any`/`Any`: the dynamic top type. Unifies with (and is
   // unified by) every type without binding anything; use sites treat values
   // of this type like untyped (Var) values.
@@ -82,6 +78,10 @@ struct Type {
   // inferred defaults never turn into spurious range errors.
   bool implicitDefault = false;
   bool allowUnresolved = false;  // e.g. the element type of a bare `None`
+  // True for the inferred type of an unannotated parameter: its type comes
+  // from call sites, and they may disagree (`assert_eq("a", "b")` and
+  // `assert_eq(["a"], ["b"])`), so no single one of them may pin it.
+  bool paramPlaceholder = false;
   // True when this type was written explicitly in source (a variable/field/
   // parameter/return annotation) rather than inferred. Type errors are only
   // hard-failed against annotated types, so dynamically inferred container
@@ -126,13 +126,6 @@ inline TypePtr typeArray(TypePtr elem, std::int64_t length = -1) {
   auto type = makeType(TypeKind::Array);
   type->elem = std::move(elem);
   type->length = length;
-  return type;
-}
-
-inline TypePtr typeVector(TypePtr elem, std::int64_t lanes) {
-  auto type = makeType(TypeKind::Vector);
-  type->elem = std::move(elem);
-  type->length = lanes;
   return type;
 }
 
@@ -315,9 +308,6 @@ inline std::string typeName(const TypePtr& type) {
       }
       return typeName(current) + dims;
     }
-    case TypeKind::Vector:
-      return "vector[" + typeName(t->elem) + ", " +
-             std::to_string(t->length) + "]";
     case TypeKind::Range: return "range<" + typeName(t->elem) + ">";
     case TypeKind::Optional: return typeName(t->elem) + "?";
     case TypeKind::Result: return "Result<" + typeName(t->elem) + ", " + typeName(t->errorType) + ">";

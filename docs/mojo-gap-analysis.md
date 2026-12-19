@@ -97,17 +97,19 @@ The compiler is **not** in the repo (MLIR-based, closed). Public surface:
   intrinsics; `std.algorithm.vectorize` backend asks the compiler to
   autovectorize `map`-style loops; `SimdLength`/`_RegisterPackType` for
   register packing; GPU `DevicePassable` types.
-- **A**: `stdlib/std/simd/simd.astra` is explicitly "scalar-emulated fixed-width
-  lanes" (`docs/wiki/stdlib.md:21`); real perf comes from hand-written C
-  kernels (`linalg_*` builtins in `src/astra/runtime/`). The LLVM
-  backend `llvm/llvm_emit.cpp` emits **only i64 `aval` words** and routes every
-  operation through `a_*` runtime calls — there is **no `llvm.vector`, no
-  vector arithmetic, no autovectorization possible**; `clang -O` can only
-  clean up allocas.
-- **Implementation path (P1)**: introduce a `vector[T, N]`/`simd` type in
-  `types.hpp` + parser, represent values as LLVM `<N x ty>` in
-  `llvm_emit.cpp`, lower element-wise ops to native vector IR so LLVM's loop
-  vectorizer/SLP can fire; keep the aval ABI for boxing at boundaries.
+- **A**: no vector type. `vector[T,N]`/`simd[T,N]` and the scalar-emulated
+  `std:simd` shim were removed — they type-checked but never reached codegen.
+  Real perf comes from hand-written C kernels (`linalg_*` / `kernel_ops`
+  builtins in `src/astra/runtime/`, one shared core in `kernel_core.c`). The
+  MLIR emitter emits **only i64 `aval` words** and routes every operation
+  through `a_*` runtime calls — there is **no `llvm.vector`, no vector
+  arithmetic, no autovectorization possible**; `clang -O` can only clean up
+  allocas.
+- **Implementation path (P1, a fresh design)**: reintroduce a vector type in
+  `types.hpp` + parser *with* its codegen in the same change — unboxed
+  `<N x ty>` values in `mlir_emit_ad.cpp`, element-wise ops lowered to
+  native vector IR so LLVM's loop vectorizer/SLP can fire, and the aval ABI
+  kept for boxing at boundaries.
   Autovectorization of `for` loops needs real LLVM arithmetic instead of
   `a_add` calls — i.e. the `*_fast` runtime helpers + unboxed i64/f64 fast
   paths in `llvm_emit.cpp`.
