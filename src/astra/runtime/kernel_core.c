@@ -145,6 +145,77 @@ static void kc_matmul_f32_row(void *vctx, int64_t lo, int64_t hi) {
     }
 }
 
+typedef struct {
+    const double *ad, *bd;
+    double *out;
+    int64_t k, cols;
+} KcMatmulNtCtx;
+
+/* b is [cols][k] row-major: row j of the right operand is summed with
+ * ascending t exactly like the normal core, and only independent output rows
+ * are split across workers, so parallel and serial agree bit for bit. */
+static void kc_matmul_nt_row(void *vctx, int64_t lo, int64_t hi) {
+    KcMatmulNtCtx *c = (KcMatmulNtCtx *)vctx;
+    for (int64_t i = lo; i < hi; i++) {
+        double *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
+        const double *arow = c->ad + (uint64_t)i * (uint64_t)c->k;
+        for (int64_t jj = 0; jj < c->cols; jj += KC_TILE) {
+            int64_t jend = jj + KC_TILE < c->cols ? jj + KC_TILE : c->cols;
+            for (int64_t t = 0; t < c->k; t++) {
+                double a = arow[t];
+                for (int64_t j = jj; j < jend; j++)
+                    orow[j] = fma(a, c->bd[(uint64_t)j * (uint64_t)c->k + (uint64_t)t],
+                                  orow[j]);
+            }
+        }
+    }
+}
+
+void a_kcore_matmul_nt(double *out, const double *a, const double *b,
+                       int64_t m, int64_t k, int64_t cols) {
+    memset(out, 0, (size_t)(m * cols) * sizeof(double));
+    KcMatmulNtCtx mc = {a, b, out, k, cols};
+    if (kc_par_ok((double)m * (double)k * (double)cols)) {
+        a_par_for(m, 1, kc_matmul_nt_row, &mc);
+        return;
+    }
+    kc_matmul_nt_row(&mc, 0, m);
+}
+
+typedef struct {
+    const float *ad, *bd;
+    float *out;
+    int64_t k, cols;
+} KcMatmulNtF32Ctx;
+
+static void kc_matmul_nt_f32_row(void *vctx, int64_t lo, int64_t hi) {
+    KcMatmulNtF32Ctx *c = (KcMatmulNtF32Ctx *)vctx;
+    for (int64_t i = lo; i < hi; i++) {
+        float *orow = c->out + (uint64_t)i * (uint64_t)c->cols;
+        const float *arow = c->ad + (uint64_t)i * (uint64_t)c->k;
+        for (int64_t jj = 0; jj < c->cols; jj += KC_TILE) {
+            int64_t jend = jj + KC_TILE < c->cols ? jj + KC_TILE : c->cols;
+            for (int64_t t = 0; t < c->k; t++) {
+                float a = arow[t];
+                for (int64_t j = jj; j < jend; j++)
+                    orow[j] = fmaf(a, c->bd[(uint64_t)j * (uint64_t)c->k + (uint64_t)t],
+                                   orow[j]);
+            }
+        }
+    }
+}
+
+void a_kcore_matmul_nt_f32(float *out, const float *a, const float *b,
+                           int64_t m, int64_t k, int64_t cols) {
+    memset(out, 0, (size_t)(m * cols) * sizeof(float));
+    KcMatmulNtF32Ctx mc = {a, b, out, k, cols};
+    if (kc_par_ok((double)m * (double)k * (double)cols)) {
+        a_par_for(m, 1, kc_matmul_nt_f32_row, &mc);
+        return;
+    }
+    kc_matmul_nt_f32_row(&mc, 0, m);
+}
+
 void a_kcore_matmul_f32(float *out, const float *a, const float *b,
                         int64_t m, int64_t k, int64_t cols) {
     memset(out, 0, (size_t)(m * cols) * sizeof(float));

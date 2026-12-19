@@ -315,12 +315,18 @@ aval bi_linalg_matvec_t(uint64_t n, aval *argv) {
  * with both operands already f32 storage — runs the binary32 twin and returns
  * flat [f32]; 64 or no tag otherwise keeps the fp64 path byte-identical. */
 aval bi_linalg_matmul(uint64_t n, aval *argv) {
-    want_args("linalg_matmul", n, 5, 6);
+    want_args("linalg_matmul", n, 5, 7);
     AArr *aa = as_arr(argv[0], "matmul() left operand");
     AArr *bb = as_arr(argv[1], "matmul() right operand");
     int64_t m = a_int_full(argv[2]);
     int64_t k = a_int_full(argv[3]);
     int64_t cols = a_int_full(argv[4]);
+    /* Optional layout tag: 1 means the right operand is stored transposed,
+       i.e. b is [cols][k] row-major and the result is a @ b^T. That is the
+       layout a transposed view already has, so Q@K^T costs one multiply. */
+    int64_t layout = (n > 6) ? a_int_full(argv[6]) : 0;
+    if (layout != 0 && layout != 1)
+        panicf("matmul: layout must be 0 (b is [k][n]) or 1 (b is [n][k])");
     if (m <= 0 || k <= 0 || cols <= 0) panicf("matmul: bad dims");
     if ((int64_t)aa->h.len < m * k) panicf("matmul: left operand too short");
     if ((int64_t)bb->h.len < k * cols) panicf("matmul: right operand too short");
@@ -334,7 +340,8 @@ aval bi_linalg_matmul(uint64_t n, aval *argv) {
                                  "matmul() right operand");
         float *out = (float *)malloc((size_t)(m * cols) * sizeof(float));
         if (!out) panicf("out of memory");
-        a_kcore_matmul_f32(out, ad, bd, m, k, cols);
+        if (layout == 1) a_kcore_matmul_nt_f32(out, ad, bd, m, k, cols);
+        else a_kcore_matmul_f32(out, ad, bd, m, k, cols);
         aval r = a_f32_list((uint64_t)(m * cols), out);
         free(out);
         free(ta);
@@ -346,7 +353,8 @@ aval bi_linalg_matmul(uint64_t n, aval *argv) {
     const double *bd = as_f64(bb, (uint64_t)(k * cols), &tb, "matmul() right operand");
     double *out = (double *)malloc((size_t)(m * cols) * sizeof(double));
     if (!out) panicf("out of memory");
-    a_kcore_matmul(out, ad, bd, m, k, cols);
+    if (layout == 1) a_kcore_matmul_nt(out, ad, bd, m, k, cols);
+    else a_kcore_matmul(out, ad, bd, m, k, cols);
     aval r = f64_list((uint64_t)(m * cols), out);
     free(out);
     free(ta);
@@ -795,6 +803,8 @@ aval bi_bulk_decode(uint64_t n, aval *argv) {
         (uint64_t)count > UINT32_MAX)
         panicf("bulk_decode: range out of bounds");
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)count;
     a->h.cap = (uint64_t)count;
@@ -828,6 +838,7 @@ aval bi_f32s(uint64_t n, aval *argv) {
         panicf("f32s: range out of bounds");
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)count;
     a->h.cap = (uint64_t)count;

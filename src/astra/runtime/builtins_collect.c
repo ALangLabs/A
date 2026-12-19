@@ -292,6 +292,7 @@ aval bi_list(uint64_t n, aval *argv) {
         if (o->type == T_LIST) arr_try_pack(a);
         AArr *out = (AArr *)xmalloc(sizeof(AArr));
         out->store = NULL;   /* not sharing a CoW store */
+        out->stride = 1;
         out->h.type = T_LIST;
         out->h.len = a->h.len;
         out->h.cap = a->h.len;
@@ -438,6 +439,7 @@ aval bi_sorted(uint64_t n, aval *argv) {
         AArr *a = (AArr *)o;
         AArr *out = (AArr *)xmalloc(sizeof(AArr));
         out->store = NULL;   /* not sharing a CoW store */
+        out->stride = 1;
         out->h.type = T_LIST;
         out->h.len = a->h.len;
         out->h.cap = a->h.len;

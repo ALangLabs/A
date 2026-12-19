@@ -72,16 +72,25 @@ static AStore *arr_store_own(AArr *a) {
 }
 
 aval a_arr_view_of(aval parent, uint64_t off, uint64_t len) {
+    return a_arr_view_strided(parent, off, len, 1);
+}
+
+aval a_arr_view_strided(aval parent, uint64_t off, uint64_t len,
+                        int64_t stride) {
     AArr *p = (AArr *)obj_of(parent);
     if (!p) panicf("internal: view of a non-array");
+    if (stride < 1) panicf("internal: bad view stride");
     AStore *st = arr_store_own(p);
     st->rc++;
     AArr *v = (AArr *)xmalloc(sizeof(AArr));
     v->store = NULL;   /* not sharing a CoW store */
+    v->stride = 1;
     v->h.type = p->h.type == T_TUPLE ? T_TUPLE : T_LIST;
     v->h.len = (uint32_t)len;
     v->h.cap = (uint32_t)len;      /* exact: never grows in place */
     v->store = st;
+    /* A view of a view composes strides: p's own stride multiplies. */
+    v->stride = (p->stride == 1) ? stride : p->stride * stride;
     v->flags = p->flags & (ARR_F_PACKED | ARR_F_BOOLB | ARR_F_F64 | ARR_F_F32 |
                            ARR_F_NOMIX | ARR_F_STORE);
     size_t esz = store_elem_size(st->kind);
@@ -114,7 +123,16 @@ int arr_cow(AArr *a) {
     size_t esz = store_elem_size(kind);
     uint64_t n = a->h.len;
     void *nb = xmalloc((size_t)(n ? n : 1) * esz);
-    memcpy(nb, arr_elem_base(a), (size_t)n * esz);
+    if (a->stride == 1) {
+        memcpy(nb, arr_elem_base(a), (size_t)n * esz);
+    } else {
+        /* Strided view: the private copy is contiguous, element by element. */
+        const char *src = (const char *)arr_elem_base(a);
+        char *dst = (char *)nb;
+        for (uint64_t i = 0; i < n; i++)
+            memcpy(dst + (size_t)i * esz, src + (size_t)i * (size_t)a->stride * esz, esz);
+    }
+    a->stride = 1;
     a->store->rc--;
     a->store = NULL;
     a->flags &= ~ARR_F_STORE;
@@ -277,10 +295,11 @@ aval arr_try_scalar(aval v) {
 }
 
 aval arr_elem(const AArr *a, uint64_t i) {
+    size_t k = (size_t)i * (size_t)a->stride;
     if (arr_boolb(a))
-        return ((const uint8_t *)a->iitems)[i] ? A_TRUE : A_FALSE;
-    if (arr_f32(a)) return mkdouble((double)arr_f32_items(a)[i]);  /* promote */
-    return arr_packed(a) ? mkint_full(a->iitems[i]) : a->items[i];
+        return ((const uint8_t *)a->iitems)[k] ? A_TRUE : A_FALSE;
+    if (arr_f32(a)) return mkdouble((double)arr_f32_items(a)[k]);  /* promote */
+    return arr_packed(a) ? mkint_full(a->iitems[k]) : a->items[k];
 }
 
 /* Release spare element capacity after removals (pop/remove_at/remove/

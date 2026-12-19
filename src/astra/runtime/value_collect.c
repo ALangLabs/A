@@ -55,6 +55,7 @@ aval a_str_joinsep(aval sep, uint64_t n, aval *items) {
 aval a_list_take_vec(aval *v, uint64_t n, int tuple) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = tuple ? T_TUPLE : T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
@@ -94,6 +95,7 @@ aval list_from_vec(const aval *p, uint64_t n, int tuple) {
 aval a_list_from_i64(const int64_t *v, uint64_t n) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
@@ -110,6 +112,7 @@ aval a_list_from_i64(const int64_t *v, uint64_t n) {
 aval a_list_take_i64(int64_t *v, uint64_t n) {
     AArr *a = (AArr *)xmalloc(sizeof(AArr));
     a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;
     a->h.type = T_LIST;
     a->h.len = (uint32_t)n;
     a->h.cap = n;
@@ -192,6 +195,7 @@ aval a_dict_has(aval d, aval k) {
 aval a_set_new(void) {
     AArr *s = (AArr *)xmalloc(sizeof(AArr));
     s->store = NULL;   /* not sharing a CoW store */
+    s->stride = 1;
     s->h.type = T_SET;
     s->h.len = 0;
     s->h.cap = 0;
@@ -320,6 +324,7 @@ static aval deepcopy(aval v, int depth, DCMap *m) {
             uint64_t n = a->h.len;
             AArr *na = (AArr *)xmalloc(sizeof(AArr));
             na->store = NULL;   /* not sharing a CoW store */
+            na->stride = 1;
             na->h.type = o->type == T_TUPLE ? T_TUPLE : T_LIST;
             na->h.len = (uint32_t)n;
             na->h.cap = n;

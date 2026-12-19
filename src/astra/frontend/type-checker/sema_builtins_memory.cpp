@@ -23,17 +23,18 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     // The dtype-tagged entries take one optional trailing tag (32 = f32
     // element storage, 64 = f64; omitted = follow the operands' storage).
     std::size_t maxArgs = expected;
-    if (linalg == "linalg_matmul" || linalg == "linalg_softmax")
+    if (linalg == "linalg_matmul")
+      maxArgs = expected + 2;   /* dtype tag, then the operand layout */
+    else if (linalg == "linalg_softmax")
       maxArgs = expected + 1;
-    if (call.args.size() != expected && call.args.size() != maxArgs) {
+    if (call.args.size() < expected || call.args.size() > maxArgs) {
       builtinArityError(name, call, expected);
       inferCallArgTypes(call);
       return linalg == "linalg_dot" ? typeFloat(64) : typeArray(typeFloat(64));
     }
-    if (call.args.size() == maxArgs && maxArgs != expected)
-      requireInteger(inferExpr(*call.args[maxArgs - 1].value),
-                     call.args[maxArgs - 1].value->span,
-                     "The dtype tag passed to '" + name + "'");
+    for (std::size_t i = expected; i < call.args.size(); ++i)
+      requireInteger(inferExpr(*call.args[i].value), call.args[i].value->span,
+                     "The dtype/layout tag passed to '" + name + "'");
     for (std::size_t i = 0; i < call.args.size(); i++) inferExpr(*call.args[i].value);
     return linalg == "linalg_dot" ? typeFloat(64) : typeArray(typeFloat(64));
   }

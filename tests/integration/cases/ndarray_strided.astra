@@ -1,0 +1,47 @@
+import std:math
+
+x = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+col = x[:, 1]
+print("col=" + str(col.data))
+col[0] = 99.0
+print("col_after=" + str(col.data))
+print("src=" + str(x.data))
+
+m = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]])
+c0 = m[:, 0]
+c2 = m[:, 2]
+c0[1] = -1.0
+print("c0=" + str(c0.data))
+print("c2=" + str(c2.data))
+print("m=" + str(m.data))
+
+st = m[0..3..2, 1]
+print("stepped=" + str(st.data))
+
+rs = x[:, 0..2]
+print("resliced=" + str(rs.data))
+
+e = x[0..0, 1]
+print("empty=" + str(len(e.data)))
+
+f = math.array([[1.0, 2.0], [3.0, 4.0]]).astype("f32")
+fc = f[:, 1]
+print("f32col_dtype=" + fc.dtype())
+fc[0] = 0.1
+print("f32col=" + str(fc.data))
+print("f32src=" + str(f.data))
+
+q = math.array([[1.0, 2.0], [3.0, 4.0]])
+ref = math.matmul(q, q.transpose())
+nt = math.matmul_t(q, q)
+print("nt_equals_transpose=" + str(ref.data == nt.data))
+print("nt=" + str(nt.data))
+
+qf = q.astype("f32")
+ref32 = math.matmul(qf, qf.transpose())
+nt32 = math.matmul_t(qf, qf)
+print("nt32_equals_transpose=" + str(ref32.data == nt32.data) + " dtype=" + nt32.dtype())
+
+wide = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+sub = wide[0..2, 0..3..2]
+print("strided_operand=" + str(math.matmul(sub, sub.transpose()).data))

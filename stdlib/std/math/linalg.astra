@@ -109,6 +109,24 @@ fn _matmul2(a: NDArray, b: NDArray) -> NDArray:
         _mout = linalg_matmul(a.data, b.data, m, k, n, 32)
     return NDArray(_mout, [m, n])
 
+fn matmul_t(a: NDArray, b: NDArray) -> NDArray:
+    # a @ b^T: b is (n, k) row-major, i.e. already transposed, so the native
+    # kernel reads it with the transposed right-operand layout and no
+    # transpose is ever materialised. (m,k) @ (n,k) -> (m,n). This is the
+    # Q @ K^T shape of attention.
+    _check(len(a.shape) == 2 and len(b.shape) == 2,
+           "matmul_t: both operands must be 2-D")
+    m = a.shape[0]
+    k = a.shape[1]
+    n = b.shape[0]
+    _check(b.shape[1] == k, "matmul_t: inner dimensions mismatch")
+    if m == 0 or k == 0 or n == 0:
+        return zeros([m, n])
+    # Same precision rule as matmul: two f32 operands stay binary32.
+    if a.dtype() == "f32" and b.dtype() == "f32":
+        return NDArray(linalg_matmul(a.data, b.data, m, k, n, 32, 1), [m, n])
+    return NDArray(linalg_matmul(a.data, b.data, m, k, n, 64, 1), [m, n])
+
 fn _matvec2(a: NDArray, x: NDArray) -> NDArray:
     # (m,k) @ (k,) -> (m,). w stored [out][in] == a's row-major rows.
     m = a.shape[0]

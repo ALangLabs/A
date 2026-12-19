@@ -55,6 +55,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                     /* packed int copy stays packed */
                     AArr *out = (AArr *)xmalloc(sizeof(AArr));
                     out->store = NULL;   /* not sharing a CoW store */
+                    out->stride = 1;
                     out->h.type = a->h.type;
                     out->h.len = a->h.len;
                     out->h.cap = a->h.len;
@@ -68,6 +69,7 @@ aval method_seq(aval obj, const char *name, uint64_t n, aval *argv) {
                 if (arr_f32(a)) {  /* copy keeps float32 storage */
                     AArr *out = (AArr *)xmalloc(sizeof(AArr));
                     out->store = NULL;   /* not sharing a CoW store */
+                    out->stride = 1;
                     out->h.type = a->h.type;
                     out->h.len = a->h.len;
                     out->h.cap = a->h.len;
