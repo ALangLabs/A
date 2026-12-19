@@ -291,10 +291,12 @@ static aval nd_getitem(aval obj, aval spec) {
     int seen_axis = 0;
     int nkept = 0;
     int64_t kept_axis = -1;
+    int64_t first_kept = ndim;
     for (int64_t a = 0; a < ndim; ++a) {
         if (kind[a] != 1) continue;
         ++nkept;
         kept_axis = a;
+        if (first_kept == ndim) first_kept = a;
         if (!contiguous) continue;
         if (rstep[a] != 1) {
             contiguous = 0;      /* stepped selection: not one block */
@@ -303,6 +305,24 @@ static aval nd_getitem(aval obj, aval spec) {
         if (seen_axis && (rstart[a] != 0 || rcount[a] != dims[a]))
             contiguous = 0;      /* inner axes not full: not one block */
         ++seen_axis;
+    }
+    /* One block also needs the kept axes to be a *suffix* of the axis list
+       and their strides to chain through the full inner extents. Without
+       this, `x[:, 0]` (axis 0 kept, axis 1 fixed) looked like one block
+       because only kept axes were examined, and the view it built read the
+       parent's first `total` elements at stride 1: [1.0, 2.0] instead of
+       [1.0, 4.0]. An axis gap between kept axes (`x[:, 0, :]`) breaks the
+       chain the same way. */
+    if (contiguous && first_kept != ndim - nkept) contiguous = 0;
+    if (contiguous) {
+        int64_t exp = 1;
+        for (int64_t a = ndim - 1; a >= first_kept; --a) {
+            if (rstep[a] != 1 || stride[a] != exp) { contiguous = 0; break; }
+            if (a != first_kept && (rstart[a] != 0 || rcount[a] != dims[a])) {
+                contiguous = 0; break;
+            }
+            exp *= dims[a];
+        }
     }
 
     aval outData;
