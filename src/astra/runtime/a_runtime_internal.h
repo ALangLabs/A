@@ -1338,6 +1338,7 @@ aval bi_math_ew_bin_scalar(uint64_t n, aval *argv);
 aval bi_math_ew_reduce(uint64_t n, aval *argv);
 aval bi_math_ew_norm(uint64_t n, aval *argv);
 aval bi_math_ew_softmax(uint64_t n, aval *argv);
+aval bi_linalg_matvec_add_t(uint64_t n, aval *argv);
 aval bi_unsafe_get(uint64_t n, aval *argv);
 aval bi_unsafe_set(uint64_t n, aval *argv);
 aval bi_unsafe_address_of(uint64_t n, aval *argv);

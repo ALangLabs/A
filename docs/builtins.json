@@ -24742,6 +24742,38 @@
    "anchor": "stdlib/std/nn.astra#linear"
   },
   {
+   "name": "linear_residual",
+   "module": "std:nn",
+   "kind": "function",
+   "signature": "fn linear_residual(w: [[float]], x: [float], b: [float], residual: [float]) -> [float]",
+   "params": [
+    {
+     "name": "w",
+     "type": "[[float]]"
+    },
+    {
+     "name": "x",
+     "type": "[float]"
+    },
+    {
+     "name": "b",
+     "type": "[float]"
+    },
+    {
+     "name": "residual",
+     "type": "[float]"
+    }
+   ],
+   "arity": [
+    4,
+    4
+   ],
+   "returns": "[float]",
+   "summary": "linear_residual(w: [[float]], x: [float], b: [float], residual: [float]) -> [float]",
+   "documented": true,
+   "anchor": "stdlib/std/nn.astra#linear_residual"
+  },
+  {
    "name": "log_softmax",
    "module": "std:nn",
    "kind": "function",

@@ -215,13 +215,13 @@ fn step(w, id: i64, pos: i64, cache, times) -> [float]:
             panic("cache holds " + str(len(ks)) + " positions, expected " + str(pos))
         ks.append(k[0])
         vs.append(v[0])
-        h = _add(h, nn.linear(l.wo, _attend_row(q[0], ks, vs, pos + 1), l.bo))
+        h = nn.linear_residual(l.wo, _attend_row(q[0], ks, vs, pos + 1), l.bo, h)
         if times != None:
             times["attn" + str(li)] = time.now() - t0
 
         t0 = time.now()
         x = nn.layer_norm(h, EPS, l.ln2_g, l.ln2_b)
-        h = _add(h, nn.linear(l.w2, nn.gelu(nn.linear(l.w1, x, l.b1)), l.b2))
+        h = nn.linear_residual(l.w2, nn.gelu(nn.linear(l.w1, x, l.b1)), l.b2, h)
         if times != None:
             times["mlp" + str(li)] = time.now() - t0
 

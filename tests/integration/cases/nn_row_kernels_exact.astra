@@ -301,7 +301,12 @@ fn main():
                 kmax = w
     print(line("kernel entry points", kr, kv, kb, kmax))
 
-    # 6. gelu: opcode 38 against the scalar definition it ports.
+    # 6. gelu: opcode 38 against the scalar definition it ports. The wide
+    #    random row is the part that matters: A contracts x + 0.044715*x*x*x
+    #    into an fma, so a port without the explicit fma() differs on a
+    #    handful of arbitrary values while the evenly-spaced sweep below
+    #    reads clean. 9 000 values total, and a regression to the plain
+    #    multiply-add must show up here.
     gl_bad = 0
     gl_max = 0.0
     gl_vals = 0
@@ -317,17 +322,18 @@ fn main():
     gl_vals = len(gl_ref)
     gl_bad = gl_bad + misses(gl_ref, gl_got)
     gl_max = worst(gl_ref, gl_got)
-    wide = row(505, 128)
-    ref = []
-    for x in wide:
-        ref.append(nn.gelu_scalar(x))
-    got = nn.gelu(wide)
-    gl_vals = gl_vals + len(wide)
-    gl_bad = gl_bad + misses(ref, got)
-    w = worst(ref, got)
-    if w > gl_max:
-        gl_max = w
-    print(line("gelu", 2, gl_vals, gl_bad, gl_max))
+    for seed in [505, 606, 707]:
+        wide = row(seed, 2048)
+        ref = []
+        for x in wide:
+            ref.append(nn.gelu_scalar(x))
+        got = nn.gelu(wide)
+        gl_vals = gl_vals + len(wide)
+        gl_bad = gl_bad + misses(ref, got)
+        w = worst(ref, got)
+        if w > gl_max:
+            gl_max = w
+    print(line("gelu", 4, gl_vals, gl_bad, gl_max))
     empty = "empty rows: layer_norm " + str(len(nn.layer_norm([], 1e-5, [], [])))
     empty = empty + ", gelu " + str(len(nn.gelu([])))
     empty = empty + ", softmax " + str(len(nn.softmax([])))

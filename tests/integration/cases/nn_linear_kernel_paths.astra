@@ -1,4 +1,5 @@
-# std:nn.linear / nn.matmul take a kernel matvec for the nested [out][in] case
+# std:nn.linear / nn.linear_residual / nn.matmul take a kernel matvec for the
+# nested [out][in] case
 # and keep the A loop for everything else. Every scenario below is computed
 # both ways and compared exactly, so the guards are pinned by equality rather
 # than by remembered digits: f64, f32-stored rows, strided views as rows and as
@@ -45,6 +46,15 @@ fn ref_matmul(a, b) -> [[float]]:
             row.append(acc)
             j = j + 1
         out.append(row)
+        i = i + 1
+    return out
+
+fn ref_linear_residual(w, x, b, residual) -> [float]:
+    y = ref_linear(w, x, b)
+    out = []
+    i = 0
+    while i < len(y):
+        out.append(residual[i] + y[i])
         i = i + 1
     return out
 
@@ -103,6 +113,34 @@ entry main():
     check("bias too short  ", nn.linear(w, x, [1.0, 2.0]), ref_linear(w, x, [1.0, 2.0]))
     check("bias too long   ", nn.linear(w, x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
           ref_linear(w, x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+
+    # linear_residual: residual[i] + (fma chain + bias), the same arithmetic as
+    # _add(residual, linear(...)), over the same guard set as `linear`. The
+    # residual is deliberately not a constant row, and it is f32 in one case.
+    res = grid(1, 5, 13, 31)[0]
+    check("res f64         ", nn.linear_residual(w, x, b, res), ref_linear_residual(w, x, b, res))
+    check("res no bias     ", nn.linear_residual(w, x, [], res), ref_linear_residual(w, x, [], res))
+    check("res f32 rows    ", nn.linear_residual(wf, x, b, res), ref_linear_residual(wf, x, b, res))
+    check("res f32 vector  ", nn.linear_residual(w, f32list(x), b, res),
+          ref_linear_residual(w, f32list(x), b, res))
+    check("res f32 residual", nn.linear_residual(w, x, b, f32list(res)),
+          ref_linear_residual(w, x, b, f32list(res)))
+    check("res strided rows", nn.linear_residual(wv, x, b[0..3], res[0..3..2]),
+          ref_linear_residual(wv, x, b[0..3], res[0..3..2]))
+    check("res strided v   ", nn.linear_residual(w, xv, b, res),
+          ref_linear_residual(w, xv, b, res))
+    check("res 1x1         ", nn.linear_residual([[3.0]], [4.0], [0.5], [2.0]),
+          ref_linear_residual([[3.0]], [4.0], [0.5], [2.0]))
+    check("res ragged      ", nn.linear_residual(ragged, x, [], res[0..3]),
+          ref_linear_residual(ragged, x, [], res[0..3]))
+    check("res bias short  ", nn.linear_residual(w, x, [1.0, 2.0], res),
+          ref_linear_residual(w, x, [1.0, 2.0], res))
+    check("res bias long   ", nn.linear_residual(w, x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], res),
+          ref_linear_residual(w, x, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], res))
+    # a zero and a negative residual pair, where `a + b` order is observable in
+    # the sign of a zero
+    check("res signed zero ", nn.linear_residual([[0.0], [0.0]], [0.0], [], [0.0, -0.0]),
+          ref_linear_residual([[0.0], [0.0]], [0.0], [], [0.0, -0.0]))
 
     # matmul, square and rectangular
     a = grid(3, 4, 5, 37)

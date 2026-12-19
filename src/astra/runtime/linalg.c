@@ -250,6 +250,7 @@ typedef struct {
     double *out;
     AArr *bias;
     int64_t nin;
+    const double *res;   /* NULL for matvec_t, else the residual to add last */
 } AMatvecTNestedCtx;
 
 static int matvec_t_nested(AArr *w, int64_t nout, int64_t nin) {
@@ -271,7 +272,7 @@ static void matvec_t_nested_rows(void *vctx, int64_t lo, int64_t hi) {
         double acc = 0.0;
         for (int64_t j = 0; j < c->nin; j++) acc = fma(wr[j], c->x[j], acc);
         if (c->bias) acc = acc + arr_num(c->bias, (uint64_t)i);
-        c->out[i] = acc;
+        c->out[i] = c->res ? c->res[i] + acc : acc;
         free(tmp);
     }
 }
@@ -293,7 +294,7 @@ aval bi_linalg_matvec_t(uint64_t n, aval *argv) {
         double *out = (double *)malloc((size_t)nout * sizeof(double));
         if (!out) panicf("out of memory");
         int nested_bias = ba && (int64_t)ba->h.len >= nout;
-        AMatvecTNestedCtx nc = {wa, x, out, nested_bias ? ba : NULL, nin};
+        AMatvecTNestedCtx nc = {wa, x, out, nested_bias ? ba : NULL, nin, NULL};
         if (lpar_ok((double)nout * (double)nin))
             a_par_for(nout, 1, matvec_t_nested_rows, &nc);
         else
@@ -943,4 +944,44 @@ aval bi_f32s(uint64_t n, aval *argv) {
     AF32sCtx c = { (const unsigned char *)data, a->items, (uint64_t)off };
     a_par_for(count, (int64_t)1 << 16, f32s_chunk, &c);
     return mkobj(a);
+}
+
+/* matvec_add_t(residual, x, w, bias, nout, nin) -> list
+ * out[i] = residual[i] + (bias[i] + sum_j x[j] * w[i][j])
+ * The nested-row matvec with the residual folded into the write, so the
+ * caller's `residual + W x + b` needs no intermediate row. The inner
+ * fma chain, the bias placement and the final add are the arithmetic of
+ * `_add(residual, matvec_t(x, w, bias, nout, nin))`, in that operand order.
+ * Requires the nested [out][in] layout: the flat path's accumulator split is
+ * not the same arithmetic, so there is no fused version of it here. */
+aval bi_linalg_matvec_add_t(uint64_t n, aval *argv) {
+    want_args("matvec_add_t", n, 6, 6);
+    AArr *ra = as_arr(argv[0], "matvec_add_t() residual");
+    AArr *xa = as_arr(argv[1], "matvec_add_t() vector");
+    AArr *wa = as_arr(argv[2], "matvec_add_t() weights");
+    AArr *ba = as_arr_opt(argv[3], "matvec_add_t() bias");
+    int64_t nout = a_int_full(argv[4]);
+    int64_t nin = a_int_full(argv[5]);
+    if (nin <= 0 || nout <= 0) panicf("matvec_add_t: bad dims");
+    if ((int64_t)ra->h.len != nout)
+        panicf("matvec_add_t: residual has %llu elements, expected %lld",
+               (unsigned long long)ra->h.len, (long long)nout);
+    if ((int64_t)xa->h.len < nin) panicf("matvec_add_t: x too short");
+    if (!matvec_t_nested(wa, nout, nin))
+        panicf("matvec_add_t: weights are not nested [out][in] rows");
+    double *x = to_f64(xa, (uint64_t)nin, "matvec_add_t() vector");
+    double *res = to_f64(ra, (uint64_t)nout, "matvec_add_t() residual");
+    double *out = (double *)malloc((size_t)nout * sizeof(double));
+    if (!out) panicf("out of memory");
+    int nested_bias = ba && (int64_t)ba->h.len >= nout;
+    AMatvecTNestedCtx nc = {wa, x, out, nested_bias ? ba : NULL, nin, res};
+    if (lpar_ok((double)nout * (double)nin))
+        a_par_for(nout, 1, matvec_t_nested_rows, &nc);
+    else
+        matvec_t_nested_rows(&nc, 0, nout);
+    aval r = f64_list((uint64_t)nout, out);
+    free(out);
+    free(x);
+    free(res);
+    return r;
 }

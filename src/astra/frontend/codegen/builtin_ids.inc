@@ -138,7 +138,8 @@ inline int builtinRuntimeId(const std::string& name) {
       {"kernels_colsum", 356}, {"f32list", 357}, {"array_dtype", 358},
       {"bulk_decode", 359}, {"arr_shares_memory", 360}, {"os_argv", 361},
       {"f16s", 362}, {"bf16s", 363}, {"math_ew_norm", 364},
-      {"math_ew_softmax", 365},
+      {"math_ew_softmax", 365}, {"linalg_matvec_add_t", 366},
+      {"matvec_add_t", 366},
   };
   auto it = kMap.find(name);
   return it == kMap.end() ? -1 : it->second;
