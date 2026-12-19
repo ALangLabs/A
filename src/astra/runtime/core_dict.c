@@ -137,10 +137,25 @@ static void dict_panic_missing(aval k) {
     panicf("key not found");
 }
 
+/* Receiver guard and lookup for the map-read entry points, both inline so the
+   hot hashed path does not pay two out-of-line calls per read (dict_of lives
+   in another translation unit, and dict_find keeps the cold linear mode in the
+   same frame). Both keep the exact contracts of dict_of/dict_find: a receiver
+   that is not a dict still reaches dict_of's panic, and a dict below
+   DICT_HASH_MIN pairs still takes dict_find's linear scan. */
+static inline ADict *dict_receiver(aval v) {
+    AObj *o = obj_of(v);
+    if (o && is_dict_t(o->type)) return (ADict *)o;
+    return dict_of(v, "dict");
+}
+
+static inline int64_t dict_lookup(ADict *d, aval k);
+
 aval a_dict_at(aval d, aval k) {
-    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    ADict *dp = dict_receiver(d);
+    int64_t i = dict_lookup(dp, k);
     if (i < 0) dict_panic_missing(k);
-    return ((ADict *)obj_of(d))->pairs[i].v;
+    return dp->pairs[i].v;
 }
 
 /* Unboxed map reads, emitted when Sema proved the map's value type: the
@@ -151,15 +166,17 @@ aval a_dict_at(aval d, aval k) {
    can only cost a conversion, never a misread; a_dict_at_i64 refuses a
    non-integral stored value instead of truncating silently. */
 double a_dict_at_f64(aval d, aval k) {
-    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    ADict *dp = dict_receiver(d);
+    int64_t i = dict_lookup(dp, k);
     if (i < 0) dict_panic_missing(k);
-    return num_to_double(((ADict *)obj_of(d))->pairs[i].v);
+    return num_to_double(dp->pairs[i].v);
 }
 
 int64_t a_dict_at_i64(aval d, aval k) {
-    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    ADict *dp = dict_receiver(d);
+    int64_t i = dict_lookup(dp, k);
     if (i < 0) dict_panic_missing(k);
-    aval v = ((ADict *)obj_of(d))->pairs[i].v;
+    aval v = dp->pairs[i].v;
     if (a_is_int(v)) return a_int_val(v);
     if (is_int_val(v)) return int_val_full(v);
     if (a_is_double(v) && a_double_val(v) == (double)(int64_t)a_double_val(v))
@@ -271,6 +288,15 @@ int64_t dict_find(ADict *d, aval k) {
         return -1;
     }
     return dict_find_h(d, k, dict_key_hash(k));
+}
+
+/* Hashed lookup inlined into the map-read entry points: the probe table is the
+   only mode a read loop stays in, so it gets the inline path and the linear
+   mode (fewer than DICT_HASH_MIN pairs, where hashing would cost more than the
+   scan) keeps the out-of-line dict_find. */
+static inline int64_t dict_lookup(ADict *d, aval k) {
+    if (d->scap) return dict_find_h(d, k, dict_key_hash(k));
+    return dict_find(d, k);
 }
 
 /* Lookup by raw C-string bytes without materializing an AStr key.
