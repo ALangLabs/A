@@ -1,0 +1,5 @@
+from "std/math/ndarray.astra" import NDArray
+fn read_at(a: any, i: i64) -> any:
+    return a[i]
+x = NDArray([4.0, 5.0, 6.0], [3])
+print(read_at(x, 1))

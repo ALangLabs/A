@@ -490,6 +490,48 @@ void dict_clear(ADict *d) {
     d->scap = 0;
 }
 
+/* Fast `x[i]` for a receiver Sema typed NDArray (stdlib/std/math/ndarray.astra:
+   class NDArray { data: [f64]; shape: [i64] }). Element access through the
+   generic a_getitem -> a_method -> A-function path costs microseconds per
+   element; this answers the rank-1 in-range case in C and returns the element
+   as an aval. A_NONE means "not answerable here" — rank != 1, index out of
+   range, a class named anything else, or a data/shape field that is not an
+   array — so the emitter's slow block runs the A-level path and keeps its
+   behaviour and error text. The element comes back through the same arr_elem
+   accessor an A-level `x.data[i]` read uses, so the value is identical. */
+aval a_nd_at(aval x, int64_t i) {
+    AObj *o = obj_of(x);
+    if (!o || o->type != T_STRUCT) return A_NONE;
+    AStruct *st = (AStruct *)o;
+    uint64_t nl = 0;
+    const char *nm = kind_of(st->name) == K_STR ? str_data(st->name, &nl) : NULL;
+    /* A module-qualified struct name still names the class: cut to its last
+       component before the exact-name test. */
+    if (nm) {
+        uint64_t cut = 0;
+        for (uint64_t k = 0; k < nl; k++) {
+            if (nm[k] == '.') cut = k + 1;
+            else if (nm[k] == ':' && k + 1 < nl && nm[k + 1] == ':') cut = k + 2;
+        }
+        nm += cut;
+        nl -= cut;
+    }
+    if (!nm || nl != 7 || memcmp(nm, "NDArray", 7) != 0) return A_NONE;
+    ADict *f = &st->d;
+    int64_t si = dict_find_cstr(f, "shape", 5);
+    int64_t di = dict_find_cstr(f, "data", 4);
+    if (si < 0 || di < 0) return A_NONE;
+    AObj *so = obj_of(f->pairs[si].v), *dob = obj_of(f->pairs[di].v);
+    if (!so || so->type != T_LIST || !dob || dob->type != T_LIST) return A_NONE;
+    AArr *shape = (AArr *)so, *data = (AArr *)dob;
+    if (shape->h.len != 1) return A_NONE;
+    aval sn = arr_elem(shape, 0);
+    int64_t n = a_is_int(sn) ? a_int_val(sn) : int_val_full(sn);
+    if (i < 0) i += n;
+    if (i < 0 || i >= n || (uint64_t)i >= data->h.len) return A_NONE;
+    return arr_elem(data, (uint64_t)i);
+}
+
 int set_contains(AArr *s, aval v) {
     for (uint64_t i = 0; i < s->h.len; ++i)
         if (values_equal(s->items[i], v)) return 1;

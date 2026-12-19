@@ -3126,6 +3126,33 @@ class MlirDialectEmitter {
     return rres;
   }
 
+  static bool isNDArrayName(const std::string& n) {
+    static const std::string tail = "NDArray";
+    return n.size() >= tail.size() &&
+           n.compare(n.size() - tail.size(), tail.size(), tail) == 0;
+  }
+
+  // `x[i]` on a receiver Sema typed NDArray: a_nd_at answers the rank-1
+  // in-range case in C and returns A_NONE for everything else, which takes
+  // the slow block through a_getitem so N-D sub-array results, out-of-range
+  // errors and any other class keep their exact behaviour. The value stays an
+  // aval, so no caller assumes a scalar the runtime might not produce.
+  std::string emitNDArrayReadAval(const std::string& obj, const std::string& idx,
+                                  const std::string& idxAval) {
+    std::string none = c64((std::int64_t)kAvalTag | 0x2);   // A_NONE
+    std::string r = callI64("a_nd_at", {obj, idx});
+    std::string lslow = nl(), ldone = nl();
+    std::string hit = icmp("ne", r, none, "i64");
+    fn_ << "  llvm.cond_br " << hit << ", ^" << ldone << "(" << r << " : i64), ^"
+        << lslow << "\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string av = callI64("a_getitem", {obj, idxAval});
+    fn_ << "  llvm.br ^" << ldone << "(" << av << " : i64)\n";
+    std::string out = nv();
+    fn_ << "^" << ldone << "(" << out << ": i64):\n";
+    return out;
+  }
+
   // `m[k]` on a map Sema proved to hold Int or Float values: the asm-visible
   // fast block calls the unboxed read, the slow block keeps a_getitem and
   // converts with the total unbox helpers (a_unboxint_fast / num_to_double),
@@ -5232,6 +5259,27 @@ class MlirDialectEmitter {
   // qualify — evaluation order (object then index) is preserved either
   // way, and nothing is emitted before the checks pass.
   TypedVal tryTypedIndexLoad(const IndexExpr& ix) {
+    // NDArray receiver: `x[i]` on a rank-1 array is an f64 element, but the
+    // generic path reaches it through a_getitem -> a_method -> an A function,
+    // microseconds per element. Emit the C read, guarded so that every shape
+    // it cannot answer exactly (rank != 1, out of range, another class) falls
+    // back to that same generic call and its error text.
+    {
+      TypePtr ot = ix.object->inferredType
+                       ? resolveType(ix.object->inferredType)
+                       : nullptr;
+      if (ot && ot->kind == TypeKind::Struct && isNDArrayName(ot->structName)) {
+        std::string objc = evalExpr(*ix.object);
+        if (!objc.empty() && !failed_) {
+          TypedVal itc = evalExprT(*ix.index);
+          if (!failed_ && itc.kind == "i64") {
+            std::string idxRaw = itc.isConst ? c64(itc.iConst) : itc.name;
+            std::string v = emitNDArrayReadAval(objc, idxRaw, boxToAval(itc));
+            if (!failed_) return {v, "aval"};
+          }
+        }
+      }
+    }
     // Map receiver whose VALUE type Sema proved scalar: read the value
     // unboxed so the surrounding arithmetic stays on the raw scalar path.
     // Without this, `acc + m[k]` boxes the key, calls a_dict_at, then boxes
