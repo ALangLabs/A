@@ -234,6 +234,48 @@ aval bi_linalg_matvec(uint64_t n, aval *argv) {
     return r;
 }
 
+/* Nested [out][in] weights: what std:nn.linear and every A-level model hold
+ * natively. Detected so the same entry point serves both layouts without the
+ * caller flattening a matrix per call (a 64x64 flatten is ~4k appends, dearer
+ * than the multiply it enables).
+ *
+ * The nested path accumulates each output element with ONE fma chain in
+ * ascending j and adds the bias last, which is exactly the arithmetic of the
+ * `acc = acc + row[j] * x[j]` loop it replaces, so results are bit-identical
+ * to the A-level path (the flat path's four-way accumulator split is not).
+ * Rows are independent, so splitting them across the pool keeps that. */
+typedef struct {
+    AArr *w;
+    const double *x;
+    double *out;
+    AArr *bias;
+    int64_t nin;
+} AMatvecTNestedCtx;
+
+static int matvec_t_nested(AArr *w, int64_t nout, int64_t nin) {
+    if ((int64_t)w->h.len != nout) return 0;
+    for (int64_t i = 0; i < nout; i++) {
+        AObj *ro = obj_of(arr_elem(w, (uint64_t)i));
+        if (!ro || ro->type != T_LIST) return 0;
+        if ((int64_t)((AArr *)ro)->h.len < nin) return 0;
+    }
+    return 1;
+}
+
+static void matvec_t_nested_rows(void *vctx, int64_t lo, int64_t hi) {
+    AMatvecTNestedCtx *c = (AMatvecTNestedCtx *)vctx;
+    for (int64_t i = lo; i < hi; i++) {
+        AArr *row = (AArr *)obj_of(arr_elem(c->w, (uint64_t)i));
+        double *tmp = NULL;
+        const double *wr = as_f64(row, (uint64_t)c->nin, &tmp, "matvec_t() weights");
+        double acc = 0.0;
+        for (int64_t j = 0; j < c->nin; j++) acc = fma(wr[j], c->x[j], acc);
+        if (c->bias) acc = acc + arr_num(c->bias, (uint64_t)i);
+        c->out[i] = acc;
+        free(tmp);
+    }
+}
+
 /* matvec_t(x, w, bias, nout, nin) -> list
  * w is stored [out][in] (row-major, e.g. wte for the tied lm_head):
  *   out[i] = bias[i] + sum_j x[j] * w[i*nin + j] */
@@ -246,6 +288,21 @@ aval bi_linalg_matvec_t(uint64_t n, aval *argv) {
     int64_t nin = a_int_full(argv[4]);
     if (nin <= 0 || nout <= 0) panicf("matvec_t: bad dims");
     if ((int64_t)xa->h.len < nin) panicf("matvec_t: x too short");
+    if (matvec_t_nested(wa, nout, nin)) {
+        double *x = to_f64(xa, (uint64_t)nin, "matvec_t() vector");
+        double *out = (double *)malloc((size_t)nout * sizeof(double));
+        if (!out) panicf("out of memory");
+        int nested_bias = ba && (int64_t)ba->h.len >= nout;
+        AMatvecTNestedCtx nc = {wa, x, out, nested_bias ? ba : NULL, nin};
+        if (lpar_ok((double)nout * (double)nin))
+            a_par_for(nout, 1, matvec_t_nested_rows, &nc);
+        else
+            matvec_t_nested_rows(&nc, 0, nout);
+        aval r = f64_list((uint64_t)nout, out);
+        free(out);
+        free(x);
+        return r;
+    }
     if ((int64_t)wa->h.len < nout * nin) panicf("matvec_t: w too short");
     double *x = to_f64(xa, (uint64_t)nin, "matvec_t() vector");
     double *out = (double *)malloc((size_t)nout * sizeof(double));

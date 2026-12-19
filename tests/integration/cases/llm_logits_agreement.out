@@ -1,0 +1,2 @@
+logits 384 vs numpy reference
+agreement within 0.0001: true

@@ -19,21 +19,21 @@ loaded 128 merges, vocab 384
 prompt tokens  20  [116, 257, 381, 32, 106, 117, 109, 112, 295, 349, 260, 355, 281, 258, 110, 352, 268, 108, 329, 115]
 matches reference prompt ids: true
 round trip: true
-logits         384  max|A - numpy| = 6.661338147750939e-16
-agrees within 0.0001: true
+logits         384  max|A - numpy| = 6.938893903907228e-16  (required < 0.0001: true)
 greedy         [79, 305, 82, 86, 56, 82, 374, 82]
 matches reference greedy ids: true
 cache vs recompute max|diff| = 0.0  identical: true
 continuation:  "O appRV8R kR"
-forward pass   27 ms for 20 tokens
-  stages ms    {"embed": 0, "attn0": 7, "mlp0": 6, "attn1": 7, "mlp1": 6, "head": 1}
+
+forward pass   11 ms for 20 tokens
+  stages ms    {"embed": 0, "attn0": 3, "mlp0": 2, "attn1": 3, "mlp1": 3, "head": 0}
 tokenize       1 ms
-generate       19 ms for 8 tokens (2.375 ms/token, 421.05263157894734 tokens/s)
+generate       7 ms for 8 tokens (0.875 ms/token, 1142.857142857143 tokens/s)
 
 per-step ms by prefix length (cached decode, 8 steps each):
-  prefix 1  2.5 ms/token  400.0 tokens/s
-  prefix 8  2.625 ms/token  380.95238095238096 tokens/s
-  prefix 20  2.375 ms/token  421.05263157894734 tokens/s
+  prefix 1  0.625 ms/token  1600.0 tokens/s
+  prefix 8  0.625 ms/token  1600.0 tokens/s
+  prefix 20  0.75 ms/token  1333.3333333333333 tokens/s
 ```
 
 Those numbers are from the compiled binary (`./build/a build examples/llm/main.astra -o /tmp/llm`),
@@ -57,9 +57,12 @@ binary sees, so `./llm /somewhere/else` works too.
 1. **tokenizer** — the prompt's token ids must equal the reference ids, and
    `decode(encode(x)) == x` for the prompt (including a UTF-8 round trip).
 2. **logits** — max `|logit_A - logit_numpy|` over the whole 384-entry
-   vocabulary must be under `1e-4`. It is ~1e-16: both sides upcast the same
-   `f32` weights and compute in `float64`, so the only difference is summation
-   order.
+   vocabulary must be under `1e-4`; the run prints the measured value and the
+   requirement together. It sits around `7e-16`, because both sides upcast the
+   same `f32` weights and compute in `float64`, so the only difference is
+   summation order — and that order is what any change to the kernels can move
+   in the last bits without any of it being visible at `1e-4`. The golden
+   `llm_logits_agreement` asserts the tolerance, not a digit string.
 3. **greedy ids** — 8 sampled ids must match the reference exactly. Logits
    that agree to 1e-16 make argmax agreement a real check rather than luck.
 4. **cache vs recompute** — the last steered token's logits, computed from the
@@ -67,6 +70,35 @@ binary sees, so `./llm /somewhere/else` works too.
    (`max|diff| = 0.0`). The cache shares every inner loop with the batch path
    so this can hold exactly; a difference of any size means the two paths
    drifted.
+
+## Kernel-backed `linear`
+
+`std:nn.linear` and `nn.matmul` used to be A-level loops, so every projection in
+this model ran interpreted — 12 matvecs plus a 384×64 output head per token.
+Both now call the runtime's matvec when the nested `[out][in]` layout is
+recognisable, accumulating each output element with one fma chain in ascending
+order and the bias last, which is the arithmetic of the loop they replace. The
+head is the same call, one matvec over the 384 embedding rows.
+
+Same build, four interleaved pairs (baseline via `A_STDLIB` pointing at the
+pre-change stdlib, so both columns share one binary):
+
+| | min / median ms/token |
+|---|---|
+| A-loop `nn.linear` | 2.88 / 3.44 |
+| kernel `linear` | 2.88 / 2.88 |
+| kernel `linear` + kernel head | **1.00 / 1.31** |
+
+The head was ~1.6 ms of a 2.9 ms token, which is why routing only the
+projections barely moves the total and routing the head halves it. On the
+compiled binary at an idle moment the whole example runs at 0.875 ms/token
+(1143 tokens/s) and prefills 20 tokens in 11 ms.
+
+The head's move is the one arithmetic change here: `_dot` over untyped
+parameters emitted a separate multiply and add, the kernel contracts to fma, so
+the printed agreement against NumPy went from `6.661338147750939e-16` to
+`6.938893903907228e-16` — 2.8e-17, twelve orders below the `1e-4` bar. The
+cache-parity check is unaffected and stays exact.
 
 ## Regenerate the checkpoint and the reference
 
