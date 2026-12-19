@@ -1,0 +1,48 @@
+# `for` over a syntactic iterable takes the same hoisted read a `while` does:
+# a `a..b` range, a list literal, and the `range` builtin. A `for` over a
+# variable keeps the per-get call, and so does a body that writes the map.
+fn by_range(m: {i64: i64}, n: i64) -> i64:
+  s = 0
+  for j in 0..n:
+    s = s + m[j]
+  return s
+
+fn by_list(m: {i64: i64}) -> i64:
+  s = 0
+  for j in [3, 1, 4]:
+    s = s + m[j]
+  return s
+
+fn by_range_call(m: {i64: i64}, n: i64) -> i64:
+  s = 0
+  for j in range(0, n, 2):
+    s = s + m[j]
+  return s
+
+fn by_variable(m: {i64: i64}, ks: [i64]) -> i64:
+  s = 0
+  for k in ks:
+    s = s + m[k]
+  return s
+
+fn writes_in_body(m: {i64: i64}, n: i64) -> i64:
+  s = 0
+  for j in 0..n:
+    m[j] = j * 2
+    s = s + m[j]
+  return s
+
+entry main():
+  m: {i64: i64} = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 9: 10}
+  print(by_range(m, 10))
+  print(by_list(m))
+  print(by_range_call(m, 10))
+  print(by_variable(m, [9, 0, 5]))
+  print(writes_in_body(m, 4))
+  print(m[3])
+  # nested: the inner loop reads the same map, the outer only counts
+  total = 0
+  for rep in 0..3:
+    for j in 0..4:
+      total = total + m[j]
+  print(total)
