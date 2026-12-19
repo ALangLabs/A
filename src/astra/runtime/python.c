@@ -728,6 +728,10 @@ static PyObj aval_to_py(aval v) {
     if (v == A_FALSE) { g_py.Py_IncRef(g_py.py_false); return g_py.py_false; }
     if (a_is_int(v)) return g_py.PyLong_FromLongLong(a_int_val(v));
     if (a_is_double(v)) return g_py.PyFloat_FromDouble(a_double_val(v));
+    if (a_is_char(v)) {
+        AStr *cs = astr_of_char(v);
+        return g_py.PyUnicode_DecodeUTF8(cs->data, (PySsize)cs->h.len, "strict");
+    }
     AObj *o = obj_of(v);
     if (o) {
         switch (o->type) {

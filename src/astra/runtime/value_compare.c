@@ -93,6 +93,9 @@ int values_equal(aval a, aval b) {
 }
 
 static int values_equal_body(aval a, aval b) {
+    /* Inline chars compare by code point without building any string, and a
+       char is still never equal to a str or an int (different kinds). */
+    if (a_is_char(a) && a_is_char(b)) return a_char_cp(a) == a_char_cp(b);
     int ka = kind_of(a), kb = kind_of(b);
     if (is_num(a) && is_num(b)) {
         if (is_int_val(a) && is_int_val(b))

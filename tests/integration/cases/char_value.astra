@@ -1,0 +1,44 @@
+# A char is a value: comparison, containers, printing, ordering and coercion
+# all behave the same whether it came from a string index, string iteration
+# or a char literal.
+s = "abc"
+c = s[0]
+
+print(type(c), c)
+print(c == 'a', c != 'a', 'a' == c, c == 'x')
+print(s[0] == s[0], s[0] == s[1])
+
+# Chars live in containers by value.
+print([s[0], s[1]])
+print(sorted([s[2], s[0], s[1]]))
+seen = []
+for ch in "abc":
+    seen.append(ch)
+print(seen, seen == [s[0], s[1], s[2]])
+
+# Dict keys: an indexed char and the matching literal are the same key.
+counts = {}
+for ch in "abca":
+    counts[ch] = counts.get(ch, 0) + 1
+print(counts, len(counts))
+d = {}
+d[s[0]] = 1
+d['a'] = 2
+print(d, d[s[0]], d['a'])
+
+# Printing and coercion.
+print(str(s[2]), f"[{s[0]}]", s[0] + "b", "x" + s[1], "".join(list("ab")))
+
+# Ordering follows the code point order of the characters.
+print('a' < 'b', s[0] < s[1], s[1] < s[0])
+
+# Multi-byte code points are values too, with their UTF-8 bytes intact.
+u = "hé€🎉"
+print(len(u), u[1], u[2], u[3])
+print(str(u[1]), "é" == str(u[1]), u[1] == u[1], u[1] == u[2])
+chars = list(u)
+print(chars, len(chars), chars[3] == u[3])
+blob = ""
+for ch in u:
+    blob = blob + ch
+print(blob, blob == u)

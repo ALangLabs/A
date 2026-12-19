@@ -351,6 +351,17 @@ aval a_char_new(const char *p, uint64_t len);
    avals, producing a rope for large results. a_str_cpcount is the cached
    code-point count used by len(). */
 AStr *astr_flat(aval v);
+/* String storage for an inline char (astr_flat equivalent): the ASCII code
+   points read from a static intern table, higher ones from the small-string
+   arena. Never returns NULL for a char aval. */
+AStr *astr_of_char(aval v);
+/* Any string-kind value, inline chars included. Use this instead of
+   obj_of()->type checks on paths that may receive a char. */
+static inline int a_is_strkind(aval v) {
+    if (a_is_char(v)) return 1;
+    AObj *o = obj_of(v);
+    return o && (o->type == T_STR || o->type == T_CHAR || o->type == T_ROPE);
+}
 /* Cached code-point count of a flat string-kind object (UINT32_MAX when the
    object is a rope that has not been counted). The count is also the ASCII
    proof: a code point occupies one byte only when every code point does, so

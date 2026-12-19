@@ -87,6 +87,13 @@ static uint64_t dict_key_hash(aval k) {
     }
     if (a_is_none(k) || k == A_TRUE || k == A_FALSE)
         return a_mix64(k ^ UINT64_C(0x517cc1b727220a95));
+    if (a_is_char(k)) {
+        /* Same bytes and the same T_CHAR tag salt the boxed char produced,
+           so an inline char keeps a char key's hash. */
+        AStr *cs = astr_of_char(k);
+        return a_mix64(a_fnv1a(cs->data, (uint64_t)cs->h.len) ^
+                       ((uint64_t)T_CHAR << 56));
+    }
     AObj *o = obj_of(k);
     if (o && (o->type == T_STR || o->type == T_CHAR || o->type == T_ROPE)) {
         /* FNV-1a over the bytes, then final mix. A rope hashes exactly like

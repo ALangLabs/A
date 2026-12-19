@@ -20,6 +20,7 @@ static A_RT_TLS char *g_small_str_end = NULL;
 int kind_of(aval v) {
     if (a_is_none(v)) return K_NONE;
     if (v == A_TRUE || v == A_FALSE) return K_BOOL;
+    if (a_is_char(v)) return K_CHAR;
     if (is_int_val(v)) return K_INT;
     if (a_is_double(v)) return K_FLOAT;
     AObj *o = obj_of(v);

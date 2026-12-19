@@ -80,6 +80,23 @@ static inline int a_is_ptr(aval v) {
 }
 static inline int a_is_none(aval v) { return v == A_NONE; }
 
+/* inline char: the whole code point lives in the payload, so an indexed
+ * character is a value in a register instead of a heap object. The low
+ * nibble 0xC keeps it disjoint from every other tagged encoding: pointers
+ * need nibble 0, inline ints keep bit0 set, and the small constants above
+ * use 0x2/0x4/0x6/0x8/0xA. A char is therefore never equal to an int, so
+ * `'a' == 97` stays false (K_CHAR vs K_INT) exactly as it is today. */
+#define A_CHAR_TAG (A_TAG | 0xCULL)
+static inline aval a_mkchar(uint32_t cp) {
+    return A_CHAR_TAG | ((uint64_t)cp << 4);
+}
+static inline int a_is_char(aval v) {
+    return A_IS_TAGGED(v) && (A_PAYLOAD(v) & 0xFULL) == 0xCULL;
+}
+static inline uint32_t a_char_cp(aval v) {
+    return (uint32_t)(A_PAYLOAD(v) >> 4);
+}
+
 /* builtin function ids (order is ABI: sema/codegen reference these) */
 enum {
     A_BI_PRINT = 0, A_BI_EPRINT, A_BI_LEN, A_BI_STR, A_BI_INT, A_BI_FLOAT,
