@@ -111,25 +111,23 @@ The whole-prefix pass and the step pass share `_project` and `_attend_row`
 rather than keeping two copies of the same loops, which is what makes the
 bit-for-bit check above meaningful.
 
-The sample output above is one quiet run of the compiled binary. The table
-below is two rounds of five interleaved before/after pairs from the same build
-on a shared machine (this laptop drifts ±20% between runs and other work was
-running, which is why the absolute numbers are larger — the speedup and the
-flatness are the claims, not the milliseconds):
+The sample output above is one quiet run of the compiled binary. The table is
+five interleaved before/after pairs from the same build, baseline and cached
+trees alternating, on a quiet machine:
 
 | | before | after |
 |---|---|---|
-| greedy decode | 55–117 ms/token | **4.1–8.4 ms/token** |
-| speedup | — | **13.4× / 18.6×** on min, 10.7× / 16.7× on median, per round |
-| prefill, 20 tokens | 45 / 49 ms | 47 / 59 ms — a few percent slower, and a per-prompt constant rather than per token |
+| greedy decode | 30.75–34.12 ms/token | **2.50–3.25 ms/token** |
+| speedup | — | **12.3×** on min, 12.55× on median |
+| prefill, 20 tokens | 26 ms | 26 ms |
 | per-step at prefix 1 / 8 / 20 | grows with the prefix | 2.5 / 2.6 / 2.4 ms — **flat** |
 | peak RSS | 77 MB | 77 MB |
 
-The small prefill cost is the price of sharing the loops: the whole-prefix pass
-now reaches `_attend_row` through a call with four arguments instead of running
-the same code inline. It buys the bit-for-bit check, and one token's worth of
-decode (2.4 ms) is smaller than the prefill difference, so the trade is worth
-taking for a decoder.
+Two further rounds on a loaded machine (other builds running) gave the same
+direction and larger spreads — 55–117 → 4.1–8.4 ms/token, 13.4×/10.7× and
+18.6×/16.7× — and in one of them prefill came out 20% slower, which the quiet
+round does not reproduce (26 → 26 ms). Treat prefill as unchanged within this
+laptop's ±20% drift, and the speedup and the flatness as the claims.
 
 The cache costs one tuple per layer per token and adds nothing to the
 checkpoint. What is still naive, and is not the language's fault: each head's
