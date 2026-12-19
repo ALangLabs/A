@@ -542,6 +542,22 @@ class MlirDialectEmitter {
     return r;
   }
   // typed args -> i64 result
+  // aval-ish i64 args -> f64 result (the unboxed double map read).
+  std::string callF64(const std::string& sym, const std::vector<std::string>& args) {
+    if (callRunsACode(sym)) flushShadows();
+    std::string r = nv();
+    std::string s = "  " + r + " = a.runtime.call \"" + sym + "\"(";
+    std::string tys;
+    for (size_t i = 0; i < args.size(); ++i) {
+      if (i) { s += ", "; tys += ", "; }
+      s += args[i];
+      tys += "i64";
+    }
+    s += ") {signature = \"" + runtimeSig(tys, "f64")
+         + "\"} : (" + tys + ") -> f64\n";
+    fn_ << s;
+    return r;
+  }
   std::string callI64T(const std::string& sym,
                        const std::vector<std::pair<std::string, std::string>>& args) {
     if (callRunsACode(sym)) flushShadows();
@@ -917,6 +933,11 @@ class MlirDialectEmitter {
   // (lambdas, parfors, thunks) use throwaway FnDecls that never match.
   std::unordered_map<const FnDecl*, std::unordered_map<std::string, std::string>>
       cleanLocalElem_;
+  // Per body: locals that are only ever used as the object of an index
+  // expression (never passed, returned, aliased or iterated bare). Their
+  // Sema map type is therefore the only way values got in, which is what
+  // licenses the unboxed map read.
+  std::unordered_map<const FnDecl*, std::unordered_set<std::string>> noEscapeLocal_;
   const FnDecl* curFnDecl_ = nullptr;
   // Subset of the clean proofs whose binding value is a FRESH array
   // constructor (literal/comprehension/repeat/concat — see
@@ -1034,6 +1055,11 @@ class MlirDialectEmitter {
     // so combined with the no-escape proof the AArr header is invariant.
     std::unordered_set<std::string> fresh;
     bool sawLambda = false;  // lambda captures every in-scope local by value
+    // Map licence pass: the object of an index or of a map METHOD call is a
+    // checked receiver, not an escape — the callee can only put values in
+    // that Sema type-checked against the map's own value type. Any other
+    // bare use (argument, return, alias, container) still escapes.
+    bool mapMode = false;
   };
 
   void elemScanPattern(const Pattern& p, ElemArrScan& sc) {
@@ -1044,6 +1070,20 @@ class MlirDialectEmitter {
     if (p.rangeEnd) elemScanExpr(*p.rangeEnd, false, sc);
     if (p.ctor) elemScanExpr(*p.ctor, false, sc);
     for (const Pattern& sub : p.subpatterns) elemScanPattern(sub, sc);
+  }
+
+  // Every method a statically-typed map can take. Dispatch goes through the
+  // receiver's own type, so a value that enters through one of these was
+  // checked by Sema against the map's value type — they are not escapes.
+  static bool mapMethodName(const std::string& n) {
+    static const char* names[] = {"keys",   "values",     "items",
+                                  "get",    "contains",   "len",
+                                  "copy",   "reserve",    "pop",
+                                  "remove_at", "clear",   "update",
+                                  "setdefault"};
+    for (const char* m : names)
+      if (n == m) return true;
+    return false;
   }
 
   void elemScanExpr(const Expr& e, bool idxObjPos, ElemArrScan& sc) {
@@ -1070,7 +1110,16 @@ class MlirDialectEmitter {
       }
       case ExprKind::Call: {
         const CallExpr& c = static_cast<const CallExpr&>(e);
-        elemScanExpr(*c.callee, false, sc);
+        if (sc.mapMode && c.callee && c.callee->kind == ExprKind::Field) {
+          const FieldExpr& f = static_cast<const FieldExpr&>(*c.callee);
+          if (f.object && f.object->kind == ExprKind::Ident && mapMethodName(f.field)) {
+            elemScanExpr(*f.object, true, sc);   // checked receiver
+          } else {
+            elemScanExpr(*c.callee, false, sc);
+          }
+        } else {
+          elemScanExpr(*c.callee, false, sc);
+        }
         for (const CallArg& a : c.args)
           if (a.value) elemScanExpr(*a.value, false, sc);
         return;
@@ -1404,11 +1453,26 @@ class MlirDialectEmitter {
     // an escaping closure could mutate the array invisibly to the scan.
     cleanLocalElem_.clear();
     invHdrLocal_.clear();
+    noEscapeLocal_.clear();
     auto scanBody = [&](const FnDecl* fn) {
       if (!fn || fn->body.empty()) return;
       ElemArrScan ls;
       elemScanStmts(fn->body, ls);
       if (ls.sawLambda) return;
+      // Map licence pass: same traversal, mapMode on. A local written once,
+      // never passed/returned/aliased and never a param takes the unboxed
+      // map read (the binding's Sema type is then the only way values got
+      // in).
+      ElemArrScan ms;
+      ms.mapMode = true;
+      elemScanStmts(fn->body, ms);
+      if (!ms.sawLambda) {
+        std::unordered_set<std::string> mp;
+        for (const ParamDecl& pr : fn->params) mp.insert(pr.name);
+        for (const auto& kv : ms.writes)
+          if (kv.second == 1 && !mp.count(kv.first) && !ms.bad.count(kv.first))
+            noEscapeLocal_[fn].insert(kv.first);
+      }
       // Params are bound before the body runs: a param reassigned exactly
       // once still exposes the caller's value to earlier uses, so param
       // names can never qualify as clean locals.
@@ -3059,6 +3123,37 @@ class MlirDialectEmitter {
     fn_ << "  llvm.br ^" << ldone << "(" << r2 << " : i64)\n";
     std::string rres = nv();
     fn_ << "^" << ldone << "(" << rres << ": i64):\n";
+    return rres;
+  }
+
+  // `m[k]` on a map Sema proved to hold Int or Float values: the asm-visible
+  // fast block calls the unboxed read, the slow block keeps a_getitem and
+  // converts with the total unbox helpers (a_unboxint_fast / num_to_double),
+  // so a receiver that turns out not to be a dict still produces the same
+  // value and the same panic. Returns the raw scalar SSA name.
+  std::string emitDictUnboxedRead(const std::string& obj, const std::string& key,
+                                  const std::string& vk) {
+    std::string lguard = nl(), lfast = nl(), lslow = nl(), ldone = nl();
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lguard << ", ^" << lslow << "\n";
+    fn_ << "^" << lguard << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string tc = nv();
+    fn_ << "  " << tc << " = llvm.mlir.constant(4 : i32) : i32\n";
+    std::string ok = icmp("eq", tyv, tc, "i32");
+    fn_ << "  llvm.cond_br " << ok << ", ^" << lfast << ", ^" << lslow << "\n";
+    fn_ << "^" << lfast << ":\n";
+    std::string fast = vk == "f64" ? callF64("a_dict_at_f64", {obj, key})
+                                   : callI64("a_dict_at_i64", {obj, key});
+    fn_ << "  llvm.br ^" << ldone << "(" << fast << " : " << vk << ")\n";
+    fn_ << "^" << lslow << ":\n";
+    std::string av = callI64("a_getitem", {obj, key});
+    std::string slow = vk == "f64" ? callF64("num_to_double", {av})
+                                   : callI64("a_unboxint_fast", {av});
+    fn_ << "  llvm.br ^" << ldone << "(" << slow << " : " << vk << ")\n";
+    std::string rres = nv();
+    fn_ << "^" << ldone << "(" << rres << ": " << vk << "):\n";
     return rres;
   }
 
@@ -5137,6 +5232,39 @@ class MlirDialectEmitter {
   // qualify — evaluation order (object then index) is preserved either
   // way, and nothing is emitted before the checks pass.
   TypedVal tryTypedIndexLoad(const IndexExpr& ix) {
+    // Map receiver whose VALUE type Sema proved scalar: read the value
+    // unboxed so the surrounding arithmetic stays on the raw scalar path.
+    // Without this, `acc + m[k]` boxes the key, calls a_dict_at, then boxes
+    // acc, adds through a_add_fast and unboxes again — the value round trip
+    // was ~35% of a map statement (measured).
+    {
+      TypePtr ot = ix.object->inferredType
+                       ? resolveType(ix.object->inferredType)
+                       : nullptr;
+      if (ot && ot->kind == TypeKind::Map && ot->params.size() == 1 &&
+          ot->params[0]) {
+        const std::string vk = elemScalarKindOf(ot->params[0]);
+        // The unboxed read is licensed only when the map cannot have been
+        // filled through an `any`-typed alias: a map passed to a call, or
+        // reachable from another binding, may hold a value of any kind, and
+        // the fast path returns a raw scalar. Everything else keeps the
+        // generic a_getitem contract.
+        const bool escaped =
+            ix.object->kind != ExprKind::Ident || !curFnDecl_ ||
+            !noEscapeLocal_[curFnDecl_].count(
+                static_cast<const IdentExpr&>(*ix.object).name);
+        if ((vk == "i64" || vk == "f64") && !escaped) {
+          std::string objc = evalExpr(*ix.object);
+          if (!objc.empty() && !failed_) {
+            TypedVal itc = evalExprT(*ix.index);
+            if (!failed_) {
+              std::string raw = emitDictUnboxedRead(objc, boxToAval(itc), vk);
+              if (!failed_) return {raw, vk};
+            }
+          }
+        }
+      }
+    }
     // Two tiers: a name the whole-program/per-body scan proved element-clean
     // takes the flag-guarded raw load (and, when the array is fresh, the
     // header-invariant one). Any *other* object expression — a row alias like

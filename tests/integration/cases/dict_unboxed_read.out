@@ -1,0 +1,7 @@
+local loop 60 10 30
+local keys() 60
+f64 loop 2.0
+str keys 3
+escaped map 10 20 60
+nonscalar 2
+after churn 22 40 4
