@@ -440,89 +440,113 @@
    "name": "alloc",
    "module": "arena",
    "symbol": "arena_alloc",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "arena_alloc(allocator, size) -> i64",
+   "summary": "Allocates bytes and returns a handle; errors when out of space.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "new",
    "module": "arena",
    "symbol": "arena_new",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    1
+   ],
+   "signature": "arena_new(capacity) -> Allocator",
+   "summary": "Bump allocator: allocations are fast, release is all-or-nothing.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "pool",
    "module": "arena",
    "symbol": "arena_pool",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "arena_pool(capacity) -> Allocator",
+   "summary": "Pool allocator: released blocks are reused for equal sizes.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "region",
    "module": "arena",
    "symbol": "arena_region",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "arena_region(capacity) -> Allocator",
+   "summary": "Region allocator: releases must happen in reverse allocation order.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "release",
    "module": "arena",
    "symbol": "arena_release",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "arena_release(allocator, handle)",
+   "summary": "Returns an allocation to the allocator.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "reset",
    "module": "arena",
    "symbol": "arena_reset",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "arena_reset(allocator)",
+   "summary": "Frees every allocation the allocator owns.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "total",
    "module": "arena",
    "symbol": "arena_total",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "arena_total(allocator) -> i64",
+   "summary": "Bytes of capacity.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "used",
    "module": "arena",
    "symbol": "arena_used",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "arena_used(allocator) -> i64",
+   "summary": "Bytes currently handed out.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_arena.hpp",
+   "documented": true
   },
   {
    "name": "cancel",
@@ -532,11 +556,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "cancel(handle) -> handle",
+   "summary": "Cancellation hook; currently a no-op (fibers are cooperative).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
+   "documented": true
   },
   {
    "name": "done",
@@ -546,24 +570,24 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "done(handle) -> bool",
+   "summary": "Non-blocking check whether a spawned task has finished.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
+   "documented": true
   },
   {
    "name": "join",
    "module": "async",
    "symbol": "fib_join",
    "arity": [
-    2,
-    2
+    1,
+    1
    ],
-   "signature": "join",
-   "summary": "join(values, separator) -> String",
+   "signature": "join(handle) -> result",
+   "summary": "Waits for a spawned task and returns its result (once per handle).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
   },
   {
@@ -574,8 +598,8 @@
     1,
     1
    ],
-   "signature": "sleep",
-   "summary": "sleep(milliseconds)",
+   "signature": "sleep(milliseconds)",
+   "summary": "Pauses for a non-negative duration.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -588,33 +612,39 @@
     1,
     64
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "spawn(fn, *args) -> handle",
+   "summary": "Runs fn on a cooperative fiber; returns a task handle immediately.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
+   "documented": true
   },
   {
    "name": "decode",
    "module": "binary",
    "symbol": "binary_decode",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "binary.decode(bytes) -> Json?",
+   "summary": "Decodes bytes; malformed or truncated input yields None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "encode",
    "module": "binary",
    "symbol": "binary_encode",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "binary.encode(value) -> [i64]",
+   "summary": "Self-describing bytes, one entry per byte (0-255).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "all",
@@ -624,8 +654,8 @@
     1,
     2
    ],
-   "signature": "all",
-   "summary": "all(values, fn) -> bool",
+   "signature": "all(values, fn) -> bool",
+   "summary": "True when the predicate holds for every element.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -638,8 +668,8 @@
     1,
     2
    ],
-   "signature": "any",
-   "summary": "any(values, fn) -> bool",
+   "signature": "any(values, fn) -> bool",
+   "summary": "True when the predicate holds for some element.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -652,8 +682,8 @@
     2,
     2
    ],
-   "signature": "filter",
-   "summary": "filter(values, fn) -> array",
+   "signature": "filter(values, fn) -> array",
+   "summary": "Keeps the elements for which a predicate is true.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -666,8 +696,8 @@
     2,
     2
    ],
-   "signature": "join",
-   "summary": "join(values, separator) -> String",
+   "signature": "join(values, separator) -> String",
+   "summary": "Concatenates an array of strings with a separator.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -677,11 +707,11 @@
    "module": "collections",
    "symbol": "len",
    "arity": [
-    0,
-    0
+    1,
+    1
    ],
-   "signature": "len",
-   "summary": "len(value) -> i64",
+   "signature": "len(value) -> i64",
+   "summary": "Length of a string, array, map, or set.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -694,8 +724,8 @@
     2,
     2
    ],
-   "signature": "map",
-   "summary": "map(values, fn) -> array",
+   "signature": "map(values, fn) -> array",
+   "summary": "Applies a function to every element.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -708,8 +738,8 @@
     3,
     3
    ],
-   "signature": "reduce",
-   "summary": "reduce(values, initial, fn) -> value",
+   "signature": "reduce(values, initial, fn) -> value",
+   "summary": "Folds an array from left to right.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -722,8 +752,8 @@
     0,
     1
    ],
-   "signature": "set",
-   "summary": "set(values) -> Set",
+   "signature": "set(values) -> Set",
+   "summary": "Builds a set from an array, range, set, or string.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -736,8 +766,8 @@
     1,
     2
    ],
-   "signature": "sum",
-   "summary": "sum(values) -> number",
+   "signature": "sum(values) -> number",
+   "summary": "Sum of an array of numbers.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -750,8 +780,8 @@
     1,
     2
    ],
-   "signature": "assert",
-   "summary": "assert(condition[, message])",
+   "signature": "assert(condition[, message])",
+   "summary": "Runtime error when the condition is false.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -764,8 +794,8 @@
     2,
     3
    ],
-   "signature": "assert_eq",
-   "summary": "assert_eq(actual, expected[, message])",
+   "signature": "assert_eq(actual, expected[, message])",
+   "summary": "Runtime error when the two values differ.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -778,8 +808,8 @@
     2,
     2
    ],
-   "signature": "bytes_append",
-   "summary": "core.bytes_append(dst, src) -> None",
+   "signature": "core.bytes_append(dst, src) -> None",
+   "summary": "Grow a Bytes in place; src may be Bytes, String, [i64] or a single ",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -788,9 +818,12 @@
    "name": "bytes_new",
    "module": "core",
    "symbol": "bytes_new",
-   "arity": null,
-   "signature": "bytes_new",
-   "summary": "core.bytes_new([x]) -> Bytes",
+   "arity": [
+    0,
+    1
+   ],
+   "signature": "core.bytes_new([x]) -> Bytes",
+   "summary": "Build a Bytes buffer: no argument is empty, an i64 is that many zero ",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -803,8 +836,8 @@
     1,
     1
    ],
-   "signature": "bytes_to_str",
-   "summary": "core.bytes_to_str(b) -> String?",
+   "signature": "core.bytes_to_str(b) -> String?",
+   "summary": "UTF-8 text of a Bytes value; None when the payload is not valid UTF-8.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -817,11 +850,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "core.bytes_utf8_decode(bytes) -> String?",
+   "summary": "Validating one-pass UTF-8 decode of an [i64] byte array; None when malformed.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
+   "documented": true
   },
   {
    "name": "bytes_utf8_encode",
@@ -831,11 +864,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "core.bytes_utf8_encode(s) -> [i64]",
+   "summary": "One-pass UTF-8 byte array of a string (std:bytes hot path).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
+   "documented": true
   },
   {
    "name": "fn_doc",
@@ -845,8 +878,8 @@
     1,
     1
    ],
-   "signature": "fn_doc",
-   "summary": "fn_doc(fn) -> String",
+   "signature": "fn_doc(fn) -> String",
+   "summary": "Docstring attached to a function at compile time; empty string when absent.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -859,8 +892,8 @@
     1,
     1
    ],
-   "signature": "fn_signature",
-   "summary": "fn_signature(fn) -> String",
+   "signature": "fn_signature(fn) -> String",
+   "summary": "Compile-time signature text \"name(p1, p2)\" for a function value; name only when unknown.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -873,8 +906,8 @@
     0,
     1
    ],
-   "signature": "panic",
-   "summary": "panic(message)",
+   "signature": "panic(message)",
+   "summary": "Aborts with exit status 2 and the message.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -887,8 +920,8 @@
     1,
     1
    ],
-   "signature": "struct_methods",
-   "summary": "struct_methods(value) -> [String]",
+   "signature": "struct_methods(value) -> [String]",
+   "summary": "Method names declared on a struct (including inherited); empty list otherwise.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -901,8 +934,8 @@
     1,
     1
    ],
-   "signature": "struct_name",
-   "summary": "struct_name(value) -> String",
+   "signature": "struct_name(value) -> String",
+   "summary": "Declared class name for a struct instance; empty string otherwise.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -912,13 +945,13 @@
    "module": "env",
    "symbol": "os_environ",
    "arity": [
-    1,
-    2
+    0,
+    0
    ],
-   "signature": "all",
-   "summary": "all(values, fn) -> bool",
+   "signature": "fs.environ() -> {String: String}",
+   "summary": "Every environment variable as a map (the \"=C:=...\" pseudo entries ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
    "documented": true
   },
   {
@@ -929,11 +962,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "env.get(name) -> String",
+   "summary": "Environment variable value, or empty.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "getenv",
@@ -943,36 +976,39 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getenv(key: String) -> String | None",
+   "summary": "None when the key is unset, so an empty value stays distinguishable ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "set",
    "module": "env",
    "symbol": "os_setenv",
    "arity": [
-    0,
-    1
+    2,
+    3
    ],
-   "signature": "set",
-   "summary": "set(values) -> Set",
+   "signature": "fs.setenv(key: String, value: String, overwrite: bool = true) -> void",
+   "summary": "Sets a variable for this process; with overwrite false an existing ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
    "documented": true
   },
   {
    "name": "unset",
    "module": "env",
    "symbol": "os_unsetenv",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "fs.unsetenv(key: String) -> void",
+   "summary": "Removes the variable if it is set; panics on failure. env.unset is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "access",
@@ -982,11 +1018,11 @@
     1,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.access(path: String, mode: i64 = 0) -> bool",
+   "summary": "POSIX access(2): true when `mode` (0 F_OK, 1 X_OK, 2 W_OK, 4 R_OK) is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "append_file",
@@ -996,8 +1032,8 @@
     2,
     2
    ],
-   "signature": "append_file",
-   "summary": "append_file(path, content: String | Bytes)",
+   "signature": "append_file(path, content: String | Bytes)",
+   "summary": "Appends text or bytes to a file.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1010,8 +1046,8 @@
     0,
     0
    ],
-   "signature": "args",
-   "summary": "args() -> [String]",
+   "signature": "args() -> [String]",
+   "summary": "The program's arguments, without the program path. `a run prog.astra a b` forwards the words after the file, so a compiled binary and `a run` see the same list.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1024,11 +1060,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.chdir(path: String) -> void",
+   "summary": "Changes the process working directory; panics with the errno text when it cannot.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "chmod",
@@ -1038,11 +1074,11 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.chmod(path: String, mode: i64) -> void",
+   "summary": "Panics on failure. Windows maps only the owner-write bit ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "chown",
@@ -1052,11 +1088,11 @@
     3,
     3
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.chown(path: String, uid: i64, gid: i64) -> void",
+   "summary": "Panics on failure; not supported on Windows (it panics there).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "cpu_count",
@@ -1066,11 +1102,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.cpu_count() -> i64",
+   "summary": "Number of online CPUs.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "create_dir",
@@ -1080,8 +1116,8 @@
     1,
     1
    ],
-   "signature": "create_dir",
-   "summary": "create_dir(path)",
+   "signature": "create_dir(path)",
+   "summary": "Creates a directory and any missing parents.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1094,8 +1130,8 @@
     0,
     0
    ],
-   "signature": "current_dir",
-   "summary": "current_dir() -> String",
+   "signature": "current_dir() -> String",
+   "summary": "The process working directory.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1108,11 +1144,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.disk_usage(path: String) -> (i64, i64, i64)",
+   "summary": "(total, used, free) bytes on the filesystem holding `path`, from ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "environ",
@@ -1122,11 +1158,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.environ() -> {String: String}",
+   "summary": "Every environment variable as a map (the \"=C:=...\" pseudo entries ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "exit",
@@ -1136,11 +1172,11 @@
     0,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.exit(code: i64 = 0) -> void",
+   "summary": "Flushes stdout and stderr, then terminates the process immediately ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "file_exists",
@@ -1150,8 +1186,8 @@
     1,
     1
    ],
-   "signature": "file_exists",
-   "summary": "file_exists(path) -> bool",
+   "signature": "file_exists(path) -> bool",
+   "summary": "Whether a path exists.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1164,8 +1200,8 @@
     1,
     1
    ],
-   "signature": "file_size",
-   "summary": "file_size(path) -> int",
+   "signature": "file_size(path) -> int",
+   "summary": "Size of a file in bytes, or -1.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1178,11 +1214,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getegid() -> i64",
+   "summary": "Effective group id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getenv",
@@ -1192,11 +1228,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getenv(key: String) -> String | None",
+   "summary": "None when the key is unset, so an empty value stays distinguishable ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "geteuid",
@@ -1206,11 +1242,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.geteuid() -> i64",
+   "summary": "Effective user id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getgid",
@@ -1220,11 +1256,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getgid() -> i64",
+   "summary": "Real group id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "gethostname",
@@ -1234,11 +1270,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.gethostname() -> String",
+   "summary": "The machine's host name; panics when the system cannot report it.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getloadavg",
@@ -1248,11 +1284,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getloadavg() -> [f64]",
+   "summary": "The 1-, 5- and 15-minute load averages.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getlogin",
@@ -1262,11 +1298,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getlogin() -> String",
+   "summary": "The login name, falling back to $USER then $LOGNAME ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getpagesize",
@@ -1276,11 +1312,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getpagesize() -> i64",
+   "summary": "The system memory page size in bytes (4096 when sysconf reports ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getpid",
@@ -1290,11 +1326,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getpid() -> i64",
+   "summary": "This process's id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getppid",
@@ -1304,11 +1340,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getppid() -> i64",
+   "summary": "The parent process's id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "getuid",
@@ -1318,11 +1354,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.getuid() -> i64",
+   "summary": "Real user id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "ismount",
@@ -1332,11 +1368,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.ismount(path: String) -> bool",
+   "summary": "True when the path is a mount point: its device id differs from its ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "kill",
@@ -1346,11 +1382,11 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.kill(pid: i64, signal: i64) -> void",
+   "summary": "POSIX kill(2); panics when the signal cannot be delivered. Windows ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "link",
@@ -1360,11 +1396,11 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.link(src: String, dst: String) -> void",
+   "summary": "Creates a hard link `dst` to `src`; panics on failure, and is not ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "list_dir",
@@ -1374,8 +1410,8 @@
     1,
     1
    ],
-   "signature": "list_dir",
-   "summary": "list_dir(path) -> [String]",
+   "signature": "list_dir(path) -> [String]",
+   "summary": "Sorted entry names of a directory.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1388,11 +1424,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.lstat(path: String) -> (i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, bool, bool, bool)",
+   "summary": "Like fs.stat but does not follow a symlink, so is_symlink can be true. ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "mkdir",
@@ -1402,11 +1438,11 @@
     1,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.mkdir(path: String, mode: i64 = 0o777) -> void",
+   "summary": "Creates ONE directory (no parents); panics with the errno text when it ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "popen",
@@ -1416,11 +1452,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.popen(command: String) -> String",
+   "summary": "Runs the shell command and returns its stdout; stderr is not captured. ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "read_bytes",
@@ -1430,8 +1466,8 @@
     1,
     1
    ],
-   "signature": "read_bytes",
-   "summary": "read_bytes(path) -> [i64]",
+   "signature": "read_bytes(path) -> [i64]",
+   "summary": "Reads an entire file as byte values 0-255.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1444,8 +1480,8 @@
     1,
     1
    ],
-   "signature": "read_file",
-   "summary": "read_file(path) -> String",
+   "signature": "read_file(path) -> String",
+   "summary": "Reads an entire text file.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1458,11 +1494,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.readlink(path: String) -> String",
+   "summary": "The target of a symbolic link, read with a buffer that doubles ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "remove_dir",
@@ -1472,8 +1508,8 @@
     1,
     1
    ],
-   "signature": "remove_dir",
-   "summary": "remove_dir(path)",
+   "signature": "remove_dir(path)",
+   "summary": "Removes an empty directory.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1486,8 +1522,8 @@
     1,
     1
    ],
-   "signature": "remove_file",
-   "summary": "remove_file(path)",
+   "signature": "remove_file(path)",
+   "summary": "Deletes a file.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1500,8 +1536,8 @@
     2,
     2
    ],
-   "signature": "rename",
-   "summary": "rename(old, new)",
+   "signature": "rename(old, new)",
+   "summary": "Renames or moves a path.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1514,11 +1550,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.rmdir(path: String) -> void",
+   "summary": "Removes an empty directory; panics when it is missing or not empty.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "setenv",
@@ -1528,11 +1564,11 @@
     2,
     3
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.setenv(key: String, value: String, overwrite: bool = true) -> void",
+   "summary": "Sets a variable for this process; with overwrite false an existing ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "stat",
@@ -1542,11 +1578,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.stat(path: String) -> (i64, i64, i64, i64, i64, i64, i64, f64, f64, f64, bool, bool, bool)",
+   "summary": "Follows symlinks. A 13-element tuple: mode, ino, dev, nlink, uid, gid, ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "symlink",
@@ -1556,11 +1592,11 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.symlink(target: String, link: String) -> void",
+   "summary": "Creates a symbolic link at `link` pointing at `target`; panics on ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "system",
@@ -1570,11 +1606,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.system(command: String) -> i64",
+   "summary": "Runs a shell and returns the exit STATUS, not the raw wait word: a ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "truncate",
@@ -1584,11 +1620,11 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.truncate(path: String, length: i64) -> void",
+   "summary": "Sets the file length, zero-filling when it grows; panics on failure.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "umask",
@@ -1598,11 +1634,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.umask(mask: i64) -> i64",
+   "summary": "Sets the process file-mode creation mask and returns the previous one; ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "uname",
@@ -1612,11 +1648,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.uname() -> (String, String, String, String, String)",
+   "summary": "(sysname, nodename, release, version, machine); the three middle ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "unsetenv",
@@ -1626,11 +1662,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.unsetenv(key: String) -> void",
+   "summary": "Removes the variable if it is set; panics on failure. env.unset is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "urandom",
@@ -1640,11 +1676,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.urandom(n: i64) -> [i64]",
+   "summary": "n cryptographically secure bytes as integers 0..255 (the shape of ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "utime",
@@ -1654,11 +1690,11 @@
     1,
     3
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "fs.utime(path: String, atime: f64 = now, mtime: f64 = now) -> void",
+   "summary": "Sets access and modification times in seconds since the epoch; omitting ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_fs.hpp",
+   "documented": true
   },
   {
    "name": "write_bytes",
@@ -1668,8 +1704,8 @@
     2,
     2
    ],
-   "signature": "write_bytes",
-   "summary": "write_bytes(path, bytes: [i64])",
+   "signature": "write_bytes(path, bytes: [i64])",
+   "summary": "Writes byte values 0-255 to a file.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1682,8 +1718,8 @@
     2,
     2
    ],
-   "signature": "write_file",
-   "summary": "write_file(path, content: String | Bytes)",
+   "signature": "write_file(path, content: String | Bytes)",
+   "summary": "Creates or replaces a file with text or bytes.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1693,8 +1729,8 @@
    "module": "io",
    "symbol": "eprint",
    "arity": null,
-   "signature": "eprint",
-   "summary": "eprint(*objects, sep: String = \" \", end: String = \"\\n\", file: IO = stderr, flush: bool = false) -> void",
+   "signature": "eprint(*objects, sep: String = \" \", end: String = \"\\n\", file: IO = stderr, flush: bool = false) -> void",
+   "summary": "Writes values to standard error (or file), separated, with an ending.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1707,8 +1743,8 @@
     0,
     0
    ],
-   "signature": "flush",
-   "summary": "flush()",
+   "signature": "flush()",
+   "summary": "Flushes buffered standard output.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1721,8 +1757,8 @@
     0,
     1
    ],
-   "signature": "input",
-   "summary": "input([prompt]) -> String",
+   "signature": "input([prompt]) -> String",
+   "summary": "Reads one line from standard input.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1732,8 +1768,8 @@
    "module": "io",
    "symbol": "print",
    "arity": null,
-   "signature": "print",
-   "summary": "print(*objects, sep: String = \" \", end: String = \"\\n\", file: IO = stdout, flush: bool = false) -> void",
+   "signature": "print(*objects, sep: String = \" \", end: String = \"\\n\", file: IO = stdout, flush: bool = false) -> void",
+   "summary": "Writes values to a stream, separated, with an ending.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
    "documented": true
@@ -1742,196 +1778,235 @@
    "name": "as_array",
    "module": "json",
    "symbol": "json_as_array",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_array(doc) -> [Json]?",
+   "summary": "A JSON array, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "as_bool",
    "module": "json",
    "symbol": "json_as_bool",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_bool(doc) -> bool?",
+   "summary": "A JSON bool, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "as_float",
    "module": "json",
    "symbol": "json_as_float",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_float(doc) -> f64?",
+   "summary": "Any JSON number as f64, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "as_int",
    "module": "json",
    "symbol": "json_as_int",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_int(doc) -> i64?",
+   "summary": "An integral JSON number as i64, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "as_map",
    "module": "json",
    "symbol": "json_as_map",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_map(doc) -> {String: Json}?",
+   "summary": "A JSON object as a map, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "as_str",
    "module": "json",
    "symbol": "json_as_str",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.as_str(doc) -> String?",
+   "summary": "The JSON string, or None when the kind differs.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "at",
    "module": "json",
    "symbol": "json_at",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "json.at(doc, index) -> Json?",
+   "summary": "Value at an array index, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "delete",
    "module": "json",
    "symbol": "json_delete",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "json.delete(doc, key) -> bool",
+   "summary": "Removes key from a dict or class instance; true when it existed.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "get",
    "module": "json",
    "symbol": "json_get",
    "arity": [
-    1,
+    2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "json.get(doc, key) -> Json?",
+   "summary": "Value for an object key, or None.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "has",
    "module": "json",
    "symbol": "json_has",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "json.has(doc, key) -> bool",
+   "summary": "Key presence in an object.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "is_valid",
    "module": "json",
    "symbol": "json_is_valid",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.is_valid(text) -> bool",
+   "summary": "Whether the text parses, without raising errors.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "keys",
    "module": "json",
    "symbol": "json_keys",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.keys(doc) -> [String]",
+   "summary": "Object keys in document order.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "kind",
    "module": "json",
    "symbol": "json_type",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.kind(doc) -> String",
+   "summary": "One of null, bool, int, float, string, array, object.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "len",
    "module": "json",
    "symbol": "json_len",
    "arity": [
-    0,
-    0
+    1,
+    1
    ],
-   "signature": "len",
-   "summary": "len(value) -> i64",
+   "signature": "json.len(doc) -> i64",
+   "summary": "Members of an array or object, characters of a string.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
    "documented": true
   },
   {
    "name": "parse",
    "module": "json",
    "symbol": "json_parse",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "json.parse(text) -> Json",
+   "summary": "Parses one JSON document; malformed input is a runtime error.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "pretty",
    "module": "json",
    "symbol": "json_pretty",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "json.pretty(value) -> String",
+   "summary": "Indented JSON text with two-space indent.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "set",
    "module": "json",
    "symbol": "json_set",
    "arity": [
-    0,
-    1
+    3,
+    3
    ],
-   "signature": "set",
-   "summary": "set(values) -> Set",
+   "signature": "json.set(doc, key, value) -> Json",
+   "summary": "Stores value under key in a dict or class instance (live mutation); returns value.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
    "documented": true
   },
   {
@@ -1939,869 +2014,998 @@
    "module": "json",
    "symbol": "json_stringify",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "json.stringify(value) -> String",
+   "summary": "Compact JSON text for any serializable A value.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_json.hpp",
+   "documented": true
   },
   {
    "name": "argmax",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_argmax",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.argmax(xs) -> i64",
+   "summary": "Index of the first maximum in a non-empty array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "argmin",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_argmin",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.argmin(xs) -> i64",
+   "summary": "Index of the first minimum in a non-empty array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "attention",
    "module": "kernel_ops",
    "symbol": "kernels_attention",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.attention(q, k, v) -> [f64]",
+   "summary": "Single-head scaled dot-product attention output for one query.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "attention_scores",
    "module": "kernel_ops",
    "symbol": "kernels_attention_scores",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.attention_scores(q, k) -> [f64]",
+   "summary": "Scaled dot-product attention scores for one query and a key matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "avg_pool1d",
    "module": "kernel_ops",
    "symbol": "kernels_avg_pool1d",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.avg_pool1d(input, size, stride) -> [f64]",
+   "summary": "1D average pooling.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "bias_relu",
    "module": "kernel_ops",
    "symbol": "kernels_bias_relu",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.bias_relu(xs, bias) -> [f64]",
+   "summary": "Elementwise max(x + bias, 0) as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "colsum",
    "module": "kernel_ops",
    "symbol": "kernels_colsum",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.colsum(mat) -> [f64]",
+   "summary": "Sum of each matrix column; the bias gradient of a linear layer.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "conv1d",
    "module": "kernel_ops",
    "symbol": "kernels_conv1d",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.conv1d(input, kernel, stride) -> [number]",
+   "summary": "1D cross-correlation convolution.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dequantize_int8",
    "module": "kernel_ops",
    "symbol": "kernels_dequantize_int8",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dequantize_int8(xs, scale) -> [f64]",
+   "summary": "Dequantizes int8 values by a positive scale.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "diag",
    "module": "kernel_ops",
    "symbol": "kernels_diag",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.diag(mat) -> [number]",
+   "summary": "Main diagonal of a rectangular numeric matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dot",
    "module": "kernel_ops",
    "symbol": "kernels_dot",
-   "arity": null,
-   "signature": "dot",
-   "summary": "dot(a, b) -> f64",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dot(a, b) -> number",
+   "summary": "Dot product of two equal-length numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
    "documented": true
   },
   {
    "name": "dt_bits",
    "module": "kernel_ops",
    "symbol": "kernels_dt_bits",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_bits(x, dtype) -> i64",
+   "summary": "Packed bit pattern of x in dtype (f32: 32 bits, bf16/f16: 16 bits, f64: 64 bits).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_bits_arr",
    "module": "kernel_ops",
    "symbol": "kernels_dt_bits_arr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_bits_arr(xs, dtype) -> [i64]",
+   "summary": "Packed bit patterns of every element in dtype.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_from_bits",
    "module": "kernel_ops",
    "symbol": "kernels_dt_from_bits",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_from_bits(bits, dtype) -> f64",
+   "summary": "Decodes a packed bit pattern produced by dt_bits back to f64.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_from_bits_arr",
    "module": "kernel_ops",
    "symbol": "kernels_dt_from_bits_arr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_from_bits_arr(bits, dtype) -> [f64]",
+   "summary": "Decodes packed bit patterns back to f64 values.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_itemsize",
    "module": "kernel_ops",
    "symbol": "kernels_dt_itemsize",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.dt_itemsize(dtype) -> i64",
+   "summary": "Packed element width in bytes (8/4/2/2).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_name",
    "module": "kernel_ops",
    "symbol": "kernels_dt_name",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.dt_name(dtype) -> str",
+   "summary": "Canonical dtype name: 'f64', 'f32', 'bf16' or 'f16'.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_round",
    "module": "kernel_ops",
    "symbol": "kernels_dt_round",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_round(x, dtype) -> f64",
+   "summary": "Rounds x to the given low-precision dtype (0=f64, 1=f32, 2=bf16, 3=f16); the canonical cast.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "dt_round_arr",
    "module": "kernel_ops",
    "symbol": "kernels_dt_round_arr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.dt_round_arr(xs, dtype) -> [f64]",
+   "summary": "Rounds every element to the given low-precision dtype.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "elu",
    "module": "kernel_ops",
    "symbol": "kernels_elu",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.elu(xs, alpha) -> [f64]",
+   "summary": "Elementwise exponential linear unit.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "eye",
    "module": "kernel_ops",
    "symbol": "kernels_eye",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.eye(n) -> [[i64]]",
+   "summary": "n by n identity matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "full",
    "module": "kernel_ops",
    "symbol": "kernels_full",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.full(shape, value) -> array",
+   "summary": "Nested array filled with a numeric value.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_add",
    "module": "kernel_ops",
    "symbol": "kernels_fused_add",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_add(a, b) -> [number]",
+   "summary": "Elementwise a + b over two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_clamp",
    "module": "kernel_ops",
    "symbol": "kernels_fused_clamp",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.fused_clamp(xs, low, high) -> [number]",
+   "summary": "Elementwise clamp of xs into [low, high].",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_div",
    "module": "kernel_ops",
    "symbol": "kernels_fused_div",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_div(a, b) -> [number]",
+   "summary": "Elementwise a / b over two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_exp",
    "module": "kernel_ops",
    "symbol": "kernels_fused_exp",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_exp(xs) -> [f64]",
+   "summary": "Elementwise e^x as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_log",
    "module": "kernel_ops",
    "symbol": "kernels_fused_log",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_log(xs) -> [f64]",
+   "summary": "Elementwise natural log as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_max",
    "module": "kernel_ops",
    "symbol": "kernels_fused_max",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_max(a, b) -> [number]",
+   "summary": "Elementwise maximum of two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_min",
    "module": "kernel_ops",
    "symbol": "kernels_fused_min",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_min(a, b) -> [number]",
+   "summary": "Elementwise minimum of two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_mul",
    "module": "kernel_ops",
    "symbol": "kernels_fused_mul",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_mul(a, b) -> [number]",
+   "summary": "Elementwise a * b over two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_mul_add",
    "module": "kernel_ops",
    "symbol": "kernels_fused_mul_add",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.fused_mul_add(a, b, c) -> [number]",
+   "summary": "Elementwise a * b + c over three numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_pow",
    "module": "kernel_ops",
    "symbol": "kernels_fused_pow",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_pow(a, b) -> [number]",
+   "summary": "Elementwise a ** b as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_reciprocal",
    "module": "kernel_ops",
    "symbol": "kernels_fused_reciprocal",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_reciprocal(xs) -> [f64]",
+   "summary": "Elementwise 1 / x as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_scale",
    "module": "kernel_ops",
    "symbol": "kernels_fused_scale",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.fused_scale(xs, scale) -> [number]",
+   "summary": "Elementwise xs * scale.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_sqrt",
    "module": "kernel_ops",
    "symbol": "kernels_fused_sqrt",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_sqrt(xs) -> [f64]",
+   "summary": "Elementwise square root as floats.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "fused_sub",
    "module": "kernel_ops",
    "symbol": "kernels_fused_sub",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.fused_sub(a, b) -> [number]",
+   "summary": "Elementwise a - b over two numeric arrays.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "gelu",
    "module": "kernel_ops",
    "symbol": "kernels_gelu",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.gelu(xs) -> [f64]",
+   "summary": "Elementwise Gaussian error linear unit.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "layer_norm",
    "module": "kernel_ops",
    "symbol": "kernels_layer_norm",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.layer_norm(xs, eps) -> [f64]",
+   "summary": "Layer normalization of a single vector.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "layer_norm_rows",
    "module": "kernel_ops",
    "symbol": "kernels_layer_norm_rows",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.layer_norm_rows(mat, eps) -> [[f64]]",
+   "summary": "Layer normalization applied to each matrix row.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "leaky_relu",
    "module": "kernel_ops",
    "symbol": "kernels_leaky_relu",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.leaky_relu(xs, alpha) -> [f64]",
+   "summary": "Elementwise leaky ReLU.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "linear",
    "module": "kernel_ops",
    "symbol": "kernels_linear",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "kernel_ops.linear(x, w, b) -> [[f64]]",
+   "summary": "Fused x @ w^T + b for row-major matrices (weights stored out x in).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "log_softmax",
    "module": "kernel_ops",
    "symbol": "kernels_log_softmax",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.log_softmax(xs) -> [f64]",
+   "summary": "Numerically stable log-softmax: x - max - log(sum(exp(x - max))).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "matmul",
    "module": "kernel_ops",
    "symbol": "kernels_matmul",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.matmul(a, b) -> [[number]]",
+   "summary": "Dense matrix multiply of two rectangular numeric matrices.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "matmul_nt",
    "module": "kernel_ops",
    "symbol": "kernels_matmul_nt",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.matmul_nt(a, b) -> [[f64]]",
+   "summary": "a @ b^T without materializing a transposed copy.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "matmul_tn",
    "module": "kernel_ops",
    "symbol": "kernels_matmul_tn",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.matmul_tn(a, b) -> [[f64]]",
+   "summary": "a^T @ b without materializing a transposed copy.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "matvec",
    "module": "kernel_ops",
    "symbol": "kernels_matvec",
-   "arity": null,
-   "signature": "matvec",
-   "summary": "matvec(x, w, bias, nin, nout) -> [f64]",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.matvec(mat, vec) -> [number]",
+   "summary": "Matrix-vector product; each row must match vec's length.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
    "documented": true
   },
   {
    "name": "max_pool1d",
    "module": "kernel_ops",
    "symbol": "kernels_max_pool1d",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "kernel_ops.max_pool1d(input, size, stride) -> [number]",
+   "summary": "1D max pooling.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "mish",
    "module": "kernel_ops",
    "symbol": "kernels_mish",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.mish(xs) -> [f64]",
+   "summary": "Elementwise Mish activation.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "normalize",
    "module": "kernel_ops",
    "symbol": "kernels_normalize",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.normalize(xs) -> [f64]",
+   "summary": "L2-normalize a numeric vector.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "ones",
    "module": "kernel_ops",
    "symbol": "kernels_ones",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.ones(shape) -> array",
+   "summary": "Nested one array for a positive integer shape.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "outer",
    "module": "kernel_ops",
    "symbol": "kernels_outer",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.outer(a, b) -> [[number]]",
+   "summary": "Outer product of two vectors.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "quantize_int8",
    "module": "kernel_ops",
    "symbol": "kernels_quantize_int8",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.quantize_int8(xs, scale) -> [i64]",
+   "summary": "Symmetric int8 quantization with a positive scale.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_max",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_max",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_max(xs) -> number",
+   "summary": "Maximum of a non-empty numeric array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_mean",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_mean",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_mean(xs) -> f64",
+   "summary": "Mean of a non-empty numeric array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_min",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_min",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_min(xs) -> number",
+   "summary": "Minimum of a non-empty numeric array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_norm",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_norm",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.reduce_norm(xs, ord) -> f64",
+   "summary": "Vector norm; ord must be 1 or 2.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_prod",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_prod",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_prod(xs) -> number",
+   "summary": "Product of a numeric array (1 for empty is rejected; empty fails).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_std",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_std",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_std(xs) -> f64",
+   "summary": "Population standard deviation of a non-empty numeric array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_sum",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_sum",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_sum(xs) -> number",
+   "summary": "Sum of a numeric array (0 for empty).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reduce_var",
    "module": "kernel_ops",
    "symbol": "kernels_reduce_var",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.reduce_var(xs) -> f64",
+   "summary": "Population variance of a non-empty numeric array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "relu",
    "module": "kernel_ops",
    "symbol": "kernels_relu",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.relu(xs) -> [number]",
+   "summary": "Elementwise max(x, 0).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "reshape",
    "module": "kernel_ops",
    "symbol": "kernels_reshape",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.reshape(data, shape) -> array",
+   "summary": "Reshapes a flat array into a nested shape; total size must match.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "rms_norm",
    "module": "kernel_ops",
    "symbol": "kernels_rms_norm",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "kernel_ops.rms_norm(xs, eps) -> [f64]",
+   "summary": "Root-mean-square normalization of a vector.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "sigmoid",
    "module": "kernel_ops",
    "symbol": "kernels_sigmoid",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.sigmoid(xs) -> [f64]",
+   "summary": "Elementwise 1 / (1 + e^-x).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "silu",
    "module": "kernel_ops",
    "symbol": "kernels_silu",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.silu(xs) -> [f64]",
+   "summary": "Elementwise Sigmoid-weighted Linear Unit (SiLU/Swish).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "softmax",
    "module": "kernel_ops",
    "symbol": "kernels_softmax",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.softmax(xs) -> [f64]",
+   "summary": "Numerically stable softmax of a non-empty vector.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "softmax_rows",
    "module": "kernel_ops",
    "symbol": "kernels_softmax_rows",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.softmax_rows(mat) -> [[f64]]",
+   "summary": "Row-wise softmax of a numeric matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "softplus",
    "module": "kernel_ops",
    "symbol": "kernels_softplus",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.softplus(xs) -> [f64]",
+   "summary": "Elementwise softplus, computed stably.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "tanh",
    "module": "kernel_ops",
    "symbol": "kernels_tanh",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.tanh(xs) -> [f64]",
+   "summary": "Elementwise hyperbolic tangent.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "trace",
    "module": "kernel_ops",
    "symbol": "kernels_trace",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.trace(mat) -> number",
+   "summary": "Trace of a square numeric matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "transpose",
    "module": "kernel_ops",
    "symbol": "kernels_transpose",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "kernel_ops.transpose(mat) -> [[number]]",
+   "summary": "Transpose of a rectangular numeric matrix.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "zeros",
    "module": "kernel_ops",
    "symbol": "kernels_zeros",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "kernel_ops.zeros(shape) -> array",
+   "summary": "Nested zero array for a positive integer shape.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_kernels.hpp",
+   "documented": true
   },
   {
    "name": "debug",
    "module": "log",
    "symbol": "log_debug",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "log.debug(message[, fields])",
+   "summary": "Debug-level record to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "error",
    "module": "log",
    "symbol": "log_error",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "log.error(message[, fields])",
+   "summary": "Error record to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "info",
    "module": "log",
    "symbol": "log_info",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "log.info(message[, fields])",
+   "summary": "Info-level record to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "set_json",
    "module": "log",
    "symbol": "log_set_json",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "log.set_json(bool)",
+   "summary": "True writes one JSON object per line.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "set_level",
    "module": "log",
    "symbol": "log_set_level",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "log.set_level(level)",
+   "summary": "One of debug, info, warn, or error.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "warn",
    "module": "log",
    "symbol": "log_warn",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "log.warn(message[, fields])",
+   "summary": "Warning record to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_log.hpp",
+   "documented": true
   },
   {
    "name": "abs",
@@ -2811,8 +3015,8 @@
     1,
     1
    ],
-   "signature": "abs",
-   "summary": "abs(x) -> number",
+   "signature": "abs(x) -> number",
+   "summary": "Absolute value, keeping the argument type.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2825,8 +3029,8 @@
     1,
     1
    ],
-   "signature": "acos",
-   "summary": "acos(x) -> f64",
+   "signature": "acos(x) -> f64",
+   "summary": "Arc cosine, returning radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2839,8 +3043,8 @@
     1,
     1
    ],
-   "signature": "asin",
-   "summary": "asin(x) -> f64",
+   "signature": "asin(x) -> f64",
+   "summary": "Arc sine, returning radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2853,8 +3057,8 @@
     1,
     1
    ],
-   "signature": "atan",
-   "summary": "atan(x) -> f64",
+   "signature": "atan(x) -> f64",
+   "summary": "Arc tangent, returning radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2867,8 +3071,8 @@
     2,
     2
    ],
-   "signature": "atan2",
-   "summary": "atan2(y, x) -> f64",
+   "signature": "atan2(y, x) -> f64",
+   "summary": "Angle of the vector (x, y) in radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2881,8 +3085,8 @@
     1,
     1
    ],
-   "signature": "ceil",
-   "summary": "ceil(x) -> f64",
+   "signature": "ceil(x) -> f64",
+   "summary": "Rounds up to the nearest integer value.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2892,8 +3096,8 @@
    "module": "math",
    "symbol": "cos",
    "arity": null,
-   "signature": "cos",
-   "summary": "cos(x) -> f64",
+   "signature": "cos(x) -> f64",
+   "summary": "Cosine of x, in radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2906,11 +3110,11 @@
     3,
     3
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "math_ew_bin(opi: int, a: [f64], b: [f64]) -> [f64]",
+   "summary": "Internal kernel: elementwise binary math ufunc over equal-length f64 lists.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "ew_bin_scalar",
@@ -2920,11 +3124,11 @@
     4,
     4
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "math_ew_bin_scalar(opi: int, data: [f64], scalar: f64, scalar_left: bool) -> [f64]",
+   "summary": "Internal kernel: elementwise binary math ufunc of a flat f64 list against one broadcast scalar.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "ew_reduce",
@@ -2934,11 +3138,11 @@
     3,
     3
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "math_ew_reduce(opi: int, data: [f64], skip_nan: bool) -> f64",
+   "summary": "Internal kernel: flat sum/prod/min/max/mean/var/std reduction over an f64 list.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "ew_un",
@@ -2948,19 +3152,19 @@
     2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "math_ew_un(opi: int, data: [f64]) -> [f64]",
+   "summary": "Internal kernel: elementwise unary math ufunc over a flat f64 list (opcode from std.math ufuncs).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "exp",
    "module": "math",
    "symbol": "exp",
    "arity": null,
-   "signature": "exp",
-   "summary": "exp(x) -> f64",
+   "signature": "exp(x) -> f64",
+   "summary": "e raised to the x.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2973,8 +3177,8 @@
     1,
     1
    ],
-   "signature": "floor",
-   "summary": "floor(x) -> f64",
+   "signature": "floor(x) -> f64",
+   "summary": "Rounds down to the nearest integer value.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -2987,8 +3191,8 @@
     1,
     1
    ],
-   "signature": "log",
-   "summary": "log(x) -> f64",
+   "signature": "log(x) -> f64",
+   "summary": "Natural logarithm.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3001,8 +3205,8 @@
     1,
     1
    ],
-   "signature": "log10",
-   "summary": "log10(x) -> f64",
+   "signature": "log10(x) -> f64",
+   "summary": "Base-10 logarithm.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3015,8 +3219,8 @@
     1,
     1
    ],
-   "signature": "log2",
-   "summary": "log2(x) -> f64",
+   "signature": "log2(x) -> f64",
+   "summary": "Base-2 logarithm.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3026,8 +3230,8 @@
    "module": "math",
    "symbol": "max",
    "arity": null,
-   "signature": "max",
-   "summary": "max(a, b) -> number",
+   "signature": "max(a, b) -> number",
+   "summary": "The larger of two values of the same numeric type.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3037,8 +3241,8 @@
    "module": "math",
    "symbol": "min",
    "arity": null,
-   "signature": "min",
-   "summary": "min(a, b) -> number",
+   "signature": "min(a, b) -> number",
+   "summary": "The smaller of two values of the same numeric type.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3051,8 +3255,8 @@
     2,
     2
    ],
-   "signature": "pow",
-   "summary": "pow(base, exponent) -> f64",
+   "signature": "pow(base, exponent) -> f64",
+   "summary": "Raises base to the exponent.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3065,8 +3269,8 @@
     0,
     0
    ],
-   "signature": "random",
-   "summary": "random() -> f64",
+   "signature": "random() -> f64",
+   "summary": "A pseudo-random float in [0, 1).",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3079,8 +3283,8 @@
     2,
     2
    ],
-   "signature": "random_int",
-   "summary": "random_int(low, high) -> i64",
+   "signature": "random_int(low, high) -> i64",
+   "summary": "A pseudo-random integer between low and high, inclusive.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3093,8 +3297,8 @@
     1,
     1
    ],
-   "signature": "round",
-   "summary": "round(x) -> f64",
+   "signature": "round(x) -> f64",
+   "summary": "Rounds to the nearest integer value.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3104,8 +3308,8 @@
    "module": "math",
    "symbol": "sin",
    "arity": null,
-   "signature": "sin",
-   "summary": "sin(x) -> f64",
+   "signature": "sin(x) -> f64",
+   "summary": "Sine of x, in radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3118,8 +3322,8 @@
     1,
     1
    ],
-   "signature": "sqrt",
-   "summary": "sqrt(x) -> f64",
+   "signature": "sqrt(x) -> f64",
+   "summary": "Square root of x.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3129,8 +3333,8 @@
    "module": "math",
    "symbol": "tan",
    "arity": null,
-   "signature": "tan",
-   "summary": "tan(x) -> f64",
+   "signature": "tan(x) -> f64",
+   "summary": "Tangent of x, in radians.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3143,8 +3347,8 @@
     1,
     1
    ],
-   "signature": "trunc",
-   "summary": "trunc(x) -> f64",
+   "signature": "trunc(x) -> f64",
+   "summary": "Truncates toward zero.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -3153,364 +3357,463 @@
    "name": "counter",
    "module": "metrics",
    "symbol": "metrics_counter",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    3
+   ],
+   "signature": "metrics.counter(name, increment[, labels])",
+   "summary": "Adds a non-negative integer to a counter.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_metrics.hpp",
+   "documented": true
   },
   {
    "name": "gauge",
    "module": "metrics",
    "symbol": "metrics_gauge",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "metrics.gauge(name, value[, labels])",
+   "summary": "Sets a gauge to the value.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_metrics.hpp",
+   "documented": true
   },
   {
    "name": "histogram",
    "module": "metrics",
    "symbol": "metrics_histogram",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "metrics.histogram(name, value[, labels])",
+   "summary": "Records one observation in a histogram.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_metrics.hpp",
+   "documented": true
   },
   {
    "name": "render",
    "module": "metrics",
    "symbol": "metrics_render",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "metrics.render() -> String",
+   "summary": "Prometheus text exposition format.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_metrics.hpp",
+   "documented": true
   },
   {
    "name": "reset",
    "module": "metrics",
    "symbol": "metrics_reset",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "metrics.reset()",
+   "summary": "Forgets every series.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_metrics.hpp",
+   "documented": true
   },
   {
    "name": "accept",
    "module": "net",
    "symbol": "net_accept",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "net.accept(listener) -> i64",
+   "summary": "Next incoming connection; blocks unless a timeout is set.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "close",
    "module": "net",
    "symbol": "net_close",
-   "arity": null,
-   "signature": "close",
-   "summary": "close(stream: IO)",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "net.close(handle)",
+   "summary": "Releases the socket.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
    "documented": true
   },
   {
    "name": "inflate_available",
    "module": "net",
    "symbol": "net_inflate_available",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "net.inflate_available() -> bool",
+   "summary": "Whether zlib is available for gzip/deflate bodies.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "inflate_bytes",
    "module": "net",
    "symbol": "net_inflate_bytes",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.inflate_bytes(bytes, windowBits) -> Bytes",
+   "summary": "zlib decompression; 47 auto-detects gzip and zlib headers.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "local_port",
    "module": "net",
    "symbol": "net_local_port",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "net.local_port(handle) -> i64",
+   "summary": "The bound port.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "poll",
    "module": "net",
    "symbol": "net_poll",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.poll(handles, timeoutMillis) -> [i64]",
+   "summary": "Handles that are ready to read.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv",
    "module": "net",
    "symbol": "net_recv",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.recv(handle, maxBytes) -> String",
+   "summary": "Up to maxBytes bytes; empty at EOF or when nothing is waiting.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_body",
    "module": "net",
    "symbol": "net_recv_body",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "net.recv_body(handle, byteCount[, prefixBytes]) -> (String?, Bytes)",
+   "summary": "Whole body in one call; the text side is filled for UTF-8 payloads (flat buffer), otherwise the byte side.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_body_all",
    "module": "net",
    "symbol": "net_recv_body_all",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    2
+   ],
+   "signature": "net.recv_body_all(handle[, prefixBytes]) -> (String?, Bytes)",
+   "summary": "Close-delimited variant of net.recv_body: reads until EOF.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_buf",
    "module": "net",
    "symbol": "net_recv_buf",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "net.recv_buf(handle, byteCount[, prefixBytes]) -> Bytes",
+   "summary": "Exactly byteCount bytes read straight into a Bytes buffer (binary body fast path).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_buf_all",
    "module": "net",
    "symbol": "net_recv_buf_all",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    2
+   ],
+   "signature": "net.recv_buf_all(handle[, prefixBytes]) -> Bytes",
+   "summary": "Close-delimited Bytes read: reads until EOF.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_bytes",
    "module": "net",
    "symbol": "net_recv_bytes",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.recv_bytes(handle, maxBytes) -> [i64]",
+   "summary": "Byte array read; empty at EOF or when nothing is waiting.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_exact",
    "module": "net",
    "symbol": "net_recv_exact",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.recv_exact(handle, byteCount) -> [i64]",
+   "summary": "Exactly byteCount bytes, one native call (HTTP body fast path); shorter only at EOF.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "recv_status",
    "module": "net",
    "symbol": "net_recv_status",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "net.recv_status(handle) -> i64",
+   "summary": "Last recv outcome: 0 ok, 1 EOF, 2 error, 3 timeout; -1 bad handle.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "resolve",
    "module": "net",
    "symbol": "net_resolve",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "net.resolve(host) -> [String]",
+   "summary": "Numeric addresses in resolver order.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "send",
    "module": "net",
    "symbol": "net_send",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.send(handle, data) -> i64",
+   "summary": "Bytes written.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "send_bytes",
    "module": "net",
    "symbol": "net_send_bytes",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.send_bytes(handle, bytes) -> i64",
+   "summary": "Bytes written from an [i64] byte array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "set_nonblocking",
    "module": "net",
    "symbol": "net_set_nonblocking",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.set_nonblocking(handle, bool)",
+   "summary": "Non-blocking mode.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "set_timeout",
    "module": "net",
    "symbol": "net_set_timeout",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.set_timeout(handle, millis)",
+   "summary": "Send/receive timeout; 0 clears it.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "tcp_connect",
    "module": "net",
    "symbol": "net_tcp_connect",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.tcp_connect(host, port) -> i64",
+   "summary": "Connected TCP socket.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "tcp_listen",
    "module": "net",
    "symbol": "net_tcp_listen",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.tcp_listen(host, port) -> i64",
+   "summary": "Listening socket; port 0 asks the OS for one.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "tls_available",
    "module": "net",
    "symbol": "net_tls_available",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "net.tls_available() -> bool",
+   "summary": "Whether the toolchain was built with TLS support.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "tls_connect",
    "module": "net",
    "symbol": "net_tls_connect",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "net.tls_connect(host, port) -> i64",
+   "summary": "TLS client socket; requires a build with OpenSSL.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "tls_wrap",
    "module": "net",
    "symbol": "net_tls_wrap",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "net.tls_wrap(handle, host[, verify]) -> i64",
+   "summary": "Starts TLS on a connected socket (HTTP CONNECT, STARTTLS).",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "udp_bind",
    "module": "net",
    "symbol": "net_udp_bind",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "net.udp_bind(handle, host, port)",
+   "summary": "Binds a datagram socket; port 0 is ephemeral.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "udp_recv",
    "module": "net",
    "symbol": "net_udp_recv",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "net.udp_recv(handle, maxBytes) -> (String, String, i64)",
+   "summary": "Payload, peer host, and peer port; (\"\", \"\", -1) when idle.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "udp_send",
    "module": "net",
    "symbol": "net_udp_send",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    4,
+    4
+   ],
+   "signature": "net.udp_send(handle, host, port, data) -> i64",
+   "summary": "Bytes sent in one datagram.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "udp_socket",
    "module": "net",
    "symbol": "net_udp_socket",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "net.udp_socket() -> i64",
+   "summary": "Unbound datagram socket.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_net.hpp",
+   "documented": true
   },
   {
    "name": "buffer",
@@ -3520,154 +3823,190 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "py_buffer(obj) -> pybuffer",
+   "summary": "Zero-copy view over a Python object's buffer protocol ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "buffer_info",
    "module": "py",
    "symbol": "py_buffer_info",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.buffer_info(buf) -> {String: any}",
+   "summary": "Describes a py.buffer as a dict with kind (\"u8\"..\"f64\"), ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "call",
    "module": "py",
    "symbol": "py_call_obj",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "py.call(fn, args: [any], kwargs: {String: any} | None = None) -> any",
+   "summary": "Calls a Python callable with positional `args` and optional keyword ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "call_method",
    "module": "py",
    "symbol": "py_call_method",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    4
+   ],
+   "signature": "py.call_method(obj, name: String, args: [any], kwargs: {String: any} | None = None) -> any",
+   "summary": "Calls `obj.name(*args, **kwargs)`; panics when the method is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "contains",
    "module": "py",
    "symbol": "py_contains",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.contains(obj, value: any) -> bool",
+   "summary": "`value in obj` for a Python container; panics when the container ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "delattr",
    "module": "py",
    "symbol": "py_delattr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.delattr(obj, name: String) -> void",
+   "summary": "Deletes an attribute; panics when it is missing or the object does ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "delitem",
    "module": "py",
    "symbol": "py_delitem",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.delitem(obj, key: any) -> void",
+   "summary": "del obj[key]; panics when the deletion raises.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "getattr",
    "module": "py",
    "symbol": "py_getattr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "py.getattr(obj, name: String, default: any = None) -> any",
+   "summary": "Reads an attribute. With the two-argument form a missing attribute ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "getitem",
    "module": "py",
    "symbol": "py_getitem",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.getitem(obj, key: any) -> any",
+   "summary": "obj[key] with the key converted to a Python value; panics when the ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "hasattr",
    "module": "py",
    "symbol": "py_hasattr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.hasattr(obj, name: String) -> bool",
+   "summary": "Whether the attribute exists; an error raised by __getattr__ is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "import_module",
    "module": "py",
    "symbol": "py_import_module",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.import_module(name: String) -> pyobject",
+   "summary": "Imports and returns a Python module; panics when Python interop ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "is_object",
    "module": "py",
    "symbol": "py_is_pyobject",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.is_pyobject(value: any) -> bool",
+   "summary": "True when the value is a wrapped Python object. py.is_object is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "is_pyobject",
    "module": "py",
    "symbol": "py_is_pyobject",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.is_pyobject(value: any) -> bool",
+   "summary": "True when the value is a wrapped Python object. py.is_object is ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "len",
    "module": "py",
    "symbol": "py_len",
    "arity": [
-    0,
-    0
+    1,
+    1
    ],
-   "signature": "len",
-   "summary": "len(value) -> i64",
+   "signature": "len(value) -> i64",
+   "summary": "Length of a string, array, map, or set.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -3676,12 +4015,15 @@
    "name": "module",
    "module": "py",
    "symbol": "py_import_module",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.import_module(name: String) -> pyobject",
+   "summary": "Imports and returns a Python module; panics when Python interop ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "repr",
@@ -3691,33 +4033,39 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "py.repr(obj) -> String",
+   "summary": "Python's repr() of the object, as an A String.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "setattr",
    "module": "py",
    "symbol": "py_setattr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "py.setattr(obj, name: String, value: any) -> void",
+   "summary": "Sets an attribute; panics when Python refuses it (a read-only or ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "setitem",
    "module": "py",
    "symbol": "py_setitem",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "py.setitem(obj, key: any, value: any) -> void",
+   "summary": "obj[key] = value; panics when the assignment raises.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "str",
@@ -3727,8 +4075,8 @@
     1,
     1
    ],
-   "signature": "str",
-   "summary": "str(value) -> String",
+   "signature": "str(value) -> String",
+   "summary": "Converts a value to its string representation.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -3737,67 +4085,85 @@
    "name": "truthy",
    "module": "py",
    "symbol": "py_truthy",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.truthy(obj) -> bool",
+   "summary": "Python's bool() of the object, so a numpy array follows its ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "try_call",
    "module": "py",
    "symbol": "py_try_call_obj",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "py.try_call(fn, args: [any], kwargs: {String: any} | None = None) -> Result",
+   "summary": "py.call as a Result: an exception raised inside Python becomes ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "try_call_method",
    "module": "py",
    "symbol": "py_try_call_method",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    4
+   ],
+   "signature": "py.try_call_method(obj, name: String, args: [any], kwargs: {String: any} | None = None) -> Result",
+   "summary": "py.call_method as a Result.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "try_getattr",
    "module": "py",
    "symbol": "py_try_getattr",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "py.try_getattr(obj, name: String) -> Result",
+   "summary": "py.getattr as a Result: a missing attribute or a non-Python ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "try_import",
    "module": "py",
    "symbol": "py_try_import_module",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.try_import(name: String) -> Result",
+   "summary": "Like py.import_module but returns Result: an unavailable ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "type_name",
    "module": "py",
    "symbol": "py_type",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "py.type_name(obj) -> String",
+   "summary": "The Python type's __name__ (\"ndarray\", \"dict\", ...); panics when the ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_py.hpp",
+   "documented": true
   },
   {
    "name": "eval",
@@ -3807,11 +4173,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "repl.eval(source) -> i64",
+   "summary": "Evaluates A source in the persistent REPL session; 0 ok, 1 compile error, 2 runtime error.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "quiet",
@@ -3821,11 +4187,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "repl.quiet(on: bool)",
+   "summary": "Suppresses print/eprint output while set; the REPL uses it to replay session history silently.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "join",
@@ -3835,8 +4201,8 @@
     2,
     2
    ],
-   "signature": "join",
-   "summary": "join(values, separator) -> String",
+   "signature": "join(values, separator) -> String",
+   "summary": "Concatenates an array of strings with a separator.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -3846,11 +4212,11 @@
    "module": "strings",
    "symbol": "len",
    "arity": [
-    0,
-    0
+    1,
+    1
    ],
-   "signature": "len",
-   "summary": "len(value) -> i64",
+   "signature": "len(value) -> i64",
+   "summary": "Length of a string, array, map, or set.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -3863,8 +4229,8 @@
     1,
     1
    ],
-   "signature": "str",
-   "summary": "str(value) -> String",
+   "signature": "str(value) -> String",
+   "summary": "Converts a value to its string representation.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
    "documented": true
@@ -3877,10 +4243,10 @@
     0,
     0
    ],
-   "signature": "flush",
-   "summary": "flush()",
+   "signature": "terminal.flush()",
+   "summary": "Flushes stdout.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_io.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
    "documented": true
   },
   {
@@ -3891,11 +4257,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.home() -> String",
+   "summary": "The user's home directory.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "isatty",
@@ -3905,11 +4271,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.isatty() -> bool",
+   "summary": "Whether stdin and stdout are terminals.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "raw_mode",
@@ -3919,11 +4285,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.raw_mode(enabled) -> bool",
+   "summary": "Switches the terminal to per-character input; returns the previous state.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "read_char",
@@ -3933,11 +4299,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.read_char() -> String?",
+   "summary": "Reads one UTF-8 character; None on EOF.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "read_char_ms",
@@ -3947,11 +4313,11 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.read_char_ms(timeoutMs) -> String?",
+   "summary": "Reads one UTF-8 character, or None on timeout/EOF.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "size",
@@ -3961,11 +4327,11 @@
     0,
     0
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.size() -> [i64]",
+   "summary": "Terminal size as [columns, rows].",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "write",
@@ -3975,77 +4341,77 @@
     1,
     1
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "terminal.write(text)",
+   "summary": "Writes text to stdout without a trailing newline.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_terminal.hpp",
+   "documented": true
   },
   {
    "name": "for_all_bool",
    "module": "testing",
    "symbol": "testing_for_all_bool",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.for_all_bool(runs, fn(bool) -> bool) -> bool",
+   "summary": "Random bool property over generated inputs.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "for_all_elem",
    "module": "testing",
    "symbol": "testing_for_all_elem",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.for_all_elem(values, fn(T) -> bool) -> bool",
+   "summary": "Checks the property for every element of an array.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "for_all_float",
    "module": "testing",
    "symbol": "testing_for_all_float",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.for_all_float(runs, low, high, fn(f64) -> bool) -> bool",
+   "summary": "Random float property; the first counterexample goes to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "for_all_int",
    "module": "testing",
    "symbol": "testing_for_all_int",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.for_all_int(runs, low, high, fn(i64) -> bool) -> bool",
+   "summary": "Random int property; the first counterexample goes to stderr.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "for_all_string",
    "module": "testing",
    "symbol": "testing_for_all_string",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.for_all_string(runs, maxLength, fn(String) -> bool) -> bool",
+   "summary": "Random printable-ASCII string property.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "seed",
    "module": "testing",
    "symbol": "testing_seed",
    "arity": null,
-   "signature": "",
-   "summary": "",
+   "signature": "testing.seed(value)",
+   "summary": "Fixes the generator so a run is reproducible.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_testing.hpp",
+   "documented": true
   },
   {
    "name": "now",
@@ -4055,8 +4421,8 @@
     0,
     0
    ],
-   "signature": "now",
-   "summary": "now() -> i64",
+   "signature": "now() -> i64",
+   "summary": "Current time as Unix epoch milliseconds.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -4069,8 +4435,8 @@
     1,
     1
    ],
-   "signature": "sleep",
-   "summary": "sleep(milliseconds)",
+   "signature": "sleep(milliseconds)",
+   "summary": "Pauses for a non-negative duration.",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_core.hpp",
    "documented": true
@@ -4079,111 +4445,141 @@
    "name": "add_event",
    "module": "trace",
    "symbol": "trace_add_event",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    3
+   ],
+   "signature": "trace.add_event(span, name)",
+   "summary": "Timestamped event on a span.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "current",
    "module": "trace",
    "symbol": "trace_current",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "trace.current() -> i64",
+   "summary": "The active span id, or 0 when nothing is active.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "end",
    "module": "trace",
    "symbol": "trace_end",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "trace.end(span)",
+   "summary": "Finishes a span and pops it from the stack.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "extract",
    "module": "trace",
    "symbol": "trace_extract",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "trace.extract(traceparent) -> i64",
+   "summary": "Continues a trace from a W3C traceparent header.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "inject",
    "module": "trace",
    "symbol": "trace_inject",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "trace.inject() -> String",
+   "summary": "traceparent header for the active trace, or \"\".",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "reset",
    "module": "trace",
    "symbol": "trace_reset",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "trace.reset()",
+   "summary": "Forgets every span.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "set_attribute",
    "module": "trace",
    "symbol": "trace_set_attribute",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    3,
+    3
+   ],
+   "signature": "trace.set_attribute(span, key, value)",
+   "summary": "Attaches an attribute; the same key overwrites.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "spans",
    "module": "trace",
    "symbol": "trace_spans",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    0,
+    0
+   ],
+   "signature": "trace.spans() -> [Json]",
+   "summary": "One record per span in creation order.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "start",
    "module": "trace",
    "symbol": "trace_start",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    2
+   ],
+   "signature": "trace.start(name) -> i64",
+   "summary": "Begins a span nested under the active one; returns its id.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_trace.hpp",
+   "documented": true
   },
   {
    "name": "address_of",
    "module": "unsafe",
    "symbol": "unsafe_address_of",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "unsafe_address_of(value) -> i64",
+   "summary": "Pins `value` in the runtime's pointer table so the collector ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
+   "documented": true
   },
   {
    "name": "attention",
@@ -4193,11 +4589,11 @@
     6,
     6
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "linalg_attention(q, k, v, nk, dk, dv) -> [f64]",
+   "summary": "Fused single-query scaled dot-product attention: scores, stable softmax, weighted sum with no intermediate lists.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "dot",
@@ -4207,8 +4603,8 @@
     2,
     2
    ],
-   "signature": "dot",
-   "summary": "dot(a, b) -> f64",
+   "signature": "linalg_dot(a, b) -> f64",
+   "summary": "Canonical name for dot(a, b).",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -4218,25 +4614,28 @@
    "module": "unsafe",
    "symbol": "unsafe_get",
    "arity": [
-    1,
+    2,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "unsafe_get(array, index) -> T",
+   "summary": "Unchecked element access; no bounds check. On a string, ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
+   "documented": true
   },
   {
    "name": "load",
    "module": "unsafe",
    "symbol": "unsafe_load",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    1,
+    1
+   ],
+   "signature": "unsafe_load(pointer) -> T",
+   "summary": "Reads the value a pointer refers to.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
+   "documented": true
   },
   {
    "name": "matmul",
@@ -4246,11 +4645,11 @@
     5,
     7
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "linalg_matmul(a, b, m, k, n, dtype?: int) -> [f64] | [f32]",
+   "summary": "Blocked dense matmul: flat row-major m×k times k×n, cache-tiled with fused multiply-add. ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "matvec",
@@ -4260,8 +4659,8 @@
     5,
     5
    ],
-   "signature": "matvec",
-   "summary": "matvec(x, w, bias, nin, nout) -> [f64]",
+   "signature": "linalg_matvec(x, w, bias, nin, nout) -> [f64]",
+   "summary": "Canonical name for matvec(x, w, bias, nin, nout).",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -4274,8 +4673,8 @@
     5,
     5
    ],
-   "signature": "matvec_t",
-   "summary": "matvec_t(x, w, bias, nout, nin) -> [f64]",
+   "signature": "linalg_matvec_t(x, w, bias, nout, nin) -> [f64]",
+   "summary": "Canonical name for matvec_t(x, w, bias, nout, nin).",
    "anchor": "docs/wiki/builtins.md",
    "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
    "documented": true
@@ -4284,25 +4683,28 @@
    "name": "offset",
    "module": "unsafe",
    "symbol": "unsafe_offset",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "unsafe_offset(pointer, count) -> *T",
+   "summary": "Moves a pointer by a number of elements.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
+   "documented": true
   },
   {
    "name": "set",
    "module": "unsafe",
    "symbol": "unsafe_set",
    "arity": [
-    0,
-    1
+    3,
+    3
    ],
-   "signature": "set",
-   "summary": "set(values) -> Set",
+   "signature": "unsafe_set(array, index, value)",
+   "summary": "Unchecked element assignment; no bounds check.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_collections.hpp",
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
    "documented": true
   },
   {
@@ -4313,22 +4715,25 @@
     1,
     2
    ],
-   "signature": "",
-   "summary": "",
+   "signature": "linalg_softmax(x, dtype?: int) -> [f64] | [f32]",
+   "summary": "Numerically stable softmax (max-subtracted) in one pass. The optional dtype tag ",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_math.hpp",
+   "documented": true
   },
   {
    "name": "store",
    "module": "unsafe",
    "symbol": "unsafe_store",
-   "arity": null,
-   "signature": "",
-   "summary": "",
+   "arity": [
+    2,
+    2
+   ],
+   "signature": "unsafe_store(pointer, value)",
+   "summary": "Writes through a raw pointer.",
    "anchor": "docs/wiki/builtins.md",
-   "doc_source": "",
-   "documented": false
+   "doc_source": "src/astra/frontend/name-resolution/builtin_docs_unsafe.hpp",
+   "documented": true
   }
  ],
  "stdlib": [

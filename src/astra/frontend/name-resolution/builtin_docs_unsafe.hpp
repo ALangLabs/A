@@ -13,8 +13,10 @@ inline void addUnsafeDocs(StringMap<BuiltinDoc>& docs) {
                        "returns the raw stored byte (0-255) as an int."}},
       {"unsafe_set", {"unsafe_set", "unsafe_set(array, index, value)",
                        "Unchecked element assignment; no bounds check."}},
-      {"unsafe_address_of", {"unsafe_address_of", "unsafe_address_of(array, index) -> *T",
-                             "Raw pointer to an array element."}},
+      {"unsafe_address_of", {"unsafe_address_of", "unsafe_address_of(value) -> i64",
+                             "Pins `value` in the runtime's pointer table so the collector "
+                             "keeps it alive, and returns a 1-based handle that "
+                             "unsafe_load/unsafe_store/unsafe_offset accept."}},
       {"unsafe_load", {"unsafe_load", "unsafe_load(pointer) -> T",
                        "Reads the value a pointer refers to."}},
       {"unsafe_store", {"unsafe_store", "unsafe_store(pointer, value)",
