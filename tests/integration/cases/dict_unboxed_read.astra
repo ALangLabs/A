@@ -1,0 +1,54 @@
+# A local map whose value type Sema proved scalar and which never escapes
+# (only indexed, or read through map methods) takes the unboxed read path.
+# Every other shape — a map through `any`, an escaping map, a string-keyed
+# map, a map with non-scalar values — must keep the generic path and produce
+# the same answers.
+#
+escapes = {1: 10, 2: 20, 3: 30}
+
+fn sum_param(m: {i64: i64}) -> i64:
+    total = 0
+    for k in m.keys():
+        total = total + m[k]
+    return total
+
+fn read_any(d: any, k: any) -> any:
+    return d[k]
+
+entry main():
+    local: {i64: i64} = {1: 10, 2: 20, 3: 30}
+    total = 0
+    i = 1
+    while i <= 3:
+        total = total + local[i]
+        i = i + 1
+    print("local loop", total, local[1], local[3])
+
+    keysum = 0
+    for k in local.keys():
+        keysum = keysum + local[k]
+    print("local keys()", keysum)
+
+    fl: {i64: f64} = {1: 0.5, 2: 1.5}
+    s = 0.0
+    j = 1
+    while j <= 2:
+        s = s + fl[j]
+        j = j + 1
+    print("f64 loop", s)
+
+    strs: {str: i64} = {"a": 1, "b": 2}
+    t = 0
+    t = t + strs["a"] + strs["b"]
+    print("str keys", t)
+
+    # `escapes` is passed to a call, so it must stay on the generic path.
+    print("escaped map", escapes[1], read_any(escapes, 2), sum_param(escapes))
+
+    nested: {str: [i64]} = {"x": [1, 2, 3]}
+    print("nonscalar", nested["x"][1])
+
+    local[4] = 40
+    local.pop(2)
+    local[2] = 22
+    print("after churn", local[2], local[4], len(local))

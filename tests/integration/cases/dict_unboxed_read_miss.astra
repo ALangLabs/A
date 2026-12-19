@@ -1,0 +1,4 @@
+# A miss on the unboxed read path must keep the generic panic text.
+m: {i64: i64} = {1: 10}
+print(m[1])
+print(m[7])

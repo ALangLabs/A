@@ -114,21 +114,50 @@ static uint64_t dict_key_hash(aval k) {
    kind switch and index unboxing in front of it. A receiver that is not a
    dict at run time keeps that path (the emitter guards on the object type
    and calls a_getitem in its slow block). */
+/* The miss contract for every map read: one text for string keys, the
+   positional one otherwise. Shared so the unboxed reads below cannot drift
+   from a_dict_at. */
+static void dict_panic_missing(aval k) {
+    uint64_t kl = 0;
+    const char *kp = kind_of(k) == K_STR ? str_data(k, &kl) : NULL;
+    if (kp) {
+        char buf[256];
+        uint64_t n = kl < 255 ? kl : 255;
+        memcpy(buf, kp, (size_t)n);
+        buf[n] = '\0';
+        panicf("Key %s is not in the map.", buf);
+    }
+    panicf("key not found");
+}
+
 aval a_dict_at(aval d, aval k) {
     int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
-    if (i < 0) {
-        uint64_t kl = 0;
-        const char *kp = kind_of(k) == K_STR ? str_data(k, &kl) : NULL;
-        if (kp) {
-            char buf[256];
-            uint64_t n = kl < 255 ? kl : 255;
-            memcpy(buf, kp, (size_t)n);
-            buf[n] = '\0';
-            panicf("Key %s is not in the map.", buf);
-        }
-        panicf("key not found");
-    }
+    if (i < 0) dict_panic_missing(k);
     return ((ADict *)obj_of(d))->pairs[i].v;
+}
+
+/* Unboxed map reads, emitted when Sema proved the map's value type: the
+   value leaves as a raw scalar so the caller's arithmetic stays unboxed
+   (box -> add -> unbox per element was ~35% of a map statement). The
+   receiver and key contract is a_dict_at's, including the miss panic.
+   a_dict_at_f64 is total over numbers via num_to_double, so a stale claim
+   can only cost a conversion, never a misread; a_dict_at_i64 refuses a
+   non-integral stored value instead of truncating silently. */
+double a_dict_at_f64(aval d, aval k) {
+    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    if (i < 0) dict_panic_missing(k);
+    return num_to_double(((ADict *)obj_of(d))->pairs[i].v);
+}
+
+int64_t a_dict_at_i64(aval d, aval k) {
+    int64_t i = dict_find((ADict *)dict_of(d, "dict"), k);
+    if (i < 0) dict_panic_missing(k);
+    aval v = ((ADict *)obj_of(d))->pairs[i].v;
+    if (a_is_int(v)) return a_int_val(v);
+    if (is_int_val(v)) return int_val_full(v);
+    if (a_is_double(v) && a_double_val(v) == (double)(int64_t)a_double_val(v))
+        return (int64_t)a_double_val(v);
+    panicf("map value is not an Int");
 }
 
 /* Rebuild slots from pairs[0..len), re-deriving each key hash (the slot
