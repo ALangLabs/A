@@ -1,0 +1,8 @@
+# A write to the map being iterated stops the loop: the walk reads the map's
+# own pairs, so an insert (which can grow and rehash) must not be observed
+# half-way. The old copying `values()` iterated the snapshot instead.
+m: {str: i64} = {"a": 1, "b": 2, "c": 3}
+for k in m.keys():
+  print(k)
+  m["z" + k] = 0
+print("unreachable")

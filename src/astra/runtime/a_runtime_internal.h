@@ -306,6 +306,12 @@ typedef struct {
     APair *pairs;
     uint64_t *slots;
     uint64_t scap;
+    /* Mutation counter for the emitted lazy iterator (a `for` over
+       m.values()/m.keys() walks `pairs` in place instead of copying into a
+       list). Every write, insert, remove, clear and capacity change bumps
+       it; the loop compares it against the value it captured and panics if
+       they differ, so a hoisted `pairs` pointer can never be read stale. */
+    uint64_t ver;
 } ADict;
 /* Class instance: ADict embedded first so every (ADict *)obj_of(v) cast
    keeps working; `name` is the declared class name (NUL-terminated str
@@ -977,6 +983,16 @@ aval a_dict_set(aval d, aval k, aval v);
 uint64_t a_dict_hash(aval k);          /* dict_key_hash, for the emitted probe */
 int64_t a_dict_key_eq(aval a, aval b); /* dict_key_eq as 0/1 */
 int64_t a_dict_val_i64(aval v);        /* a_dict_at_i64's value check */
+/* Panic raised by a lazy map iteration whose map changed under it: `name` is
+   the source-level binding (may be empty) and `method` the iterated form
+   ("values"/"keys"). Never returns. */
+int64_t a_dict_iter_modified(const char *name, int64_t nameLen,
+                             const char *method, int64_t methodLen);
+/* Non-dict fallback for the emitted lazy map loop: run `method` on `obj` and
+   return a LIST the emitter can walk (stride 8). A receiver whose method
+   returns anything else iterable is materialised; anything not iterable
+   panics, so the emitted walk never reads a non-list as one. */
+aval a_iter_list(aval obj, const char *method, int64_t methodLen);
 aval a_dict_get(aval d, aval k, aval dflt);
 aval a_dict_has(aval d, aval k);
 aval a_set_new(void);

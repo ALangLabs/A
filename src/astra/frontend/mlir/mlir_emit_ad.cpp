@@ -5400,6 +5400,238 @@ class MlirDialectEmitter {
     return true;
   }
 
+  // `for x in m.values()` / `m.keys()` over a map: walk the dict's pairs in
+  // place instead of copying them into a fresh list first. Only a `for` whose
+  // iterable IS the call fuses; every other consumer (including
+  // `xs = m.values()`) keeps the list-returning method exactly as it is, and
+  // `items()` keeps building pairs because each of its elements is a tuple.
+  //
+  // The walk is guarded by ADict::ver: the pre-header captures the counter
+  // and every element is read only after the counter is re-checked, so an
+  // insert, value update, removal, clear or capacity change inside the body
+  // (directly, through an alias, or from a callee) panics on the next element
+  // instead of reading a relocated or re-pointed pair. Element order is
+  // `pairs` order, i.e. insertion order, exactly what the copied list held.
+  //
+  // A receiver that is not a dict at runtime keeps today's semantics: the
+  // method runs once, its list is walked by the same index loop (stride 8,
+  // offset 0) against a never-written counter local, so both configurations
+  // share one emitted body.
+  bool lazyDictIterable(const CallExpr& c, const Expr** recv,
+                        std::string& method) const {
+    if (!c.args.empty() || c.calleeIsBuiltin) return false;
+    if (!c.callee || c.callee->kind != ExprKind::Field) return false;
+    const FieldExpr& f = static_cast<const FieldExpr&>(*c.callee);
+    if (f.field != "values" && f.field != "keys") return false;
+    if (!f.object) return false;
+    // A receiver Sema typed as a class instance has its OWN values()/keys()
+    // method, dispatched statically: leave that path alone entirely.
+    if (f.object->inferredType) {
+      TypePtr ot = resolveType(f.object->inferredType);
+      if (ot && ot->kind == TypeKind::Struct) return false;
+    }
+    *recv = f.object.get();
+    method = f.field;
+    return true;
+  }
+
+  void emitLazyDictLoop(const ForStmt& fs, const Expr& recv,
+                        const std::string& method) {
+    pushLoopDictHoists(fs.body);
+    const std::string bind =
+        recv.kind == ExprKind::Ident
+            ? static_cast<const IdentExpr&>(recv).name
+            : std::string();
+    std::string obj = evalExpr(recv);
+    const std::string zero = i64c(0);
+    // Per-loop configuration in allocas (mem2reg promotes them): the dict
+    // branch fills the real header words, the fallback fills the list ones.
+    std::string baseSlot = allocaI64(), cntSlot = allocaI64(),
+                capSlot = allocaI64(), vaddrSlot = allocaI64(),
+                strideSlot = allocaI64(), offSlot = allocaI64(),
+                dictSlot = allocaI64(), dummyVer = allocaI64(),
+                ptrSlot = allocaI64(), endSlot = allocaI64(),
+                itemSlot = allocaI64();
+    store(dictSlot, zero);
+    store(baseSlot, zero);
+    store(cntSlot, zero);
+    store(capSlot, zero);
+    store(vaddrSlot, zero);
+    store(ptrSlot, zero);
+    store(endSlot, zero);
+    store(dummyVer, zero);
+    // ADict: pairs@16, slots@24, scap@32, ver@40, h.len@4 (pinned by the
+    // _Static_asserts in core_dict.c); APair is k@0, v@8.
+    store(strideSlot, i64c(16));
+    store(offSlot, method == "values" ? i64c(8) : zero);
+    pin(itemSlot);
+
+    std::string lip = nl(), ldict = nl(), lfb = nl(), lfb2 = nl(), lwalk = nl(),
+                lhead = nl(), lchk = nl(), lbody = nl(), lincr = nl(),
+                lend = nl(), lpanic = nl();
+    std::string ip = isPtrAval(obj);
+    fn_ << "  llvm.cond_br " << ip << ", ^" << lip << ", ^" << lfb << "\n";
+    fn_ << "^" << lip << ":\n";
+    std::string op = avalPayload(obj);
+    std::string tyv = ld(objField(op, 0), "i32");
+    std::string c4i = nv();
+    fn_ << "  " << c4i << " = llvm.mlir.constant(4 : i32) : i32\n";
+    std::string isdict = icmp("eq", tyv, c4i, "i32");
+    fn_ << "  llvm.cond_br " << isdict << ", ^" << ldict << ", ^" << lfb << "\n";
+    fn_ << "^" << ldict << ":\n";
+    {
+      std::string pairsP = ld(objField(op, 16), "!llvm.ptr");
+      std::string pairsI = nv();
+      fn_ << "  " << pairsI << " = llvm.ptrtoint " << pairsP
+          << " : !llvm.ptr to i64\n";
+      std::string len32 = ld(objField(op, 4), "i32");
+      std::string len64 = nv();
+      fn_ << "  " << len64 << " = llvm.zext " << len32 << " : i32 to i64\n";
+      std::string vfp = objField(op, 40);
+      std::string verV = ld(vfp, "i64");
+      std::string verA = nv();
+      fn_ << "  " << verA << " = llvm.ptrtoint " << vfp
+          << " : !llvm.ptr to i64\n";
+      std::string one = i64c(1);
+      store(baseSlot, pairsI);
+      store(cntSlot, len64);
+      store(capSlot, verV);
+      store(vaddrSlot, verA);
+      store(dictSlot, one);
+    }
+    fn_ << "  llvm.br ^" << lfb << "\n";
+    fn_ << "^" << lfb << ":\n";
+    {
+      std::string isd = load(dictSlot);
+      std::string notd = icmp("eq", isd, zero, "i64");
+      fn_ << "  llvm.cond_br " << notd << ", ^" << lfb2 << ", ^" << lwalk
+          << "\n";
+    }
+    fn_ << "^" << lfb2 << ":\n";
+    {
+      // a_iter_list runs the method and guarantees a list to walk: a
+      // receiver that turns out not to be a dict still iterates the same
+      // elements it does today, and one whose values()/keys() is not a list
+      // panics in the runtime instead of being walked as one.
+      std::string nm = cstrPtr(method);
+      std::string list =
+          callI64T("a_iter_list", {{"i64", obj},
+                                  {"!llvm.ptr", nm},
+                                  {"i64", c64((std::int64_t)method.size())}});
+      std::string lop = avalPayload(list);
+      std::string itemsP = ld(objField(lop, 16), "!llvm.ptr");
+      std::string itemsI = nv();
+      fn_ << "  " << itemsI << " = llvm.ptrtoint " << itemsP
+          << " : !llvm.ptr to i64\n";
+      std::string len32 = ld(objField(lop, 4), "i32");
+      std::string len64 = nv();
+      fn_ << "  " << len64 << " = llvm.zext " << len32 << " : i32 to i64\n";
+      std::string dummyA = nv();
+      fn_ << "  " << dummyA << " = llvm.ptrtoint " << dummyVer
+          << " : !llvm.ptr to i64\n";
+      store(baseSlot, itemsI);
+      store(cntSlot, len64);
+      store(capSlot, zero);
+      store(vaddrSlot, dummyA);
+      store(strideSlot, i64c(8));
+      store(offSlot, zero);
+    }
+    fn_ << "  llvm.br ^" << lwalk << "\n";
+
+    // Walk pre-header: p = base + off, end = p + count*stride.
+    fn_ << "^" << lwalk << ":\n";
+    {
+      std::string bv = load(baseSlot), strideV = load(strideSlot),
+                  cntV = load(cntSlot), offV = load(offSlot);
+      std::string p0 = nv();
+      fn_ << "  " << p0 << " = llvm.add " << bv << ", " << offV << " : i64\n";
+      store(ptrSlot, p0);
+      std::string span = nv();
+      fn_ << "  " << span << " = llvm.mul " << cntV << ", " << strideV
+          << " : i64\n";
+      std::string e0 = nv();
+      fn_ << "  " << e0 << " = llvm.add " << p0 << ", " << span << " : i64\n";
+      store(endSlot, e0);
+    }
+    fn_ << "  llvm.br ^" << lhead << "\n";
+
+    breakLabels_.push_back(lend);
+    /* `continue` must advance the index: unlike a_iter_next, this loop's
+       advance lives in its own block (the mutation guard sits between the
+       head and the body, and re-entering the head without stepping would
+       never terminate). */
+    contLabels_.push_back(lincr);
+    fn_ << "^" << lhead << ":\n";
+    terminated_ = false;
+    {
+      std::string p = load(ptrSlot), e = load(endSlot);
+      std::string more = icmp("slt", p, e, "i64");
+      fn_ << "  llvm.cond_br " << more << ", ^" << lchk << ", ^" << lend
+          << "\n";
+    }
+    // Mutation guard: the map's counter must still be the one captured in the
+    // pre-header. Checked before the element load, so a stale `pairs` pointer
+    // is never dereferenced.
+    fn_ << "^" << lchk << ":\n";
+    {
+      std::string vav = load(vaddrSlot);
+      std::string va = nv();
+      fn_ << "  " << va << " = llvm.inttoptr " << vav
+          << " : i64 to !llvm.ptr\n";
+      std::string nowv = ld(va, "i64");
+      std::string capv = load(capSlot);
+      std::string bad = icmp("ne", nowv, capv, "i64");
+      fn_ << "  llvm.cond_br " << bad << ", ^" << lpanic << ", ^" << lbody
+          << "\n";
+    }
+    fn_ << "^" << lpanic << ":\n";
+    {
+      std::string nmS = cstrPtr(bind);
+      std::string mthS = cstrPtr(method);
+      callI64T("a_dict_iter_modified",
+               {{"!llvm.ptr", nmS},
+                {"i64", c64((std::int64_t)bind.size())},
+                {"!llvm.ptr", mthS},
+                {"i64", c64((std::int64_t)method.size())}});
+      fn_ << "  llvm.unreachable\n";
+    }
+    fn_ << "^" << lbody << ":\n";
+    terminated_ = false;
+    {
+      std::string pv = load(ptrSlot);
+      std::string ap = nv();
+      fn_ << "  " << ap << " = llvm.inttoptr " << pv
+          << " : i64 to !llvm.ptr\n";
+      store(itemSlot, ld(ap, "i64"));
+    }
+    pushScope();
+    {
+      MlBinding mb;
+      mb.slot = itemSlot;
+      scopes_.back()[fs.var] = mb;
+    }
+    ++loopNestDepth_;
+    emitStatements(fs.body);
+    --loopNestDepth_;
+    popScope();
+    if (!terminated_) fn_ << "  llvm.br ^" << lincr << "\n";
+    fn_ << "^" << lincr << ":\n";
+    terminated_ = false;
+    {
+      std::string pv = load(ptrSlot), strideV = load(strideSlot);
+      std::string nx = nv();
+      fn_ << "  " << nx << " = llvm.add " << pv << ", " << strideV
+          << " : i64\n";
+      store(ptrSlot, nx);
+    }
+    fn_ << "  llvm.br ^" << lhead << "\n";
+    fn_ << "^" << lend << ":\n";
+    terminated_ = false;
+    popLoopDictHoists();
+    breakLabels_.pop_back();
+    contLabels_.pop_back();
+  }
+
   void emitFor(const ForStmt& fs) {
     if (parforEligible(fs)) { emitForParfor(fs); return; }
     emitForSerial(fs);
@@ -5416,6 +5648,12 @@ class MlirDialectEmitter {
       bool unit = false;
       if (rangeCallBounds(c, lo, hi, st, unit)) {
         emitCountedLoop(fs, lo, hi, st, unit);
+        return;
+      }
+      const Expr* iterRecv = nullptr;
+      std::string iterMethod;
+      if (lazyDictIterable(c, &iterRecv, iterMethod)) {
+        emitLazyDictLoop(fs, *iterRecv, iterMethod);
         return;
       }
     }

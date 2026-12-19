@@ -159,6 +159,7 @@ aval a_dict_new(void) {
     d->pairs = NULL;
     d->slots = NULL;
     d->scap = 0;
+    d->ver = 0;
     return mkobj(&d->h);
 }
 
@@ -170,6 +171,7 @@ aval a_struct_new(aval name, aval methods, aval methodFns) {
     s->d.pairs = NULL;
     s->d.slots = NULL;
     s->d.scap = 0;
+    s->d.ver = 0;
     s->name = name;
     s->methods = methods;
     s->methodFns = methodFns;

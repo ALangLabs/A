@@ -182,6 +182,7 @@ _Static_assert(sizeof(AObj) == 16, "AObj header size");
 _Static_assert(offsetof(ADict, pairs) == 16, "ADict::pairs offset");
 _Static_assert(offsetof(ADict, slots) == 24, "ADict::slots offset");
 _Static_assert(offsetof(ADict, scap) == 32, "ADict::scap offset");
+_Static_assert(offsetof(ADict, ver) == 40, "ADict::ver offset");
 _Static_assert(sizeof(APair) == 16, "APair size");
 
 /* Unboxed map reads, emitted when Sema proved the map's value type: the
@@ -242,6 +243,8 @@ static void dict_rehash(ADict *d, uint64_t ncap) {
 }
 
 static void dict_reserve(ADict *d, uint64_t need) {
+    /* Growth and every rehash relocate `pairs`, so a reader holding a
+       hoisted pair pointer must be told even though no entry changed. */
     if (need > d->h.cap) {
         /* Doubling (pairs need no power-of-two size; see arr_next_cap for the
            1.5x array policy). A dict build allocates its pair array several
@@ -252,6 +255,7 @@ static void dict_reserve(ADict *d, uint64_t need) {
         while (nc < need) nc *= 2;
         d->pairs = (APair *)xrealloc(d->pairs, (size_t)nc * sizeof(APair));
         d->h.cap = nc;
+        d->ver++;
     }
     if (d->scap == 0) {
         /* Stay linear below DICT_HASH_MIN; build the probe table once the
@@ -260,6 +264,7 @@ static void dict_reserve(ADict *d, uint64_t need) {
         uint64_t ns = 8;
         while (need * 10 > ns * 7) ns *= 2;
         dict_rehash(d, ns);
+        d->ver++;
         return;
     }
     /* keep the probe table below ~70% load so lookups stay short */
@@ -267,6 +272,7 @@ static void dict_reserve(ADict *d, uint64_t need) {
         uint64_t ns = d->scap;
         while (need * 10 > ns * 7) ns *= 2;
         dict_rehash(d, ns);
+        d->ver++;
     }
 }
 
@@ -376,6 +382,9 @@ int64_t dict_find_cstr(ADict *d, const char *s, uint64_t len) {
 }
 
 void dict_put(ADict *d, aval k, aval v) {
+    /* Any write invalidates a live lazy iterator, including a value-only
+       update (the loop may already have read that pair). */
+    d->ver++;
     /* Region write barrier: keys/values escaping into a container that
        outlives their birth region must be promoted (transitively). */
     a_region_store(d, k);
@@ -479,6 +488,7 @@ static void dict_remove_repair(ADict *d, uint64_t removed) {
 /* Remove pair i preserving insertion order of the rest; rebuilds the
    index because every pair index above i shifts down by one. */
 void dict_remove_at(ADict *d, uint64_t i) {
+    d->ver++;  /* removal shifts every later pair: iterators are stale */
     uint64_t tail = d->h.len - i - 1;
     memmove(d->pairs + i, d->pairs + i + 1, (size_t)tail * sizeof(APair));
     d->h.len--;
@@ -544,7 +554,32 @@ void dict_reserve_to(ADict *d, uint64_t n) {
     dict_reserve(d, n);
 }
 
+/* The emitted lazy map loop's non-dict fallback. The walk reads elements with
+   a stride of 8, so the method's result must be a list; a dict receiver that
+   got here anyway is answered from the same pairs the fast path would have
+   read, and any other iterable is materialised. */
+aval a_iter_list(aval obj, const char *method, int64_t methodLen) {
+    (void)methodLen;
+    aval r = a_method(obj, method, 0, 0, NULL);
+    if (kind_of(r) == K_LIST || kind_of(r) == K_TUPLE) return r;
+    return a_list_from_iter(r);
+}
+
+/* Concurrent-modification error for the fused `for x in m.values()` /
+   `m.keys()` loop: the loop walks the dict's pairs in place, so a write that
+   runs inside the body (directly, through an alias, or from a callee) has to
+   stop the loop rather than let it read a relocated or re-pointed pair. */
+int64_t a_dict_iter_modified(const char *name, int64_t nameLen,
+                             const char *method, int64_t methodLen) {
+    panicf("map '%.*s' was modified during iteration over its %.*s(): "
+           "mutation during iteration (insert, update, remove, clear or "
+           "reserve) invalidates the iterator",
+           (int)nameLen, name, (int)methodLen, method);
+    return 0;
+}
+
 void dict_clear(ADict *d) {
+    d->ver++;
     /* Release both buffers: a cleared dict that stays empty (or is only
        refilled with a few entries) should not pin its peak capacity.
        dict_put/dict_find handle scap == 0 (linear mode) from scratch. */

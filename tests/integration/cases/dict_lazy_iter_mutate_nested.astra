@@ -1,0 +1,10 @@
+# A nested map being iterated is guarded on its own: the outer map is left
+# alone here, the inner write is what panics, and the message names the inner
+# binding.
+outer: {str: {str: i64}} = {"x": {"p": 1, "q": 2}, "y": {"r": 3}}
+for k1 in outer.keys():
+  inner: {str: i64} = outer[k1]
+  print(k1)
+  for k2 in inner.keys():
+    inner["n" + k2] = 0
+print("unreachable")
