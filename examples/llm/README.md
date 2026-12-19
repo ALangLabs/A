@@ -111,18 +111,25 @@ The whole-prefix pass and the step pass share `_project` and `_attend_row`
 rather than keeping two copies of the same loops, which is what makes the
 bit-for-bit check above meaningful.
 
-The sample output above is one quiet run of the compiled binary; the table
-below is five interleaved before/after pairs from the same build on a shared
-machine, which is why its absolute numbers are larger (the laptop drifts ±20%
-between runs, so the speedup and the flatness are the claims, not the ms):
+The sample output above is one quiet run of the compiled binary. The table
+below is two rounds of five interleaved before/after pairs from the same build
+on a shared machine (this laptop drifts ±20% between runs and other work was
+running, which is why the absolute numbers are larger — the speedup and the
+flatness are the claims, not the milliseconds):
 
 | | before | after |
 |---|---|---|
-| greedy decode | 55–83 ms/token | **4.1–7.9 ms/token** |
-| speedup (min of 5 pairs) | — | **13.4×** (median 10.7×) |
-| prefill, 20 tokens | 45 ms | 47 ms (unchanged) |
+| greedy decode | 55–117 ms/token | **4.1–8.4 ms/token** |
+| speedup | — | **13.4× / 18.6×** on min, 10.7× / 16.7× on median, per round |
+| prefill, 20 tokens | 45 / 49 ms | 47 / 59 ms — a few percent slower, and a per-prompt constant rather than per token |
 | per-step at prefix 1 / 8 / 20 | grows with the prefix | 2.5 / 2.6 / 2.4 ms — **flat** |
 | peak RSS | 77 MB | 77 MB |
+
+The small prefill cost is the price of sharing the loops: the whole-prefix pass
+now reaches `_attend_row` through a call with four arguments instead of running
+the same code inline. It buys the bit-for-bit check, and one token's worth of
+decode (2.4 ms) is smaller than the prefill difference, so the trade is worth
+taking for a decoder.
 
 The cache costs one tuple per layer per token and adds nothing to the
 checkpoint. What is still naive, and is not the language's fault: each head's
