@@ -222,6 +222,7 @@ static const struct { const char *name; a_builtin_fn fn; } g_builtins[A_BI_COUNT
     /* std:nn row kernels (order matches A_BI_MATH_EW_NORM/SOFTMAX) */
     { "math_ew_norm", bi_math_ew_norm },
     { "math_ew_softmax", bi_math_ew_softmax },
+    { "linalg_matvec_add_t", bi_linalg_matvec_add_t },
 };
 
 static aval g_builtin_objs[A_BI_COUNT];

@@ -348,6 +348,33 @@ fn linear(w: [[float]], x: [float], b: [float] = []) -> [float]:
         i = i + 1
     return out
 
+"""linear_residual(w: [[float]], x: [float], b: [float], residual: [float]) -> [float]
+
+y = residual + (W x + b) as one kernel pass, without the intermediate row —
+the transformer block's `h = h + linear(w, x, b)`. Matvec arithmetic is
+`linear`'s (one fma chain per output element in ascending j, bias last) and
+the residual is added to that value in the order `_add(residual, linear(w, x,
+b))` evaluates, so the result is bit-identical to writing the two calls.
+`residual` needs one element per row of `w`. Everything `linear` keeps on its
+A loop (ragged `w`, a row shorter than `x`, a bias length other than 0 or
+n_out, an empty `x`) is on the loop here too.
+"""
+fn linear_residual(w: [[float]], x: [float], b: [float], residual: [float]) -> [float]:
+    n_out = len(w)
+    if len(residual) != n_out:
+        bad = "linear_residual: residual has " + str(len(residual)) + " elements, expected " + str(n_out)
+        panic(bad)
+    n_in = len(x)
+    if n_in > 0 and n_out > 0 and (len(b) == 0 or len(b) == n_out) and _rows_at_least(w, n_in):
+        return matvec_add_t(residual, x, w, b, n_out, n_in)
+    y = linear(w, x, b)
+    out = []
+    i = 0
+    while i < len(y):
+        out.append(residual[i] + y[i])
+        i = i + 1
+    return out
+
 # matmul for [m,k] @ [k,n] row-major dense lists. FMA inner loop.
 """matmul(a, b) -> [[float]]: dense [m][k] @ [k][n] -> [m][n] over nested lists (`k` is len(a[0]), `n` is len(b[0])); `[]` for an empty `a`."""
 fn matmul(a: [[float]], b: [[float]]) -> [[float]]:

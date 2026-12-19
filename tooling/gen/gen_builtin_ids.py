@@ -52,6 +52,7 @@ ALIASES = {
     "dot": "A_BI_LINALG_DOT",
     "matvec": "A_BI_LINALG_MATVEC",
     "matvec_t": "A_BI_LINALG_MATVEC_T",
+    "matvec_add_t": "A_BI_LINALG_MATVEC_ADD_T",
     "matmul": "A_BI_LINALG_MATMUL",
     "softmax": "A_BI_LINALG_SOFTMAX",
     "attention": "A_BI_LINALG_ATTENTION",

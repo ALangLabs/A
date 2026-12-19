@@ -277,6 +277,8 @@ enum {
     /* std:nn row kernels (appended so existing builtin ids stay stable):
        math_ew_norm(xs, eps, gamma, beta), math_ew_softmax(xs, temperature) */
     A_BI_MATH_EW_NORM, A_BI_MATH_EW_SOFTMAX,
+    /* matvec with the residual added in the row write (appended): */
+    A_BI_LINALG_MATVEC_ADD_T,
     A_BI_COUNT
 };
 
