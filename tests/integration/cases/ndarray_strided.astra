@@ -45,3 +45,12 @@ print("nt32_equals_transpose=" + str(ref32.data == nt32.data) + " dtype=" + nt32
 wide = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
 sub = wide[0..2, 0..3..2]
 print("strided_operand=" + str(math.matmul(sub, sub.transpose()).data))
+
+# a write through the element fast path still detaches: the emitter must not
+# store into a view's shared buffer directly
+src = math.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+colv = src[:, 2]
+d = colv.data
+d[0] = 42.0
+print("fastpath_col=" + str(colv.data))
+print("fastpath_src=" + str(src.data))

@@ -14,3 +14,5 @@ nt_equals_transpose=true
 nt=[5.0, 11.0, 11.0, 25.0]
 nt32_equals_transpose=true dtype=f32
 strided_operand=[10.0, 22.0, 22.0, 52.0]
+fastpath_col=[42.0, 4.0]
+fastpath_src=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]

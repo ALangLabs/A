@@ -93,6 +93,7 @@ aval a_arr_view_strided(aval parent, uint64_t off, uint64_t len,
     v->stride = (p->stride == 1) ? stride : p->stride * stride;
     v->flags = p->flags & (ARR_F_PACKED | ARR_F_BOOLB | ARR_F_F64 | ARR_F_F32 |
                            ARR_F_NOMIX | ARR_F_STORE);
+    if (v->stride != 1) v->flags |= ARR_F_STRIDED;
     size_t esz = store_elem_size(st->kind);
     char *base = (char *)arr_elem_base(p) + (size_t)off * esz;
     if (store_uses_items(st->kind)) {
@@ -133,6 +134,7 @@ int arr_cow(AArr *a) {
             memcpy(dst + (size_t)i * esz, src + (size_t)i * (size_t)a->stride * esz, esz);
     }
     a->stride = 1;
+    a->flags &= ~ARR_F_STRIDED;
     a->store->rc--;
     a->store = NULL;
     a->flags &= ~ARR_F_STORE;

@@ -160,6 +160,12 @@ typedef struct AObj {
                             Storage kinds PACKED/BOOLB/F32 are mutually
                             exclusive and all live in iitems. */
 
+#define ARR_F_STRIDED 128u /* element buffer is shared and read with a stride
+                            != 1 (a strided view). Raw-pointer consumers and
+                            the emitter's direct element load/store fast paths
+                            must not touch it: they would read or write the
+                            wrong element. Any write detaches (arr_cow), which
+                            clears this flag along with the store. */
 #define ARR_F_STORE 64u /* element buffer is owned by a shared AStore (see
                            AStore below). `store` is non-NULL; the array must
                            never realloc or free the buffer itself. Every
