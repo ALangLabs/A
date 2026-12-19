@@ -21,8 +21,10 @@
 #
 # Rules: add, subtract, multiply, divide, power (scalar exponent), matmul (2-D),
 # sqrt, sum, mean, reshape, transpose, tanh, relu, gelu (exact erf), softmax,
-# gather (1-D). layernorm is a composition of those primitives rather than a
-# closed-form rule, so its gradient is the composition of checked rules.
+# gather (1-D), conv1d (stride/padding/dilation, bias), attention (scaled
+# dot-product, optional causal mask). layernorm is a composition of those
+# primitives rather than a closed-form rule, so its gradient is the composition
+# of checked rules.
 
 from "std/math/ndarray.astra" import NDArray
 import std:math.ufuncs
@@ -52,6 +54,8 @@ OP_RELU = 13
 OP_GELU = 14
 OP_SOFTMAX = 15
 OP_GATHER = 16
+OP_CONV1D = 17
+OP_ATTN = 18
 
 fn kind_name(k: i64) -> str:
     if k == OP_LEAF: return "leaf"
@@ -71,6 +75,8 @@ fn kind_name(k: i64) -> str:
     if k == OP_GELU: return "gelu"
     if k == OP_SOFTMAX: return "softmax"
     if k == OP_GATHER: return "gather"
+    if k == OP_CONV1D: return "conv1d"
+    if k == OP_ATTN: return "attention"
     return "unknown"
 
 fn _same_shape(a: [i64], b: [i64]) -> bool:
@@ -121,6 +127,23 @@ fn softmax_forward(a: NDArray, ax: i64) -> NDArray:
     s = reductions.sum(e, ax, true)
     return ufuncs.divide(e, s)
 
+# The attention probability matrix: p = softmax(q @ k^T * scale, last axis),
+# with the causal mask applied before the softmax so masked slots are exactly 0.
+# Shared by the forward and the backward (the backward recomputes p from the
+# saved q and k instead of saving a fourth buffer).
+fn _attn_weights(qa: NDArray, ka: NDArray, causal: bool, sc: f64) -> NDArray:
+    s = ufuncs.multiply_scalar(linalg.matmul(qa, ka.transpose()), sc)
+    if causal:
+        sq = s.shape[0]
+        sk = s.shape[1]
+        sd = s.data
+        for i in 0..sq:
+            row = i * sk
+            for j in 0..sk:
+                if j > i:
+                    sd[row + j] = -1e30
+    return softmax_forward(s, 1)
+
 # phi(x) = exp(-x^2/2)/sqrt(2*pi): the standard normal density, elementwise.
 fn phi_pdf(a: NDArray) -> NDArray:
     sq = ufuncs.multiply(a, a)
@@ -136,6 +159,7 @@ class Tape:
     val
     sv0
     sv1
+    sv2
     src
     grads
 
@@ -149,6 +173,7 @@ class Tape:
         self.val.append(out)
         self.sv0.append(out)
         self.sv1.append(out)
+        self.sv2.append(out)
         self.src.append([])
         return len(self.op) - 1
 
@@ -314,6 +339,81 @@ class Tape:
         self.src[id] = idx
         return id
 
+    # conv1d over the last axis: x (C_in, L), w (C_out, C_in, K), b (C_out,),
+    # out (C_out, L_out) with L_out = (L + 2*padding - dilation*(K-1) - 1) // stride + 1.
+    # Saves x and w: dw needs x and dx needs w. The bias node id rides in aux
+    # (this op has no axis), so a caller's bias gets its own exact gradient.
+    fn conv1d(self, x: i64, w: i64, b: i64, stride: i64 = 1,
+              padding: i64 = 0, dilation: i64 = 1) -> i64:
+        xa = self.value(x)
+        wa = self.value(w)
+        ba = self.value(b)
+        if len(xa.shape) != 2 or len(wa.shape) != 3 or len(ba.shape) != 1:
+            panic("autograd.conv1d: expected x (C_in, L), w (C_out, C_in, K), b (C_out,)")
+        ci = xa.shape[0]
+        ln = xa.shape[1]
+        co = wa.shape[0]
+        wk = wa.shape[2]
+        if wa.shape[1] != ci:
+            panic("autograd.conv1d: w C_in does not match x")
+        if ba.shape[0] != co:
+            panic("autograd.conv1d: b must have C_out entries")
+        if stride < 1 or dilation < 1 or padding < 0 or wk < 1:
+            panic("autograd.conv1d: stride/dilation must be >= 1, padding >= 0")
+        span = dilation * (wk - 1) + 1
+        lout = (ln + 2 * padding - span) // stride + 1
+        if lout < 1:
+            panic("autograd.conv1d: kernel wider than the padded input")
+        out = creation.zeros([co, lout])
+        od = out.data
+        xd = xa.data
+        wd = wa.data
+        bd = ba.data
+        for o in 0..co:
+            for lo in 0..lout:
+                base = lo * stride - padding
+                acc = bd[o]
+                for c in 0..ci:
+                    for kk in 0..wk:
+                        li = base + kk * dilation
+                        if li >= 0 and li < ln:
+                            acc = acc + wd[(o * ci + c) * wk + kk] * xd[c * ln + li]
+                od[o * lout + lo] = acc
+        id = self._node(OP_CONV1D, x, w, b, 0.0, out)
+        self.sv0[id] = xa.copy()
+        self.sv1[id] = wa.copy()
+        self.src[id] = [stride, padding, dilation]
+        return id
+
+    # scaled dot-product attention: q (S_q, D), k (S_k, D), v (S_k, D_v), out
+    # (S_q, D_v). causal masks key j > query i (so it needs S_q == S_k); the
+    # scale defaults to 1/sqrt(D). Saves q, k and v; the backward recomputes the
+    # probabilities from q and k rather than keeping a fourth buffer.
+    fn attention(self, q: i64, k: i64, v: i64, causal: bool = false,
+                 scale: f64 = 0.0) -> i64:
+        qa = self.value(q)
+        ka = self.value(k)
+        va = self.value(v)
+        if len(qa.shape) != 2 or len(ka.shape) != 2 or len(va.shape) != 2:
+            panic("autograd.attention: expected 2-D q, k, v")
+        if qa.shape[1] != ka.shape[1]:
+            panic("autograd.attention: q and k disagree on head_dim")
+        if va.shape[0] != ka.shape[0]:
+            panic("autograd.attention: v and k disagree on the key axis")
+        if causal and qa.shape[0] != ka.shape[0]:
+            panic("autograd.attention: causal needs S_q == S_k")
+        sc = scale
+        if sc == 0.0:
+            sc = 1.0 / sqrt(float(qa.shape[1]))
+        p = _attn_weights(qa, ka, causal, sc)
+        out = linalg.matmul(p, va)
+        id = self._node(OP_ATTN, q, k, v, sc, out)
+        self.sv0[id] = qa.copy()
+        self.sv1[id] = ka.copy()
+        self.sv2[id] = va.copy()
+        if causal:
+            self.src[id] = [1]
+        return id
     # ------------------------------------------------------------ backward
     fn _accum(self, id: i64, g: NDArray) -> void:
         old = self.grads.get(id)
@@ -410,6 +510,62 @@ class Tape:
                         j = idx[pos]
                         zd[j] = zd[j] + gd[pos]
                     self._accum(a, zeros)
+                elif k == OP_CONV1D:
+                    xv = self.sv0[i]
+                    wv = self.sv1[i]
+                    sp = self.src[i]
+                    st = sp[0]
+                    pd = sp[1]
+                    dl = sp[2]
+                    xd = xv.data
+                    wd = wv.data
+                    gd = g.data
+                    ci = xv.shape[0]
+                    ln = xv.shape[1]
+                    co = wv.shape[0]
+                    wk = wv.shape[2]
+                    lout = self.val[i].shape[1]
+                    dx = creation.zeros(xv.shape)
+                    dw = creation.zeros(wv.shape)
+                    db = creation.zeros([co])
+                    dxd = dx.data
+                    dwd = dw.data
+                    dbd = db.data
+                    for o in 0..co:
+                        for lo in 0..lout:
+                            gv = gd[o * lout + lo]
+                            dbd[o] = dbd[o] + gv
+                            base = lo * st - pd
+                            for c in 0..ci:
+                                for kk in 0..wk:
+                                    li = base + kk * dl
+                                    if li >= 0 and li < ln:
+                                        wp = (o * ci + c) * wk + kk
+                                        dwd[wp] = dwd[wp] + gv * xd[c * ln + li]
+                                        dxd[c * ln + li] = dxd[c * ln + li] + gv * wd[wp]
+                    self._accum(a, unbroadcast(dx, self.value(a).shape))
+                    self._accum(b, unbroadcast(dw, self.value(b).shape))
+                    bids = self.aux[i]
+                    if bids >= 0:
+                        self._accum(bids, unbroadcast(db, self.value(bids).shape))
+                elif k == OP_ATTN:
+                    qv = self.sv0[i]
+                    kv = self.sv1[i]
+                    vv = self.sv2[i]
+                    pid = self.aux[i]
+                    causal = len(self.src[i]) > 0
+                    prob = _attn_weights(qv, kv, causal, self.faux[i])
+                    dv = linalg.matmul(prob.transpose(), g)
+                    dp = linalg.matmul(g, vv.transpose())
+                    pd = ufuncs.multiply(prob, dp)
+                    rs = reductions.sum(pd, 1, true)
+                    ds = ufuncs.multiply(prob, ufuncs.subtract(dp, rs))
+                    dsc = ufuncs.multiply_scalar(ds, self.faux[i])
+                    dq = linalg.matmul(dsc, kv)
+                    dk = linalg.matmul(dsc.transpose(), qv)
+                    self._accum(a, unbroadcast(dq, self.value(a).shape))
+                    self._accum(b, unbroadcast(dk, self.value(b).shape))
+                    self._accum(pid, unbroadcast(dv, self.value(pid).shape))
                 elif k == OP_TANH:
                     y = self.sv0[i]
                     d = ufuncs.subtract_scalar(
@@ -430,6 +586,8 @@ class Tape:
             n = n + 8 * len(v.data)
         for v in self.sv1:
             n = n + 8 * len(v.data)
+        for v in self.sv2:
+            n = n + 8 * len(v.data)
         return n
 
     fn reset(self) -> void:
@@ -444,10 +602,11 @@ class Tape:
         self.val = []
         self.sv0 = []
         self.sv1 = []
+        self.sv2 = []
         self.src = []
         self.grads = {}
 
 # new_tape: A classes take every field positionally and have no field defaults,
 # so the empty tape is built here once instead of at every call site.
 fn new_tape() -> Tape:
-    return Tape([], [], [], [], [], [], [], [], [], {})
+    return Tape([], [], [], [], [], [], [], [], [], [], {})
