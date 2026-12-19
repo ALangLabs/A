@@ -1,0 +1,13 @@
+f64 nested        exact: true  first=-0.375
+f64 no bias       exact: true  first=-0.625
+f32 rows          exact: true  first=-0.375
+f32 vector        exact: true  first=-0.375
+strided rows      exact: true  first=-0.625
+strided vector    exact: true  first=-0.375
+1x1               exact: true  first=12.5
+one column        exact: true  first=3.5
+ragged rows       exact: true  first=4.0
+bias too short    exact: true  first=-0.625
+bias too long     exact: true  first=-0.625
+matmul 3x4x2    exact: true  first=7.5
+matmul 1x3x1    exact: true

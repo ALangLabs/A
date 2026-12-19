@@ -1,0 +1,26 @@
+# The model's numerical claim, checked with a tolerance rather than a digit
+# string: the last-position logits of the committed prompt must agree with the
+# NumPy reference to within 1e-4. This is the guard that a change in how the
+# model's arithmetic is emitted cannot fail for a last-bit reason nobody cares
+# about, while still catching a real numerical break.
+from "../../../examples/llm/lib/model.astra" import load_weights, forward
+import std:math.io
+
+WEIGHTS = "../../../examples/llm/weights/tiny_gpt.npz"
+REFERENCE = "../../../examples/llm/weights/reference_logits.npy"
+PROMPT = [116, 257, 381, 32, 106, 117, 109, 112, 295, 349, 260, 355, 281, 258, 110, 352, 268, 108, 329, 115]
+TOLERANCE = 1e-4
+
+entry main():
+    w = load_weights(WEIGHTS)
+    (logits, _cache) = forward(w, PROMPT, None)
+    ref = io.load(REFERENCE).data
+    worst = 0.0
+    i = 0
+    while i < len(ref):
+        d = abs(logits[i] - ref[i])
+        if d > worst:
+            worst = d
+        i = i + 1
+    print("logits " + str(len(logits)) + " vs numpy reference")
+    print("agreement within " + str(TOLERANCE) + ": " + str(worst < TOLERANCE))

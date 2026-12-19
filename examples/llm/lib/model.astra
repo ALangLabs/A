@@ -231,14 +231,17 @@ fn step(w, id: i64, pos: i64, cache, times) -> [float]:
         times["head"] = time.now() - t0
     return logits
 
-# Logits over the vocabulary for one hidden row (final layer norm + the
-# tied output head).
+# Logits over the vocabulary for one hidden row (final layer norm + the tied
+# output head). One kernel matvec over the 384 embedding rows: this was 1.6 ms
+# of a 2.9 ms token when it ran as a per-row A loop.
+#
+# It contracts each product-add into an fma, where `_dot` over untyped
+# parameters emitted a separate multiply and add, so the logits differ from the
+# old path in the last bits (2.8e-17 on the printed agreement against NumPy).
+# The parity check on the cache is a separate, exact comparison.
 fn _head(w, hrow: [float]) -> [float]:
     last = nn.layer_norm(hrow, EPS, w.lnf_g, w.lnf_b)
-    logits = []
-    for row in w.tok_emb:
-        logits.append(_dot(last, row))
-    return logits
+    return matvec_t(last, w.tok_emb, [], len(w.tok_emb), len(last))
 
 # Logits of the *last* position of `ids` (all a greedy decoder needs), plus the
 # cache that lets a decoder continue from that position. The optional `times`

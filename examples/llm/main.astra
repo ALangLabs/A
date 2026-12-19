@@ -116,8 +116,8 @@ entry main():
         if d > worst:
             worst = d
         i = i + 1
-    print("logits         " + str(len(logits)) + "  max|A - numpy| = " + str(worst))
-    print("agrees within " + str(TOLERANCE) + ": " + str(worst < TOLERANCE))
+    print("logits         " + str(len(logits)) + "  max|A - numpy| = " + str(worst)
+          + "  (required < " + str(TOLERANCE) + ": " + str(worst < TOLERANCE) + ")")
 
     # 3. greedy continuation from the KV cache: the prompt is prefilled once,
     # then each token projects only its own position and attends over the

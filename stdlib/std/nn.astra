@@ -304,10 +304,27 @@ fn rms_norm(xs: [float], eps: float = 1e-5, gamma: [float] = []) -> [float]:
         i = i + 1
     return out
 
+# Every row of a nested matrix long enough to consume n_in terms.
+fn _rows_at_least(w: [[float]], n_in: i64) -> bool:
+    i = 0
+    while i < len(w):
+        if len(w[i]) < n_in:
+            return false
+        i = i + 1
+    return true
+
 # --------------------------------------------------------------- linear
 # y = W x + b. `w` is row-major [out, in]; `x` is [in]; `b` is [out] or [].
 fn linear(w: [[float]], x: [float], b: [float] = []) -> [float]:
     n_in = len(x)
+    # A kernel matvec over the nested [out][in] rows: same per-element fma chain
+    # (ascending in j, bias last), same result bits as the loop below, without
+    # the per-element interpretation. The guards keep the loop's tolerance —
+    # a ragged w or a short row, and any bias length other than 0 or n_out —
+    # on the loop, because the kernel would truncate or apply a bias the loop
+    # ignores.
+    if n_in > 0 and len(w) > 0 and (len(b) == 0 or len(b) == len(w)) and _rows_at_least(w, n_in):
+        return matvec_t(x, w, b, len(w), n_in)
     out = []
     i = 0
     n_out = len(w)
@@ -334,6 +351,15 @@ fn matmul(a: [[float]], b: [[float]]) -> [[float]]:
     n = len(b[0])
     # transpose b for cache-friendly inner loop
     bt = transpose(b)
+    if k > 0 and n > 0 and _rows_at_least(a, k) and _rows_at_least(bt, k):
+        # One kernel matvec per output row over the transposed operand: the
+        # same dot product in the same order, without the interpreted loop.
+        out = []
+        i = 0
+        while i < m:
+            out.append(matvec_t(a[i], bt, [], n, k))
+            i = i + 1
+        return out
     out = []
     i = 0
     while i < m:
