@@ -10,6 +10,9 @@ other languages.
 - `benchmarks/collections/dict_read_floor.c` — C harness for the map-read
   runtime floor (`a_dict_at` with pre-boxed keys, int- and str-keyed maps); the
   numbers behind [docs/dict-read-floor.md](../../dict-read-floor.md).
+- `benchmarks/collections/dict_batch_shapes.astra` — the A-level shapes that
+  settled the batched-read route: a `m[k]` loop against `m.values()` copy and
+  iteration shapes. Run it with `a run`, no arguments.
 - `benchmarks/memory/strings.astra` — string/memory workload.
 - `benchmarks/numerical/sqrt.astra` — floating-point workload.
 - `benchmarks/numerical/matmul.astra` — native blocked `matmul` workload (64x64x64).

@@ -74,6 +74,13 @@ those three are hoisted into registers outside the loop, which is exactly the
 12.2 → 20.8 difference. It also blocks the software pipelining that the C
 reference gets for free.
 
+**Refined later.** That 12.2 was the body with the receiver *reloaded* once
+per iteration; with `d->slots`, `d->pairs` and `d->scap` loaded into locals
+before the loop it is **8.2 ns/get** (int keys), and the difference between
+the two is the whole of the boundary above — the cost is the reloads, not
+call/ret. And inlining alone, without the hoist, measures exactly today's
+16.0: nothing in this file's advice depends on the entry being inlined.
+
 **Corrected floor.** An earlier report of this gap used "4.0 ns for the
 identical lookup inlined in C". That reference was compiled as one function
 where LLVM overlaps successive lookups; compiled at `-O1` (no pipelining) the
@@ -136,25 +143,92 @@ Store the pair index *and* the value in the slot table (or store
 dependent ones. Buys ~5.5 ns (the measured slot-indirection share) for every
 caller including C, and keeps the API. Costs: insert/remove/rehash rewrite,
 bigger slot table (load factor memory cost), and it changes deletion/iteration
-order guarantees if the pair array stops being the order source. This is the
-option to take only if A is judged too invasive.
+order guarantees if the pair array stops being the order source.
+
+**Measured, and it does not hold up.** A shadow table with the same hash and
+the same probe order, reached through a real receiver, one opaque get per
+lookup, 1025 int keys / 1025 str keys:
+
+| layout | int keys | str keys |
+| --- | --- | --- |
+| today (slots → pairs) | 16.0 | 30.5 |
+| tagged 24 B slots (tag, key, value) | 13.6 | 36.4 |
+| untagged 16 B slots (key, value) | 17.0 | 101.8 |
+
+It wins for int keys and **loses 18% for str keys**, and the untagged variant
+loses for both: without a tag every probe becomes a `dict_key_eq`, which for a
+string key is a length compare plus a `memcmp`. The cause is the layout: 1025
+entries put today's 16 KiB slot table and 16 KiB pair table at 32 KiB, exactly
+this machine's L1d; a tagged slot table is 48 KiB and falls out of it.
+Removing the indirection buys a cache line and pays for it in misses, so this
+is not the fallback it looked like. An idle-box round (load ~5) reproduced the
+rows within 5%: 16.7 / 14.0 / 18.0 int keys, 28.9 / 35.1 / 96.1 str.
 
 ### C. A batched read entry
 
 `a_dict_at_many(d, keys, n, out)` — the runtime walks many keys in one call,
-so the fields are loaded once and the loop pipelines internally. Cheapest to
-verify (no emitter work, no licence) and it would show whether the call
-boundary is the whole story, but it only helps loops the emitter recognises as
-a batch, and it changes the miss contract (one panic for the batch, or an
-index returned). Worth prototyping *before* A, as an experiment that costs one
-function instead of one pass.
+so the fields are loaded once and the loop pipelines internally. No emitter
+work and no licence for the reads themselves, and it does remove the call
+boundary: measured in one process against a real 1025-entry dict, one batched
+entry is **9.1 ns/get int / 24.7 str** against 16.0 / 30.5 for the per-get
+call (−43% / −21%).
+
+**Measured at the A level, and it is a regression, so it was not shipped.**
+A version of it (`m.get_many(keys)` returning a list of the values) was
+implemented, correct to its goldens (order, empty, repeats, typed/untyped/`any`
+receivers, str and nested values, miss panicking with `m[k]`'s text and exit
+code) and then reverted. Two things sink it, and neither is the lookup:
+
+```
+shape                                        ns/get
+for v in m.values(): s = s + v                 19.2   <- no lookups at all
+s = s + vals0[i] (prebuilt list, indexed)      20.6
+s = s + m[j]                                   22.4   <- today
+vs = m.values(); s = s + vs[i]                 25.7
+m.get_many(keys) then for v in vals            29.3   (same session: loop 17.9)
+m.get_many(keys) then s = s + vals[i]          35.0
+s = s + sum(m.get_many(keys))                  57.3
+```
+
+The first four are separate programs measured on an idle box (load ~5); the
+`get_many` rows are the implemented API on a load-23 box, where the same plain
+loop measured 17.9.
+
+- **A list hands back more cheaply than it can be produced.** Iterating
+  `m.values()` costs 19.2 ns/element and never hashes; that is the floor for
+  any "here is a list of the values" API. A batch that must *look up* each key
+  cannot inherit that floor — the in-TU cost of the lookup alone is 9.2 ns int
+  / 22.9 ns str — so `get_many` + `for` lands at ~28-29 against 17.9-22.4 for
+  the plain loop, worse by 1.3-1.6x in every session measured.
+- **Reading a list element is not free either.** Indexed consumption of a
+  prebuilt list is 20.6, and copying with `m.values()` first is 25.7, so the
+  two cheapest consumers are all an API could ever get, and neither leaves room
+  for the hashing the batch has to add.
+
+`m.values()` + `for` beating the plain loop on an idle box (19.2 vs 22.4) is
+worth knowing on its own: for a map read *every* value of, copying beats
+hashing, and that is a shape a program can already write today.
+
+The in-TU number for the batch entry (9.2 / 22.9) measures only the half of the
+work the API removes — the same error as quoting an inlined C reference as a
+floor. A batch entry would pay only if the consumer also lived inside the
+runtime (e.g. "sum the values for these keys"), which is a narrower API than a
+map read and a design question rather than a measurement.
 
 ## Recommendation
 
-Prototype C first (a day, no licence needed) to confirm the call-boundary
-share; if it holds, A is the real fix and needs its own unit with the
-mechanical enumeration of the licence. B is a fallback if A's licence turns
-out to be unprovable.
+**A is the only route that survives an A-level check, and it needs its own
+unit with the mechanical enumeration of the licence.** The measured ceiling
+with the receiver and `d->slots`/`d->pairs`/`d->scap` hoisted is 8.2 ns/get
+int and 24.5 str against 16.0 / 30.5 today (**−49% / −21%**), and the whole
+gain is the hoist: the same entry inlined into the loop with per-iteration
+loads measures 16.0, identical to the opaque call (an idle-box round puts the
+ceiling at 8.5 int / 22.6 str against 16.7 / 28.9). That projection puts the A
+level at ~10.2–11.7 under moderate load and ~12.8 under a load-24 machine —
+i.e. at the 12 ns gate rather than clearly under it, because the emitted
+statement's own ~2–3 ns does not go away.
 
-Do not re-measure the entry's internals again: variant 2 above already
-established that the body is 12–13 ns and the A-level statement does not care.
+B is out (str keys regress) and C is out (the consumer loses more than the
+batch saves). Do not re-measure the entry's internals: variant 2 above
+established that the body is 16 ns with per-get reloads and 8.2 with them
+hoisted, and that the A-level statement does not respond to either.
