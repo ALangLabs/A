@@ -11,10 +11,15 @@ measurement of that gap and the three ways out of it.
 ## How the numbers were taken
 
 Laptop: Ryzen 5 7520U, 8 cores, shared with four sibling builds during a
-sweep, so run-to-run drift is ±20%. Every number below is a **min of 7–9
-rounds**, and comparisons that matter are **interleaved in one process** or
-**A/B pairs of two runtime archives around one binary**, never two separate
-runs of different builds.
+sweep. Every number below is a **min of 7–9 rounds**, and comparisons that
+matter are **interleaved in one process** or **A/B pairs of two runtime
+archives around one binary**, never two separate runs of different builds.
+
+Absolute numbers move with machine load, so each figure is quoted with the C
+control measured beside it: under quiet conditions (load ~4) the C reference
+below is 5.7 ns/get, under load ~21 the same harness reports 13.8 and the
+entry reports 32–37. Read the ratios, not the absolutes, and re-run the
+harness rather than trusting a number copied from this page.
 
 Three harnesses, all reproducible from the repo:
 
