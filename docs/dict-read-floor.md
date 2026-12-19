@@ -161,7 +161,8 @@ string key is a length compare plus a `memcmp`. The cause is the layout: 1025
 entries put today's 16 KiB slot table and 16 KiB pair table at 32 KiB, exactly
 this machine's L1d; a tagged slot table is 48 KiB and falls out of it.
 Removing the indirection buys a cache line and pays for it in misses, so this
-is not the fallback it looked like.
+is not the fallback it looked like. An idle-box round (load ~5) reproduced the
+rows within 5%: 16.7 / 14.0 / 18.0 int keys, 28.9 / 35.1 / 96.1 str.
 
 ### C. A batched read entry
 
@@ -176,29 +177,43 @@ call (−43% / −21%).
 A version of it (`m.get_many(keys)` returning a list of the values) was
 implemented, correct to its goldens (order, empty, repeats, typed/untyped/`any`
 receivers, str and nested values, miss panicking with `m[k]`'s text and exit
-code) and then reverted on these numbers
-(`benchmarks/collections/dict_batch_shapes.astra`, 8000 rounds × 1024 gets,
-load ~23 in one session — the per-shape figures move ~2x with machine load, the
-order does not):
+code) and then reverted. Two things sink it, and neither is the lookup:
 
-| shape | ns/get |
-| --- | --- |
-| `s = s + m[j]` | 17.9 |
-| `vals = m.get_many(keys)` then `for v in vals` | 29.3 |
-| `vals = m.get_many(keys)` then `s += vals[i]` | 35.0 |
-| `s += sum(m.get_many(keys))` | 57.3 |
-| `s += vals0[i]` over a prebuilt list (consumer only) | 20.6 |
-| `for v in m.values()` (consumer only) | 21.4 |
+```
+shape                                        ns/get
+for v in m.values(): s = s + v                 19.2   <- no lookups at all
+s = s + vals0[i] (prebuilt list, indexed)      20.6
+s = s + m[j]                                   22.4   <- today
+vs = m.values(); s = s + vs[i]                 25.7
+m.get_many(keys) then for v in vals            29.3   (same session: loop 17.9)
+m.get_many(keys) then s = s + vals[i]          35.0
+s = s + sum(m.get_many(keys))                  57.3
+```
 
-The reason is one line: in A, reading an element of a list costs 20.6 ns —
-more than the whole map read it replaces (17.9) — and a round allocates the
-result list on top. The 9.1 above measures only the half of the work the API
-removes, which is the same mistake as quoting an inlined C reference as a
-floor. `m.values() + for` (21.4) is the *floor* for any API that hands back a
-list of values, because it copies and never hashes; it already loses to the
-loop, so a batch that has to hash each key can only lose by more. A batch
-entry would only pay if the consumer lived inside the runtime too (e.g. "sum
-the values for these keys"), which is a narrower API than a map read.
+The first four are separate programs measured on an idle box (load ~5); the
+`get_many` rows are the implemented API on a load-23 box, where the same plain
+loop measured 17.9.
+
+- **A list hands back more cheaply than it can be produced.** Iterating
+  `m.values()` costs 19.2 ns/element and never hashes; that is the floor for
+  any "here is a list of the values" API. A batch that must *look up* each key
+  cannot inherit that floor — the in-TU cost of the lookup alone is 9.2 ns int
+  / 22.9 ns str — so `get_many` + `for` lands at ~28-29 against 17.9-22.4 for
+  the plain loop, worse by 1.3-1.6x in every session measured.
+- **Reading a list element is not free either.** Indexed consumption of a
+  prebuilt list is 20.6, and copying with `m.values()` first is 25.7, so the
+  two cheapest consumers are all an API could ever get, and neither leaves room
+  for the hashing the batch has to add.
+
+`m.values()` + `for` beating the plain loop on an idle box (19.2 vs 22.4) is
+worth knowing on its own: for a map read *every* value of, copying beats
+hashing, and that is a shape a program can already write today.
+
+The in-TU number for the batch entry (9.2 / 22.9) measures only the half of the
+work the API removes — the same error as quoting an inlined C reference as a
+floor. A batch entry would pay only if the consumer also lived inside the
+runtime (e.g. "sum the values for these keys"), which is a narrower API than a
+map read and a design question rather than a measurement.
 
 ## Recommendation
 
@@ -207,7 +222,8 @@ unit with the mechanical enumeration of the licence.** The measured ceiling
 with the receiver and `d->slots`/`d->pairs`/`d->scap` hoisted is 8.2 ns/get
 int and 24.5 str against 16.0 / 30.5 today (**−49% / −21%**), and the whole
 gain is the hoist: the same entry inlined into the loop with per-iteration
-loads measures 16.0, identical to the opaque call. That projection puts the A
+loads measures 16.0, identical to the opaque call (an idle-box round puts the
+ceiling at 8.5 int / 22.6 str against 16.7 / 28.9). That projection puts the A
 level at ~10.2–11.7 under moderate load and ~12.8 under a load-24 machine —
 i.e. at the 12 ns gate rather than clearly under it, because the emitted
 statement's own ~2–3 ns does not go away.

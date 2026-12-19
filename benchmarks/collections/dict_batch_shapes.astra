@@ -1,17 +1,20 @@
 # The A-level shapes the map-read routes were judged on: a plain `m[k]` loop
 # against the cheapest ways to consume a batched read that returns a list.
 #
-# Route C (`m.get_many(keys)` -> a list of the values) was prototyped and
-# dropped on these numbers. Producing the list cannot pay for itself from A:
-# `m.values()` + `for` is the *floor* for any API that hands back a list of
-# values (it copies, it never hashes), and it already loses to the plain loop,
-# so a shape that has to hash each key loses by more. The measurements that
-# settled it are in docs/dict-read-floor.md.
+# Route C (`m.get_many(keys)` -> a list of the values) was implemented and then
+# reverted on these numbers: a list cannot pay for itself from A. Iterating
+# `m.values()` (a copy, no hashing) is the floor for any API that hands back a
+# list, and a batch that has to look up each key must add the hash and probe on
+# top of that floor. The measurements that settled it are in
+# docs/dict-read-floor.md.
 #
 # The absolute numbers are load-relative on a shared machine (a load-24 box
-# inflated every shape by ~2x in one session); what holds in every run is the
-# order — the `m[k]` loop is the cheapest shape, and any shape that hands back
-# a list of the values costs more than the reads it saves.
+# inflated every shape by ~2x in one session). What is worth seeing: iterating
+# `m.values()` can beat the `m[k]` loop (19.2 vs 22.4 ns/get on an idle box)
+# because copying never hashes — and that is the floor for any API that hands
+# back a list of values, so a batch that has to look up each key cannot get
+# under it. `m.values()` + indexed, and `sum(m.values())`, cost more than the
+# loop on both boxes.
 #
 # Run: ./build/a run benchmarks/collections/dict_batch_shapes.astra
 import std:time
