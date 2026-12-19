@@ -12,5 +12,8 @@ Design documents:
 - [mlir-typed-values-design.md](mlir-typed-values-design.md) — typed-values
   (`!a.int`/`!a.float`/…) design for the `a` dialect.
 - [runtime-typed-abi.md](runtime-typed-abi.md) — typed runtime ABI notes.
+- [c-abi-design.md](c-abi-design.md) — `extern fn`: the shipped flat scalar C
+  ABI, plus the designed (not implemented) pointer/length, ownership, and GC
+  rules for a wider FFI.
 - [mojo-kgen-notes.md](mojo-kgen-notes.md) / [mojo-gap-analysis.md](mojo-gap-analysis.md)
   — Mojo/KGEN reference notes and gap analysis motivating the MLIR work.

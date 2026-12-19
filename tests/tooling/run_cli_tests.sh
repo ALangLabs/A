@@ -24,6 +24,8 @@ cat >"$SOURCE" <<'EOF'
 fn add( a:i32,b:i32 )->i32:
   return a+b
 
+extern fn c_add(a:i32,b:i32)->i32="c_add"
+
 # A note.
 value=0xFF # trailing
 EOF
@@ -33,6 +35,8 @@ cat >"$EXPECTED" <<'EOF'
 """Adds two numbers."""
 fn add(a: i32, b: i32) -> i32:
     return a + b
+
+extern fn c_add(a: i32, b: i32) -> i32 = "c_add"
 
 # A note.
 value = 0xFF  # trailing

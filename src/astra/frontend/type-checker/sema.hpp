@@ -237,6 +237,9 @@ class Sema {
   void registerFunctionSignature(FnDecl& decl);
   void registerMethodSignatures(StructDecl& decl);
   void checkFunctionBody(FnDecl& decl, const FnSig& sig);
+  // `extern fn` ABI restriction: only the flat scalar types the C-ABI lowering
+  // supports may appear in the signature.
+  void checkExternSignature(FnDecl& decl, const FnSig& sig);
   void checkStructMethodBodies(StructDecl& decl);
 
   // traits

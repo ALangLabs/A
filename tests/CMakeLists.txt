@@ -16,6 +16,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/run_selftests.sh")
   add_test(NAME stdlib-selftests
     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/stdlib/run_selftests.sh $<TARGET_FILE:a>)
 endif()
+find_program(A_TEST_C_COMPILER NAMES clang cc)
+if(A_TEST_C_COMPILER AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/integration/c_abi/run_cabi_test.sh")
+  add_test(NAME c-abi
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/c_abi/run_cabi_test.sh
+      $<TARGET_FILE:a>)
+endif()
 add_executable(a-tooling-tests tooling/tooling_tests.cpp)
 target_link_libraries(a-tooling-tests PRIVATE a_tooling)
 add_test(NAME tooling-tests COMMAND a-tooling-tests)

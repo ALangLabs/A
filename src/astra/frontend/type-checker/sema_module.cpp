@@ -461,6 +461,9 @@ void Sema::checkModule(Module& module) {
       // body is checked instead. Checking the unsubstituted original would
       // report errors in `comptime if` branches that no specialization keeps.
       if (!decl->comptimeParams.empty()) continue;
+      // An `extern fn` is a declaration with no body: there is nothing to
+      // check, and checkFunctionBody would report the missing return.
+      if (decl->isExtern) continue;
       auto sig = signatures_.find(decl);
       if (sig == signatures_.end()) continue;
       checkFunctionBody(*decl, sig->second);

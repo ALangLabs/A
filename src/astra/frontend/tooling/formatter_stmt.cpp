@@ -109,10 +109,14 @@ void Formatter::emitBlockStatement(const Stmt& statement, int level, int nextLin
 
 void Formatter::emitFunction(const FnDecl& decl, int level, int nextLine, int& lastLine) {
     emitDocstring(decl.doc, level);
+    // An `extern fn` is a one-line declaration: no body, no trailing colon.
     std::string header = signatureText(
-        decl, [this, level](const Expr& e) { return exprText(e, 0, level + 1); }) + ":";
+        decl, [this, level](const Expr& e) { return exprText(e, 0, level + 1); });
+    if (!decl.isExtern) header += ":";
     emitHeader(header, level, decl.span, lastLine);
-    lastLine = emitStatements(decl.body, level + 1, nextLine, decl.span.line);
+    if (!decl.isExtern) {
+      lastLine = emitStatements(decl.body, level + 1, nextLine, decl.span.line);
+    }
   }
 
 void Formatter::emitIf(const IfStmt& statement, int level, int nextLine, int& lastLine) {
