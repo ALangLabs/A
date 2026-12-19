@@ -554,3 +554,26 @@ ADict *dict_of(aval v, const char *what) {
     return (ADict *)o;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* CoW store introspection (autograd's save/backward barrier)          */
+/* ------------------------------------------------------------------ */
+
+/* arr_shares_memory(a, b) -> 1 when both arrays are backed by one CoW store,
+ * else 0. Arrays without a store (never sliced, or already detached) never
+ * share through this call; the T_VIEW aliasing of plain `xs[a..b]` slices is a
+ * different mechanism and is reported as 0 — this answers the CoW question
+ * only, which is the one a caller can act on. */
+aval bi_arr_shares_memory(uint64_t n, aval *argv) {
+    want_args("arr_shares_memory", n, 2, 2);
+    AObj *oa = obj_of(argv[0]);
+    AObj *ob = obj_of(argv[1]);
+    if (!oa || !ob) return A_FALSE;
+    int ia = oa->type == T_LIST || oa->type == T_TUPLE;
+    int ib = ob->type == T_LIST || ob->type == T_TUPLE;
+    if (!ia || !ib) return A_FALSE;
+    AStore *sa = ((AArr *)oa)->store;
+    AStore *sb = ((AArr *)ob)->store;
+    if (!sa || !sb || sa != sb) return A_FALSE;
+    return A_TRUE;
+}

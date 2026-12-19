@@ -2316,6 +2316,18 @@ class MlirDialectEmitter {
     std::string f1 = nv(), fz = nv();
     fn_ << "  " << f1 << " = llvm.mlir.constant(1 : i32) : i32\n";
     fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    // store = &64: the element buffer is owned by a shared copy-on-write store
+    // (a slice view, or an array a view was taken from). A raw store here would
+    // be visible through every other header on that store, so detach through
+    // a_setitem instead.
+    std::string fst = nv(), fstb = nv(), lnostore = nl(), isstore = nv();
+    fn_ << "  " << fst << " = llvm.mlir.constant(64 : i32) : i32\n";
+    fn_ << "  " << fstb << " = llvm.and " << flv << ", " << fst << " : i32\n";
+    fn_ << "  " << isstore << " = llvm.icmp \"ne\" " << fstb << ", " << fz
+        << " : i32\n";
+    fn_ << "  llvm.cond_br " << isstore << ", ^" << lslow << ", ^" << lnostore
+        << "\n";
+    fn_ << "^" << lnostore << ":\n";
     std::string fpk = nv();
     fn_ << "  " << fpk << " = llvm.and " << flv << ", " << f1 << " : i32\n";
     std::string fpkb = nv();
@@ -2890,6 +2902,18 @@ class MlirDialectEmitter {
     std::string f1 = nv(), fz = nv();
     fn_ << "  " << f1 << " = llvm.mlir.constant(1 : i32) : i32\n";
     fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
+    // store = &64: the element buffer is owned by a shared copy-on-write store
+    // (a slice view, or an array a view was taken from). A raw store here would
+    // be visible through every other header on that store, so detach through
+    // a_setitem instead.
+    std::string fst = nv(), fstb = nv(), lnostore = nl(), isstore = nv();
+    fn_ << "  " << fst << " = llvm.mlir.constant(64 : i32) : i32\n";
+    fn_ << "  " << fstb << " = llvm.and " << flv << ", " << fst << " : i32\n";
+    fn_ << "  " << isstore << " = llvm.icmp \"ne\" " << fstb << ", " << fz
+        << " : i32\n";
+    fn_ << "  llvm.cond_br " << isstore << ", ^" << lslow << ", ^" << lnostore
+        << "\n";
+    fn_ << "^" << lnostore << ":\n";
     std::string fpk = nv();
     fn_ << "  " << fpk << " = llvm.and " << flv << ", " << f1 << " : i32\n";
     std::string fpkb = nv();

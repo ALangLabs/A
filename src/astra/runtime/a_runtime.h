@@ -268,6 +268,7 @@ enum {
     A_BI_ARRAY_DTYPE,
     /* dtype-tagged bulk little-endian array decode into [f64] (appended) */
     A_BI_BULK_DECODE,
+    A_BI_ARR_SHARES_MEMORY,
     A_BI_COUNT
 };
 

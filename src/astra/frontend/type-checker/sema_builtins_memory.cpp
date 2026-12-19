@@ -83,6 +83,18 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     return typeString();
   }
 
+  if (name == "arr_shares_memory") {
+    // arr_shares_memory(a, b) -> bool: both arrays still sit on one CoW store.
+    if (call.args.size() != 2) {
+      builtinArityError(name, call, 2);
+      inferCallArgTypes(call);
+      return typeBool();
+    }
+    inferExpr(*call.args[0].value);
+    inferExpr(*call.args[1].value);
+    return typeBool();
+  }
+
   if (name == "f32s") {
     if (call.args.size() != 3) {
       builtinArityError(name, call, 3);
