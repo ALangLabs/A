@@ -50,16 +50,6 @@ class NpyMeta:
 fn _le_u32(b: Bytes, i: i64) -> i64:
     return b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)
 
-fn _le_u64(b: Bytes, i: i64) -> i64:
-    # Two 32-bit halves combined without signed overflow: a high half that
-    # carries the sign bit is biased by 2^32, which is exactly the
-    # two's-complement value of the 64-bit pattern.
-    lo = _le_u32(b, i)
-    hi = _le_u32(b, i + 4)
-    if hi < 2147483648:
-        return hi * 4294967296 + lo
-    return (hi - 4294967296) * 4294967296 + lo
-
 # --- dtype handling ------------------------------------------------------------
 
 # [item size, kind], kind 0 = float, 1 = signed int, 2 = unsigned int.
@@ -103,6 +93,17 @@ fn npy_dtype_info(descr: str) -> [i64]:
 
 fn npy_supported_dtypes() -> [str]:
     return ["<f2", "<f4", "<f8", "|i1", "<i2", "<i4", "<i8", "|u1", "<u2", "<u4"]
+
+# '<i4' -> 'i4': the spelling `bulk_decode` accepts (the decode side keeps
+# the integer kinds apart; the encode side below only needs the float ones).
+fn decode_dtype_name(descr: str) -> str:
+    body = descr
+    pfx = descr[0..1]
+    if pfx == "<" or pfx == ">" or pfx == "|" or pfx == "=":
+        body = descr[1..len(descr)]
+    if body == "b1":
+        return "u1"
+    return body
 
 # '<f4' -> 'f32': the spelling `kernel_ops.dt_bits_arr` accepts.
 fn kernel_dtype_name(descr: str) -> str:
@@ -251,57 +252,6 @@ fn npy_parse_header_str(s: str, total_bytes: i64 = -1) -> NpyMeta:
 
 # --- payload decoding ----------------------------------------------------------
 
-# Powers of two, built once: ldexp by table lookup is exact and needs no
-# builtin call per element (a per-element `dt_from_bits` call costs ~9us,
-# which is 1000x slower than the arithmetic below).
-_P2_UP: [f64] = []
-_P2_DOWN: [f64] = []
-
-fn _p2_up() -> [f64]:
-    if len(_P2_UP) > 0:
-        return _P2_UP
-    t: [f64] = []
-    v = 1.0
-    for i in 0..1024:
-        t.append(v)
-        v = v * 2.0
-    _P2_UP = t
-    return t
-
-fn _p2_down() -> [f64]:
-    if len(_P2_DOWN) > 0:
-        return _P2_DOWN
-    t: [f64] = []
-    v = 1.0
-    for i in 0..1075:
-        t.append(v)
-        v = v * 0.5
-    _P2_DOWN = t
-    return t
-
-fn _ldexp(v: f64, e: i64) -> f64:
-    if e >= 0:
-        return v * _p2_up()[e]
-    return v * _p2_down()[-e]
-
-fn _dec_int_le(b: Bytes, i: i64, size: i64, signed: bool) -> f64:
-    if size == 1:
-        v = b[i]
-        if signed and v >= 128:
-            v = v - 256
-        return float(v)
-    if size == 2:
-        v = b[i] | (b[i + 1] << 8)
-        if signed and v >= 32768:
-            v = v - 65536
-        return float(v)
-    if size == 4:
-        v = _le_u32(b, i)
-        if signed and v >= 2147483648:
-            v = v - 4294967296
-        return float(v)
-    return float(_le_u64(b, i))
-
 fn _check_payload(total: i64, off: i64, count: i64, descr: str):
     info = npy_dtype_info(descr)
     avail = total - off
@@ -310,104 +260,16 @@ fn _check_payload(total: i64, off: i64, count: i64, descr: str):
         panic("npy: payload holds " + str(avail) + " bytes but the header's shape needs " + str(need) + " (truncated file)")
 
 fn npy_decode_payload(b: Bytes, off: i64, count: i64, descr: str) -> [f64]:
-    """Decode `count` elements of `descr` starting at byte `off`.
+    """Decode count elements of descr starting at byte off.
 
-    The loops are written flat and store into a preallocated f64 buffer: the
-    per-byte index and the store are the only builtin operations in them
-    (helper calls and `append` cost 5-30x more per element)."""
-    info = npy_dtype_info(descr)
-    size = info[0]
-    kind = info[1]
+    One native call: `bulk_decode` widens the whole little-endian array into
+    a fresh f64 buffer (and bounds-checks the range against the buffer, so a
+    truncated payload panics there rather than reading past it)."""
     _check_payload(len(b), off, count, descr)
-    if descr == "<f4":
-        return f32s(b, off, count)
-    out: [f64] = kernel_ops.zeros(count)
     if count == 0:
-        return out
-    if kind == 0:
-        up = _p2_up()
-        down = _p2_down()
-        if size == 8:
-            for k in 0..count:
-                p = off + k * 8
-                lo = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
-                hi = b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)
-                exp = (hi >> 20) & 2047
-                mant = ((hi & 1048575) * 4294967296) + lo
-                v = 0.0
-                if exp == 2047:
-                    v = 1.0e308 * 1.0e308
-                    if mant != 0:
-                        v = v - v
-                elif exp == 0:
-                    v = mant * down[1074]
-                else:
-                    e = exp - 1023
-                    base = 1.0 + mant * 2.220446049250313e-16
-                    if e >= 0:
-                        v = base * up[e]
-                    else:
-                        v = base * down[-e]
-                if (hi >> 31) == 1:
-                    v = -v
-                out[k] = v
-            return out
-        for k in 0..count:
-            p = off + k * 2
-            bits = b[p] | (b[p + 1] << 8)
-            exp = (bits >> 10) & 31
-            mant = bits & 1023
-            v = 0.0
-            if exp == 31:
-                v = 1.0e308 * 1.0e308
-                if mant != 0:
-                    v = v - v
-            elif exp == 0:
-                v = mant * 5.960464477539063e-08
-            else:
-                e = exp - 15
-                base = 1.0 + mant * 0.0009765625
-                if e >= 0:
-                    v = base * up[e]
-                else:
-                    v = base * down[-e]
-            if (bits >> 15) == 1:
-                v = -v
-            out[k] = v
-        return out
-    signed = kind == 1
-    if size == 1:
-        for k in 0..count:
-            v = b[off + k]
-            if signed and v >= 128:
-                v = v - 256
-            out[k] = float(v)
-        return out
-    if size == 2:
-        for k in 0..count:
-            p = off + k * 2
-            v = b[p] | (b[p + 1] << 8)
-            if signed and v >= 32768:
-                v = v - 65536
-            out[k] = float(v)
-        return out
-    if size == 4:
-        for k in 0..count:
-            p = off + k * 4
-            v = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
-            if signed and v >= 2147483648:
-                v = v - 4294967296
-            out[k] = float(v)
-        return out
-    for k in 0..count:
-        p = off + k * 8
-        lo = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)
-        hi = b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)
-        bits = hi * 4294967296 + lo
-        if hi >= 2147483648:
-            bits = (hi - 4294967296) * 4294967296 + lo
-        out[k] = float(bits)
-    return out
+        empty: [f64] = []
+        return empty
+    return bulk_decode(b, off, count, decode_dtype_name(descr))
 
 fn npy_count(shape: [i64]) -> i64:
     n = 1

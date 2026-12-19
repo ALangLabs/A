@@ -75,6 +75,9 @@ inline void addMathDocs(StringMap<BuiltinDoc>& docs) {
                        "The element storage an array actually has: \"f32\", \"f64\", \"i64\", \"bool\" or "
                        "\"object\". Derived from the buffer, so it never disagrees with what a kernel will read.",
                        "f32list"}},
+      {"bulk_decode", {"bulk_decode", "bulk_decode(data: String | Bytes, byte_offset: int, count: int, dtype: str | int) -> [f64]",
+                       "Bulk little-endian array decode: count elements of dtype ('f8'/'f4'/'f2'/'i8'/'i4'/'i2'/'i1'/'u4'/'u2'/'u1', or its index in that order) starting at byte_offset, widened into a fresh [f64]. The range is bounds-checked against the buffer, so a truncated payload panics instead of reading past it. The generic form of f32s.",
+                       "f32s"}},
       {"linalg_bmm", {"linalg_bmm", "linalg_bmm(a, b, nbatch, m, k, n) -> [f64]",
                       "Internal kernel: batched matmul over equal contiguous batch dims; flat (nbatch,m,k) times (nbatch,k,n) row-major.",
                       "linalg_matmul"}},

@@ -608,6 +608,205 @@ static void f32s_chunk(void *vctx, int64_t lo, int64_t hi) {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* bulk_decode: dtype-tagged little-endian array decode -> [f64]       */
+/* ------------------------------------------------------------------ */
+
+/* Element kinds for bulk_decode's dtype argument (string name or code). */
+enum {
+    BD_F64 = 0, BD_F32, BD_F16, BD_I64, BD_I32, BD_I16, BD_I8,
+    BD_U32, BD_U16, BD_U8, BD_KIND_COUNT
+};
+
+static const uint8_t g_bd_size[BD_KIND_COUNT] = {8, 4, 2, 8, 4, 2, 1, 4, 2, 1};
+
+static int bulk_decode_kind(const char *who, aval v) {
+    AObj *o = obj_of(v);
+    if (o && o->type == T_STR) {
+        const char *s = str_data(v, NULL);
+        if (s) {
+            if (!strcmp(s, "f8") || !strcmp(s, "f64")) return BD_F64;
+            if (!strcmp(s, "f4") || !strcmp(s, "f32")) return BD_F32;
+            if (!strcmp(s, "f2") || !strcmp(s, "f16")) return BD_F16;
+            if (!strcmp(s, "i8") || !strcmp(s, "i64")) return BD_I64;
+            if (!strcmp(s, "i4") || !strcmp(s, "i32")) return BD_I32;
+            if (!strcmp(s, "i2") || !strcmp(s, "i16")) return BD_I16;
+            if (!strcmp(s, "i1") || !strcmp(s, "i8bit")) return BD_I8;
+            if (!strcmp(s, "u4") || !strcmp(s, "u32")) return BD_U32;
+            if (!strcmp(s, "u2") || !strcmp(s, "u16")) return BD_U16;
+            if (!strcmp(s, "u1") || !strcmp(s, "u8")) return BD_U8;
+        }
+        panicf("%s: unknown dtype", who);
+    }
+    int64_t d = a_int_full(v);
+    if (d < 0 || d >= BD_KIND_COUNT) panicf("%s: dtype code out of range", who);
+    return (int)d;
+}
+
+/* IEEE binary16 -> double (round-trip exact: every half is a double). */
+static double bd_half_to_double(uint16_t h) {
+    uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
+    int32_t exp = (int32_t)((h >> 10) & 0x1Fu);
+    uint32_t mant = h & 0x3FFu;
+    if (exp == 0x1F) {
+        uint32_t f = sign | 0x7F800000u | (mant ? 0x400000u : 0u);
+        float r;
+        memcpy(&r, &f, 4);
+        return (double)r;
+    }
+    if (exp == 0) {
+        if (mant == 0) {
+            uint32_t f = sign;
+            float r;
+            memcpy(&r, &f, 4);
+            return (double)r;
+        }
+        /* subnormal half: mant * 2^-24 */
+        return ldexp((double)mant, -24) * (sign ? -1.0 : 1.0);
+    }
+    uint32_t f = sign | ((uint32_t)(exp - 15 + 127) << 23) | (mant << 13);
+    float r;
+    memcpy(&r, &f, 4);
+    return (double)r;
+}
+
+typedef struct {
+    const unsigned char *src;
+    aval *dst;
+    uint64_t byte0;
+    uint64_t esz;
+    int kind;
+} ABulkDecodeCtx;
+
+/* Each element is independent and the payload has already been bounds
+ * checked against the buffer length, so the range splits across the pool
+ * with bit-identical results and no over-read. */
+static void bulk_decode_chunk(void *vctx, int64_t lo, int64_t hi) {
+    ABulkDecodeCtx *c = (ABulkDecodeCtx *)vctx;
+    const unsigned char *p = c->src + c->byte0 + (uint64_t)lo * c->esz;
+    for (int64_t i = lo; i < hi; i++) {
+        switch (c->kind) {
+            case BD_F64: {
+                double v;
+                memcpy(&v, p, 8);
+                c->dst[i] = mkdouble(v);
+                p += 8;
+                break;
+            }
+            case BD_F32: {
+                float v;
+                memcpy(&v, p, 4);
+                c->dst[i] = mkdouble((double)v);
+                p += 4;
+                break;
+            }
+            case BD_F16: {
+                uint16_t h;
+                memcpy(&h, p, 2);
+                c->dst[i] = mkdouble(bd_half_to_double(h));
+                p += 2;
+                break;
+            }
+            case BD_I64: {
+                int64_t v;
+                memcpy(&v, p, 8);
+                c->dst[i] = mkdouble((double)v);
+                p += 8;
+                break;
+            }
+            case BD_I32: {
+                int32_t v;
+                memcpy(&v, p, 4);
+                c->dst[i] = mkdouble((double)v);
+                p += 4;
+                break;
+            }
+            case BD_I16: {
+                int16_t v;
+                memcpy(&v, p, 2);
+                c->dst[i] = mkdouble((double)v);
+                p += 2;
+                break;
+            }
+            case BD_I8: {
+                int8_t v;
+                memcpy(&v, p, 1);
+                c->dst[i] = mkdouble((double)v);
+                p += 1;
+                break;
+            }
+            case BD_U32: {
+                uint32_t v;
+                memcpy(&v, p, 4);
+                c->dst[i] = mkdouble((double)v);
+                p += 4;
+                break;
+            }
+            case BD_U16: {
+                uint16_t v;
+                memcpy(&v, p, 2);
+                c->dst[i] = mkdouble((double)v);
+                p += 2;
+                break;
+            }
+            default: {
+                uint8_t v;
+                memcpy(&v, p, 1);
+                c->dst[i] = mkdouble((double)v);
+                p += 1;
+                break;
+            }
+        }
+    }
+}
+
+/* bulk_decode(data, byte_offset, count, dtype) -> [f64]
+ *
+ * The generic form of `f32s`: decodes `count` little-endian elements of the
+ * given dtype out of a String or Bytes buffer into a freshly allocated f64
+ * list, with the same ARR_F_F64 + GC_F_NOSCAN guarantees, so array code can
+ * read the result as raw doubles. dtype is a name ("f8", "f4", "f2", "i8",
+ * "i4", "i2", "i1", "u4", "u2", "u1", or the C-style "f64"/"i64"/... spelled
+ * aliases) or its index in that order.
+ *
+ * The range is validated before any read: `off + count*itemsize` must fit
+ * inside the buffer, so a truncated payload panics here instead of reading
+ * past the allocation. All supported host targets are little-endian, which
+ * is what the NumPy/safetensors containers this backs also require. */
+aval bi_bulk_decode(uint64_t n, aval *argv) {
+    want_args("bulk_decode", n, 4, 4);
+    const char *data;
+    uint64_t dlen;
+    AObj *o = obj_of(argv[0]);
+    if (o && o->type == T_BYTES) {
+        ABytes *b = (ABytes *)o;
+        data = b->data;
+        dlen = b->h.len;
+    } else {
+        data = str_data(argv[0], &dlen);
+    }
+    int64_t off = a_int_full(argv[1]);
+    int64_t count = a_int_full(argv[2]);
+    int kind = bulk_decode_kind("bulk_decode", argv[3]);
+    uint64_t esz = g_bd_size[kind];
+    if (off < 0 || count < 0)
+        panicf("bulk_decode: negative byte offset or count");
+    if ((uint64_t)off > dlen || (uint64_t)count > (dlen - (uint64_t)off) / esz ||
+        (uint64_t)count > UINT32_MAX)
+        panicf("bulk_decode: range out of bounds");
+    AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->h.type = T_LIST;
+    a->h.len = (uint32_t)count;
+    a->h.cap = (uint64_t)count;
+    a->items = (aval *)xmalloc((size_t)(count ? count : 1) * sizeof(aval));
+    a->iitems = NULL;
+    a->flags = ARR_F_F64;
+    a_gc_set_noscan(a->items, 1);   /* all-double items: no pointers inside */
+    ABulkDecodeCtx c = { (const unsigned char *)data, a->items, (uint64_t)off, esz, kind };
+    a_par_for(count, (int64_t)1 << 16, bulk_decode_chunk, &c);
+    return mkobj(a);
+}
+
 aval bi_f32s(uint64_t n, aval *argv) {
     want_args("f32s", n, 3, 3);
     const char *data;

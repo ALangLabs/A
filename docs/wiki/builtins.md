@@ -158,6 +158,14 @@ returns `String?` (`None` when the payload is not valid UTF-8). `net.recv_buf`
 kernel copy: ~500 MB/s on loopback vs ~83 MB/s for the packed `[i64]` form),
 and `net.recv_body` returns the binary half of an HTTP body as `Bytes`.
 
+`bulk_decode(data, byte_offset, count, dtype) -> [f64]` turns a byte buffer
+into a native `[f64]` in one pass: it reads `count` little-endian elements of
+`dtype` starting at `byte_offset` and widens each into the result. `dtype` is
+one of `f8 f4 f2 i8 i4 i2 i1 u4 u2 u1` (or its index in that order), so it
+covers the whole `.npy` numeric set. The range is bounds-checked against the
+buffer, so a truncated payload panics instead of reading past the end. It is
+the generic form of `f32s` and is what `std:math.npy` uses to load arrays.
+
 Prefer `import std:<pkg>` for the ergonomic stdlib wrappers — see
 [stdlib](stdlib.md).
 
