@@ -1,0 +1,32 @@
+# std:autograd v1 — tape, forward, backward, grads, reset.
+import std:autograd
+from "std/math/ndarray.astra" import NDArray
+
+entry main():
+    t = autograd.new_tape()
+    x = t.leaf(NDArray([2.0, 4.0], [2]))
+    w = t.param(NDArray([0.5, 0.25], [2]))
+    y = t.multiply(x, w)
+    s = t.sum(y, 0, true)
+    t.backward(s)
+    gw = t.grad(w)
+    gx = t.grad(x)
+    print("loss", t.value_scalar(s))
+    print("grad_w", gw.data[0], gw.data[1])
+    print("grad_x", gx.data[0], gx.data[1])
+    print("kind", autograd.kind_name(t.kind(y)))
+    print("nodes", t.size())
+
+    # a matmul chain: (2,3) @ (3,2) then sum -> grad of the right operand is
+    # a^T ones-broadcast
+    t2 = autograd.new_tape()
+    a = t2.leaf(NDArray([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [2, 3]))
+    b = t2.leaf(NDArray([1.0, 0.0, 0.0, 1.0, 1.0, 1.0], [3, 2]))
+    l2 = t2.sum(t2.matmul(a, b), 0, true)
+    t2.backward(l2)
+    gb = t2.grad(b)
+    print("loss2", t2.value_scalar(l2))
+    print("grad_b", gb.data[0], gb.data[1], gb.data[2], gb.data[3], gb.data[4], gb.data[5])
+
+    t.reset()
+    print("after_reset", t.size(), t.saved_bytes())
