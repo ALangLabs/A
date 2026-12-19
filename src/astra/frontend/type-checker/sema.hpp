@@ -354,6 +354,18 @@ class Sema {
   // "" unless `actual` is a list literal type and `expected` wants a
   // different rank / an NDArray — then a concrete "how to fix it" line.
   std::string listCoercionHint(const TypePtr& actual, const TypePtr& expected) const;
+  // List nesting depth (0 = not a list). Structural, so it is comparable even
+  // when the element type is still an inference variable — which is exactly
+  // the case an unannotated parameter leaves behind.
+  int listRank(const TypePtr& type) const;
+  // Rendered nesting with a readable leaf: "[float]", "[[float]]", ...
+  std::string shapeName(const TypePtr& type) const;
+  // When a list argument's nesting depth differs from the parameter's, report
+  // both shapes at the argument and return true. Silent for `any`, resolved
+  // open values and non-list parameters, whose mismatches belong to the
+  // generic path (and, for `any`, are decided at runtime).
+  bool reportShapeMismatch(TypePtr actual, TypePtr expected, Span span,
+                           const std::string& context);
   // Payload of `T?` when T is still an unresolved inference variable — the
   // genuinely-dynamic optional produced by e.g. `map.get` on an untyped
   // receiver or a bare `None`. Returns nullptr for concrete optionals.

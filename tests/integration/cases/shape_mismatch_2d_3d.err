@@ -1,0 +1,2 @@
+Argument 1 to '_cube_rows' has shape [[float]], but the parameter expects [[[float]]].
+The argument is a 2-D list and the parameter is a 3-D list.

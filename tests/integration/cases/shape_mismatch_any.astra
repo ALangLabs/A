@@ -1,0 +1,14 @@
+# `any` is decided at runtime, so the shape diagnostic must stay silent for a
+# dynamic argument (and for a dynamic parameter).
+fn _flat_sum(xs: [float]):
+    total = 0.0
+    for x in xs:
+        total += x
+    return total
+
+fn _echo(v: any):
+    return v
+
+grid: any = [[1.0, 2.0], [3.0, 4.0]]
+print(_flat_sum(grid))
+print(_echo([1.0, 2.0]))

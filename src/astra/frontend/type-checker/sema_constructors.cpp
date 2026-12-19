@@ -180,6 +180,16 @@ TypePtr Sema::checkFunctionCall(const FnSig& sig, CallExpr& call) {
     if (!declaredParamTyped(i)) {
       // Dynamically typed parameter: refine its inferred type from the value but
       // do not turn the shared signature variable into a hard constraint.
+      //
+      // Rank is NOT checked here. The shared variable keeps whatever an
+      // earlier call site pinned, and a polymorphic helper legitimately uses
+      // one parameter at several depths — `assert_eq(a, b)` compares a
+      // `[[i64]]` against a `[i64]` in std.iter's own selftest, `chain([])`
+      // passes an empty list to a parameter first seen as `[[i64]]`. Whether
+      // a new depth is wrong depends on the *body* (a `+` on the element
+      // demands a number; `==` does not), and the body's index depth is not
+      // recorded on the parameter type. So a mismatch here stays what it was:
+      // a refinement that does not apply, decided at runtime.
       unify(inferExpr(*call.args[i].value), effective.paramTypes[i]);
       continue;
     }

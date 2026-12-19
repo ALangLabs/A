@@ -1,0 +1,7 @@
+# Two levels apart: the message names both shapes, and the depth sentence
+# carries the rank so 2-D vs 3-D is not described as "flat vs nested".
+fn _cube_rows(c: [[[float]]]):
+    return c[0]
+
+grid = [[1.0, 2.0], [3.0, 4.0]]
+print(_cube_rows(grid))

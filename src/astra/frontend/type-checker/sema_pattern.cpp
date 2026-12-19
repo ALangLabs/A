@@ -1,5 +1,7 @@
 #include "type-checker/sema_internal.hpp"
 
+#include <cctype>
+
 namespace a {
 namespace {
 
@@ -532,6 +534,71 @@ void Sema::checkCompoundOp(TypePtr targetType) {
                "constructor, e.g. array(...), array_flat(...), asarray_list(...) "
                "or asarray_flat(...).";
       return "";
+    }
+
+    int Sema::listRank(const TypePtr& type) const {
+      TypePtr current = resolveType(type);
+      int depth = 0;
+      while (current && current->kind == TypeKind::Array) {
+        ++depth;
+        current = resolveType(current->elem);
+      }
+      return depth;
+    }
+
+    std::string Sema::shapeName(const TypePtr& type) const {
+      TypePtr current = resolveType(type);
+      int depth = 0;
+      while (current && current->kind == TypeKind::Array) {
+        ++depth;
+        current = resolveType(current->elem);
+      }
+      if (depth == 0) return typeName(current);
+      std::string leaf = current ? typeName(current) : "any";
+      // An unresolved element type renders as constraint prose ("a float
+      // type"); a shape is about nesting, so name the plain type a reader of
+      // the literal would call it.
+      if (leaf == "a float type") leaf = "float";
+      else if (leaf == "an integer type") leaf = "i64";
+      else if (leaf == "a numeric type") leaf = "number";
+      else if (leaf == "an unknown type") leaf = "any";
+      std::string out = leaf;
+      for (int i = 0; i < depth; ++i) out = "[" + out + "]";
+      return out;
+    }
+
+    bool Sema::reportShapeMismatch(TypePtr actual, TypePtr expected, Span span,
+                                   const std::string& context) {
+      // A dynamic argument fits any shape: the runtime decides. Same for a
+      // parameter that is still a placeholder, and for anything already
+      // failed.
+      if (isOpenDynamic(actual) || isOpenDynamic(expected)) return false;
+      TypePtr actualResolved = resolveType(actual);
+      TypePtr expectedResolved = resolveType(expected);
+      if (!actualResolved || !expectedResolved) return false;
+      if (actualResolved->kind == TypeKind::Error || expectedResolved->kind == TypeKind::Error)
+        return false;
+      if (actualResolved->kind == TypeKind::Var || actualResolved->kind == TypeKind::Any ||
+          actualResolved->kind == TypeKind::Union)
+        return false;
+      if (expectedResolved->kind == TypeKind::Var || expectedResolved->kind == TypeKind::Any ||
+          expectedResolved->kind == TypeKind::Union)
+        return false;
+      const int actualRank = listRank(actualResolved);
+      const int expectedRank = listRank(expectedResolved);
+      if (actualRank == 0 || expectedRank == 0 || actualRank == expectedRank) return false;
+      std::string what = context;
+      if (what.rfind("in ", 0) == 0) what = what.substr(3);
+      if (!what.empty()) what[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(what[0])));
+      std::string message = what + " has shape " + shapeName(actualResolved) +
+                            ", but the parameter expects " + shapeName(expectedResolved) + ".";
+      std::string hint = "The argument is a " + std::to_string(actualRank) +
+                         "-D list and the parameter is a " +
+                         std::to_string(expectedRank) + "-D list.";
+      std::string fix = listCoercionHint(actualResolved, expectedResolved);
+      if (!fix.empty()) hint += " " + fix;
+      sink_.error(span, message, hint);
+      return true;
     }
 
     void Sema::reportMismatch(TypePtr actual, TypePtr expected, Span span,
