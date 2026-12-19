@@ -1,0 +1,96 @@
+# Byte-level BPE tokenizer, the tokenizer shape GPT-style models ship: token
+# ids 0-255 are the raw UTF-8 bytes, and every id above that is the
+# concatenation of the two ids a merge rule lists.
+#
+# The merges are learned in tools/gen_weights.py from the corpus embedded
+# there; this file only loads and applies them.
+from "std/bytes/utf8.astra" import utf8_decode
+
+# One entry per merge, in rank order: merges[r] == [a, b] means
+# "token 256 + r is token a followed by token b".
+class BPE:
+    merges
+    rank        # [a * 4096 + b] -> rank, so a merge lookup is one dict probe
+    pieces      # token id -> its bytes (expanded lazily)
+
+    fn piece(self, id):
+        # Bytes of one token id: a byte for < 256, otherwise the merge's
+        # halves concatenated.
+        if id < 256:
+            return [id]
+        have = self.pieces.get(id, None)
+        if have != None:
+            return have
+        pair = self.merges[id - 256]
+        left = self.piece(pair[0])
+        right = self.piece(pair[1])
+        out = []
+        for b in left:
+            out.append(b)
+        for b in right:
+            out.append(b)
+        self.pieces[id] = out
+        return out
+
+    fn encode(self, text) -> [i64]:
+        # Start from the UTF-8 bytes, then apply the lowest-rank merge that is
+        # currently adjacent, over and over (the standard byte-level BPE loop).
+        ids = []
+        bs = Bytes(text)
+        i = 0
+        while i < len(bs):
+            ids.append(bs[i])
+            i = i + 1
+        while true:
+            best_rank = -1
+            best_at = -1
+            i = 0
+            while i + 1 < len(ids):
+                r = self.rank.get(ids[i] * 4096 + ids[i + 1], -1)
+                if r >= 0 and (best_rank < 0 or r < best_rank):
+                    best_rank = r
+                    best_at = i
+                i = i + 1
+            if best_rank < 0:
+                break
+            i = 0
+            while i < len(ids):
+                if i == best_at:
+                    ids[i] = 256 + best_rank
+                    ids[i + 1] = -1
+                    i = i + 2
+                else:
+                    i = i + 1
+            keep = []
+            for id in ids:
+                if id >= 0:
+                    keep.append(id)
+            ids = keep
+        return ids
+
+    fn decode(self, ids) -> str:
+        out = []
+        for id in ids:
+            for b in self.piece(id):
+                out.append(b)
+        return utf8_decode(Bytes(out)) ?? ""
+
+    fn roundtrip(self, text) -> bool:
+        return self.decode(self.encode(text)) == text
+
+fn load_bpe(path) -> BPE:
+    merges = []
+    rank = {}
+    lines = read_file(path).split("\n")
+    r = 0
+    for line in lines:
+        s = line.strip()
+        if s == "":
+            continue
+        parts = s.split(" ")
+        a = int(parts[0])
+        b = int(parts[1])
+        merges.append([a, b])
+        rank[a * 4096 + b] = r
+        r = r + 1
+    return BPE(merges, rank, {})

@@ -1,0 +1,3 @@
+# prompt token ids, then the greedy continuation ids
+prompt 116 257 381 32 106 117 109 112 295 349 260 355 281 258 110 352 268 108 329 115
+greedy 79 305 82 86 56 82 374 82

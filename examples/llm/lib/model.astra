@@ -1,0 +1,211 @@
+# A 2-layer decoder-only transformer, forward pass only, in plain A over
+# [float] lists. The parameter layout is the one real checkpoints use
+# (PyTorch-style [out_features, in_features] rows), so std:nn.linear takes the
+# weights directly and the NumPy reference in tools/gen_weights.py is the same
+# arithmetic.
+#
+# Everything the config needs is here rather than guessed from the shapes: a
+# checkpoint whose shapes disagree with these numbers fails a shape check at
+# load time instead of producing quietly wrong logits.
+import std:nn
+import std:math
+import std:math.io
+import std:time
+
+D_MODEL = 64
+N_HEADS = 4
+D_HEAD = 16      # D_MODEL / N_HEADS
+D_FF = 128
+N_LAYERS = 2
+SEQ = 32
+EPS = 1e-5
+
+class Weights:
+    tok_emb      # [vocab][D_MODEL]        (also the tied output head)
+    pos_emb      # [SEQ][D_MODEL]
+    layers       # [Layer]
+    lnf_g
+    lnf_b
+
+class Layer:
+    ln1_g
+    ln1_b
+    wq
+    bq
+    wk
+    bk
+    wv
+    bv
+    wo
+    bo
+    ln2_g
+    ln2_b
+    w1
+    b1
+    w2
+    b2
+
+# ---------------------------------------------------------------- loading
+
+fn _want(names, want):
+    if names.get(want, None) == None:
+        panic("checkpoint is missing '" + want + "'")
+    return names[want]
+
+fn _mat(members, names, name) -> [[float]]:
+    a = members[_want(names, name)]
+    if len(a.shape) != 2:
+        panic(name + " should be 2-D, found shape " + str(a.shape))
+    return a.tolist()
+
+fn _vec(members, names, name) -> [float]:
+    return members[_want(names, name)].data
+
+fn load_weights(path) -> Weights:
+    member_names = io.loadz_names(path)
+    arrs = io.loadz(path)
+    names = {}
+    i = 0
+    while i < len(member_names):
+        names[member_names[i]] = i
+        i = i + 1
+    members = arrs
+
+    tok_emb = _mat(members, names, "tok_emb")
+    pos_emb = _mat(members, names, "pos_emb")
+    if len(tok_emb) < 256:
+        panic("vocabulary is smaller than the 256 byte tokens")
+    if len(pos_emb) != SEQ:
+        panic("pos_emb has " + str(len(pos_emb)) + " rows, expected " + str(SEQ))
+    if len(tok_emb[0]) != D_MODEL:
+        panic("tok_emb width is " + str(len(tok_emb[0])) + ", expected " + str(D_MODEL))
+
+    layers = []
+    for l in range(N_LAYERS):
+        p = "l" + str(l) + "."
+        layers.append(Layer(
+            _vec(members, names, p + "ln1_g"), _vec(members, names, p + "ln1_b"),
+            _mat(members, names, p + "wq"), _vec(members, names, p + "bq"),
+            _mat(members, names, p + "wk"), _vec(members, names, p + "bk"),
+            _mat(members, names, p + "wv"), _vec(members, names, p + "bv"),
+            _mat(members, names, p + "wo"), _vec(members, names, p + "bo"),
+            _vec(members, names, p + "ln2_g"), _vec(members, names, p + "ln2_b"),
+            _mat(members, names, p + "w1"), _vec(members, names, p + "b1"),
+            _mat(members, names, p + "w2"), _vec(members, names, p + "b2")))
+    return Weights(tok_emb, pos_emb, layers, _vec(members, names, "lnf_g"),
+                   _vec(members, names, "lnf_b"))
+
+# --------------------------------------------------------------- forward
+
+fn _dot(a, b) -> float:
+    acc = 0.0
+    i = 0
+    while i < len(a):
+        acc = acc + a[i] * b[i]
+        i = i + 1
+    return acc
+
+fn _add(a, b):
+    out = []
+    i = 0
+    while i < len(a):
+        out.append(a[i] + b[i])
+        i = i + 1
+    return out
+
+fn _add_rows(a, b):
+    out = []
+    i = 0
+    while i < len(a):
+        out.append(_add(a[i], b[i]))
+        i = i + 1
+    return out
+
+# Causal multi-head self attention over a whole prefix.
+#   x: [n][D_MODEL] already normalised
+#   returns [n][D_MODEL]
+#
+# Heads are addressed by offset into the same row instead of being sliced out
+# into their own lists: a slice per (query, key, head) triple is thousands of
+# short-lived lists per layer, and this runtime's allocator never reuses a
+# released block, so the slices show up as RSS rather than as garbage.
+fn attention(l, x, n):
+    q = []
+    k = []
+    v = []
+    for i in range(n):
+        q.append(nn.linear(l.wq, x[i], l.bq))
+        k.append(nn.linear(l.wk, x[i], l.bk))
+        v.append(nn.linear(l.wv, x[i], l.bv))
+    out = []
+    scale = 1.0 / sqrt(D_HEAD + 0.0)
+    for i in range(n):
+        row = []
+        for h in range(N_HEADS):
+            off = h * D_HEAD
+            scores = []
+            for j in range(i + 1):
+                acc = 0.0
+                kj = k[j]
+                qi = q[i]
+                base = off
+                while base < off + D_HEAD:
+                    acc = acc + qi[base] * kj[base]
+                    base = base + 1
+                scores.append(acc * scale)
+            weights = nn.softmax(scores)
+            for d in range(D_HEAD):
+                row.append(0.0)
+            slot = off
+            while slot < off + D_HEAD:
+                acc = 0.0
+                for j in range(i + 1):
+                    acc = acc + weights[j] * v[j][slot]
+                row[slot] = acc
+                slot = slot + 1
+        out.append(nn.linear(l.wo, row, l.bo))
+    return out
+
+# Logits of the *last* position of `ids` (all a greedy decoder needs). The
+# optional `times` dict collects per-stage wall-clock milliseconds.
+fn forward(w, ids, times):
+    n = len(ids)
+    if n > SEQ:
+        panic("sequence of " + str(n) + " exceeds the model's " + str(SEQ) + " positions")
+
+    t0 = time.now()
+    h = []
+    for i in range(n):
+        h.append(_add(w.tok_emb[ids[i]], w.pos_emb[i]))
+    if times != None:
+        times["embed"] = time.now() - t0
+
+    for li in range(N_LAYERS):
+        l = w.layers[li]
+        t0 = time.now()
+        x = []
+        for row in h:
+            x.append(nn.layer_norm(row, EPS, l.ln1_g, l.ln1_b))
+        att = attention(l, x, n)
+        h = _add_rows(h, att)
+        if times != None:
+            times["attn" + str(li)] = time.now() - t0
+
+        t0 = time.now()
+        x = []
+        for row in h:
+            x.append(nn.layer_norm(row, EPS, l.ln2_g, l.ln2_b))
+        for i in range(n):
+            hidden = nn.gelu(nn.linear(l.w1, x[i], l.b1))
+            h[i] = _add(h[i], nn.linear(l.w2, hidden, l.b2))
+        if times != None:
+            times["mlp" + str(li)] = time.now() - t0
+
+    t0 = time.now()
+    last = nn.layer_norm(h[n - 1], EPS, w.lnf_g, w.lnf_b)
+    logits = []
+    for row in w.tok_emb:
+        logits.append(_dot(last, row))
+    if times != None:
+        times["head"] = time.now() - t0
+    return logits
