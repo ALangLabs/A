@@ -213,6 +213,7 @@ static const struct { const char *name; a_builtin_fn fn; } g_builtins[A_BI_COUNT
     { "kernels_matmul_tn", kernels_matmul_tn }, { "kernels_colsum", kernels_colsum },
     { "f32list", bi_f32list },
     { "array_dtype", bi_array_dtype },
+    { "bulk_decode", bi_bulk_decode },
 };
 
 static aval g_builtin_objs[A_BI_COUNT];
