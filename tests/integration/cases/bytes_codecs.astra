@@ -1,0 +1,35 @@
+# std:bytes codecs: every encoder divides by a power of two to split a code
+# point into bytes, and A's `/` is float division, so those divisions must be
+# `//` (these cases are wrong on the pre-fix tree for every non-ASCII input).
+from "std/bytes/utf8.astra" import utf8_encode, utf8_decode
+from "std/bytes/utf16.astra" import utf16le_encode, utf16le_decode
+from "std/bytes/utf16.astra" import utf16be_encode, utf16be_decode
+from "std/bytes/utf32.astra" import utf32le_encode, utf32le_decode
+from "std/bytes/utf32.astra" import utf32be_encode, utf32be_decode
+from "std/bytes/common.astra" import chr, ord
+
+# UTF-8 byte splits: 1, 2, 3 and 4 byte code points.
+print(utf8_encode("a"))
+print(utf8_encode("é"))
+print(utf8_encode("€"))
+print(utf8_encode("🎉"))
+print(utf8_encode("aé€🎉"))
+
+# Round trips through every codec.
+samples = ["a", "é", "€", "🎉", "hé€🎉 mixed"]
+for s in samples:
+    u8 = utf8_decode(Bytes(utf8_encode(s)))
+    u16l = utf16le_decode(Bytes(utf16le_encode(s, "strict")), "strict")
+    u16b = utf16be_decode(Bytes(utf16be_encode(s, "strict")), "strict")
+    u32l = utf32le_decode(Bytes(utf32le_encode(s, "strict")), "strict")
+    u32b = utf32be_decode(Bytes(utf32be_encode(s, "strict")), "strict")
+    print(u8 == s, u16l == s, u16b == s, u32l == s, u32b == s, len(s))
+
+# UTF-16 units and UTF-32 words for the same code points.
+print(utf16le_encode("€", "strict"), utf16be_encode("€", "strict"))
+print(utf16le_encode("🎉", "strict"), utf16be_encode("🎉", "strict"))
+print(utf32le_encode("🎉", "strict"), utf32be_encode("🎉", "strict"))
+
+# chr/ord are the varint codec: it also divided by 128 with `/`.
+print(chr(233), chr(127881), ord(chr(233)!), ord(chr(127881)!))
+print(len(chr(233)!), len(chr(127881)!))

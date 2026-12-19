@@ -1,0 +1,15 @@
+[97]
+[195, 169]
+[226, 130, 172]
+[240, 159, 142, 137]
+[97, 195, 169, 226, 130, 172, 240, 159, 142, 137]
+true true true true true 1
+true true true true true 1
+true true true true true 1
+true true true true true 1
+true true true true true 10
+[172, 32] [32, 172]
+[60, 216, 137, 223] [216, 60, 223, 137]
+[137, 243, 1, 0] [0, 1, 243, 137]
+Some("é") Some("🎉") Some(233) Some(127881)
+1 1

@@ -6,7 +6,7 @@ import std:binary
 fn _varint_encode(v: i64, out: [i64]):
     while v >= 128:
         out.append(v % 128 + 128)
-        v = v / 128
+        v = v // 128
     out.append(v)
 
 """chr(cp) -> char for a Unicode code point, or None when out of range."""
