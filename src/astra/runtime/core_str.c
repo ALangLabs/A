@@ -5,6 +5,7 @@
 /* ------------------------------------------------------------------ */
 
 AStr *str_of(aval v, const char *what) {
+    if (a_is_char(v)) return astr_of_char(v);
     AObj *o = obj_of(v);
     if (!o || (o->type != T_STR && o->type != T_CHAR && o->type != T_ROPE))
         panicf("%s must be str, not '%s'", what, type_name_cstr(v));
@@ -77,6 +78,15 @@ aval a_str_new_uninit(uint64_t len) {
 /* Writable view of a string's storage, for native code that fills the buffer
    it just allocated (net.recv_body reads a body straight into the string). */
 char *str_mut_data(aval v, uint64_t *len) {
+    if (a_is_char(v)) {
+        /* Immutable inline value: the caller gets a fresh buffer of the same
+           bytes, so writing cannot corrupt the interned ASCII table. */
+        AStr *c = astr_of_char(v);
+        aval fresh = a_str_new(c->data, c->h.len);
+        AStr *s = (AStr *)obj_of(fresh);
+        if (len) *len = s->h.len;
+        return s->data;
+    }
     AObj *o = obj_of(v);
     AStr *s = str_of(v, "string");
     if (len) *len = s->h.len;
@@ -85,11 +95,43 @@ char *str_mut_data(aval v, uint64_t *len) {
     return s->data;
 }
 
+/* Code point of a well-formed UTF-8 sequence of `len` bytes, or UINT32_MAX
+   when the bytes are not valid UTF-8 (a lone continuation byte, an
+   overlong form, a truncated sequence). Invalid bytes keep a boxed char so
+   indexing still round-trips the raw byte exactly as before. */
+static uint32_t utf8_cp(const char *p, uint64_t len) {
+    if (len == 1) {
+        if ((unsigned char)p[0] < 0x80) return (uint32_t)(unsigned char)p[0];
+        return UINT32_MAX;
+    }
+    unsigned char c = (unsigned char)p[0];
+    uint32_t cp;
+    if (len == 2 && (c & 0xE0) == 0xC0) cp = (uint32_t)(c & 0x1F);
+    else if (len == 3 && (c & 0xF0) == 0xE0) cp = (uint32_t)(c & 0x0F);
+    else if (len == 4 && (c & 0xF8) == 0xF0) cp = (uint32_t)(c & 0x07);
+    else return UINT32_MAX;
+    for (uint64_t i = 1; i < len; ++i) {
+        unsigned char cc = (unsigned char)p[i];
+        if ((cc & 0xC0) != 0x80) return UINT32_MAX;
+        cp = (cp << 6) | (uint32_t)(cc & 0x3F);
+    }
+    /* Reject overlong encodings and surrogates: they are not code points. */
+    static const uint32_t kMin[5] = { 0, 0, 0x80, 0x800, 0x10000 };
+    if (cp < kMin[len] || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
+        return UINT32_MAX;
+    return cp;
+}
+
 aval a_char_new(const char *p, uint64_t len) {
     if (len && !p) panicf("null string data");
-    /* Chars are 1-4 byte UTF-8 sequences: they always fit the small-string
-       arena, so s.chars() no longer pays an xmalloc (and its GC check)
-       per character. */
+    /* A code point fits in the tagged payload, so the common case is a
+       value: indexing a string allocates nothing at all. */
+    if (len) {
+        uint32_t cp = utf8_cp(p, len);
+        if (cp != UINT32_MAX) return a_mkchar(cp);
+    }
+    /* Malformed byte: keep the boxed (T_CHAR) representation so the byte
+       survives a round trip through the value. */
     AStr *s = str_arena_alloc(len, T_CHAR);
     if (!s) {
         s = (AStr *)xmalloc(sizeof(AStr) + (size_t)len + 1);
@@ -247,11 +289,16 @@ static int astr_is_strkind(AObj *o) {
 
 aval a_str_cat(aval l, aval r) {
     AObj *lo = obj_of(l), *ro = obj_of(r);
-    if (!astr_is_strkind(lo) || !astr_is_strkind(ro))
+    if (!astr_is_strkind(lo) && !a_is_char(l))
         panicf("string concat operands must be str");
-    uint64_t ln = lo->len, rn = ro->len;
+    if (!astr_is_strkind(ro) && !a_is_char(r))
+        panicf("string concat operands must be str");
+    /* An inline char has no header: read its length and bytes through the
+       materialized view instead of the object. */
+    uint64_t ln = a_is_char(l) ? (uint64_t)astr_of_char(l)->h.len : lo->len;
+    uint64_t rn = a_is_char(r) ? (uint64_t)astr_of_char(r)->h.len : ro->len;
     if (ln + rn > (uint64_t)UINT32_MAX) panicf("string too large");
-    if (lo->type != T_ROPE && ro->type != T_ROPE &&
+    if ((a_is_char(l) || lo->type != T_ROPE) && (a_is_char(r) || ro->type != T_ROPE) &&
         ln + rn <= A_STR_ROPE_MIN) {
         /* Small result: same exact-size copy the old concat_str did. */
         aval outv = a_str_new_uninit(ln + rn);
@@ -260,6 +307,9 @@ aval a_str_cat(aval l, aval r) {
         if (rn) memcpy(o->data + ln, astr_flat(r)->data, (size_t)rn);
         return outv;
     }
+    /* Rope children are objects: give an inline char its boxed string. */
+    if (a_is_char(l)) l = a_str_new(astr_of_char(l)->data, ln);
+    if (a_is_char(r)) r = a_str_new(astr_of_char(r)->data, rn);
     ARope *p = (ARope *)xmalloc(sizeof(ARope));
     p->h.type = T_ROPE;
     p->h.len = (uint32_t)(ln + rn);
@@ -312,7 +362,68 @@ static void rope_flatten(ARope *r) {
     r->flat = fv;
 }
 
+/* String storage for an inline char. The 128 ASCII code points are interned
+   once into a static table of immutable T_CHAR objects, so printing,
+   comparison, hashing and concatenation never allocate for ASCII text;
+   higher code points are rare per-character and materialize through the
+   small-string arena (exactly what a boxed char cost before). The table is
+   allocated with raw malloc, not xmalloc: it is never handed to the
+   collector as a traced object (it is only ever read through pointers, and
+   the aval a caller gets back is the inline value, never mkobj of a table
+   entry). */
+static AStr *g_char_ascii[128];
+
+static AStr *ascii_char_str(uint32_t cp) {
+    AStr *s = g_char_ascii[cp];
+    if (!s) {
+        s = (AStr *)malloc(sizeof(AStr) + 2);
+        if (!s) panicf("out of memory");
+        s->h.type = T_CHAR;
+        s->h.len = 1;
+        s->h.cap = 2;
+        s->data[0] = (char)cp;
+        s->data[1] = '\0';
+        g_char_ascii[cp] = s;
+    }
+    return s;
+}
+
+AStr *astr_of_char(aval v) {
+    uint32_t cp = a_char_cp(v);
+    if (cp < 128) return ascii_char_str(cp);
+    /* ENCODE: a code point -> UTF-8 bytes in a fresh arena string. */
+    char buf[4];
+    uint64_t n;
+    if (cp < 0x800) {
+        buf[0] = (char)(0xC0 | (cp >> 6));
+        buf[1] = (char)(0x80 | (cp & 0x3F));
+        n = 2;
+    } else if (cp < 0x10000) {
+        buf[0] = (char)(0xE0 | (cp >> 12));
+        buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[2] = (char)(0x80 | (cp & 0x3F));
+        n = 3;
+    } else {
+        buf[0] = (char)(0xF0 | (cp >> 18));
+        buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    }
+    AStr *s = str_arena_alloc(n, T_CHAR);
+    if (!s) {
+        s = (AStr *)xmalloc(sizeof(AStr) + (size_t)n + 1);
+        s->h.type = T_CHAR;
+        s->h.len = (uint32_t)n;
+        s->h.cap = n + 1;
+    }
+    memcpy(s->data, buf, (size_t)n);
+    s->data[n] = '\0';
+    return s;
+}
+
 AStr *astr_flat(aval v) {
+    if (a_is_char(v)) return astr_of_char(v);
     AObj *o = obj_of(v);
     if (o && o->type == T_ROPE) {
         ARope *r = (ARope *)o;
@@ -407,6 +518,7 @@ static uint32_t rope_cp(ARope *root) {
 }
 
 uint32_t a_str_cpcount(aval v) {
+    if (a_is_char(v)) return 1u;
     AObj *o = obj_of(v);
     if (o->type == T_ROPE) return rope_cp((ARope *)o);
     return astr_cp_flat(o);

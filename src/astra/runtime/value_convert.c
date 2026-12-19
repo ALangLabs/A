@@ -11,7 +11,9 @@ int truthy(aval v) {
         case K_INT: return int_val_full(v) != 0;
         case K_FLOAT: return a_double_val(v) != 0.0;
         case K_STR: return ((AStr *)obj_of(v))->h.len != 0;
-        case K_CHAR: return ((AStr *)obj_of(v))->h.len != 0;
+        /* An inline char carries no header; every char is one code point,
+           so it is always truthy. */
+        case K_CHAR: return a_is_char(v) || ((AStr *)obj_of(v))->h.len != 0;
         case K_VIEW: return ((AView *)obj_of(v))->len != 0;
         case K_LIST:
         case K_TUPLE:

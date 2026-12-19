@@ -19,6 +19,7 @@ static const char *json_kind_of(aval v) {
     if (v == A_TRUE || v == A_FALSE) return "bool";
     if (is_int_val(v)) return "int";
     if (a_is_double(v)) return "float";
+    if (a_is_char(v)) return "string";
     AObj *o = obj_of(v);
     if (!o) return "unknown";
     switch (o->type) {
@@ -302,6 +303,10 @@ static void json_write(Buf *b, aval v, int pretty, int depth) {
         buf_addn(b, tmp, n);
         return;
     }
+    if (a_is_char(v)) {
+        json_escape_str(b, v);
+        return;
+    }
     AObj *o = obj_of(v);
     if (!o) panicf("json: value is not serializable");
     switch (o->type) {
@@ -411,7 +416,7 @@ aval bi_json_len(uint64_t n, aval *argv) {
     if (o && (o->type == T_LIST || o->type == T_TUPLE || o->type == T_SET ||
               is_dict_t(o->type)))
         return mkint_full((int64_t)o->len);
-    if (o && (o->type == T_STR || o->type == T_CHAR || o->type == T_ROPE)) {
+    if (a_is_strkind(v)) {
         uint64_t sl;
         const char *sp = str_data(v, &sl);
         return mkint_full((int64_t)u8_count(sp, sl));
@@ -448,7 +453,7 @@ aval bi_json_as_str(uint64_t n, aval *argv) {
     want_args("json.as_str", n, 1, 1);
     aval v = json_unwrap(argv[0]);
     AObj *o = obj_of(v);
-    if (o && (o->type == T_STR || o->type == T_CHAR || o->type == T_ROPE)) return a_some_new(v);
+    if (a_is_strkind(v)) return a_some_new(v);
     return A_NONE;
 }
 
