@@ -1,0 +1,109 @@
+# examples/llm — run the tiny decoder, then check it against the NumPy
+# reference the generator wrote next to the weights.
+#
+#   ./build/a run examples/llm/main.astra
+#
+# Phases, all printed:
+#   1. tokenize the prompt with the checkpoint's own BPE merges
+#   2. one forward pass -> last-position logits, compared with
+#      reference_logits.npy (max |diff| must be < 1e-4)
+#   3. greedy continuation compared token-for-token with reference.txt
+#   4. throughput, per-stage timings and peak RSS
+from "lib/bpe.astra" import load_bpe
+from "lib/model.astra" import load_weights, forward, D_MODEL, N_HEADS, D_FF, N_LAYERS, SEQ
+import std:math.io
+import std:time
+import std:os
+
+BASE = os.getenv("A_LLM_DIR", "examples/llm")
+WEIGHTS = BASE + "/weights/tiny_gpt.npz"
+MERGES = BASE + "/weights/merges.txt"
+REF_LOGITS = BASE + "/weights/reference_logits.npy"
+REF_TXT = BASE + "/weights/reference.txt"
+
+PROMPT = "the quick brown fox jumps over the lazy dog, and then the dog sleeps"
+N_GREEDY = 8
+TOLERANCE = 1e-4
+
+fn _ref_line(prefix):
+    for line in read_file(REF_TXT).split("\n"):
+        if line.startswith(prefix):
+            ids = []
+            for tok in line[len(prefix):].split(" "):
+                if tok.strip() != "":
+                    ids.append(int(tok))
+            return ids
+    return []
+
+fn _argmax(xs):
+    best = 0
+    i = 1
+    while i < len(xs):
+        if xs[i] > xs[best]:
+            best = i
+        i = i + 1
+    return best
+
+entry main():
+    print("tiny decoder — " + str(N_LAYERS) + " layers, d_model " + str(D_MODEL)
+          + ", " + str(N_HEADS) + " heads, ff " + str(D_FF) + ", seq " + str(SEQ))
+
+    tok = load_bpe(MERGES)
+    w = load_weights(WEIGHTS)
+    print("loaded " + str(len(tok.merges)) + " merges, vocab " + str(len(w.tok_emb)))
+
+    # 1. tokenizer
+    t0 = time.now()
+    ids = tok.encode(PROMPT)
+    t_tok = time.now() - t0
+    ref_prompt = _ref_line("prompt")
+    print("prompt tokens  " + str(len(ids)) + "  " + str(ids))
+    print("matches reference prompt ids: " + str(ids == ref_prompt))
+    print("round trip: " + str(tok.roundtrip(PROMPT)))
+
+    # 2. forward + numerical agreement with NumPy
+    times = {}
+    t0 = time.now()
+    logits = forward(w, ids, times)
+    t_fwd = time.now() - t0
+    ref = io.load(REF_LOGITS).data
+    worst = 0.0
+    i = 0
+    while i < len(ref):
+        d = abs(logits[i] - ref[i])
+        if d > worst:
+            worst = d
+        i = i + 1
+    print("logits         " + str(len(logits)) + "  max|A - numpy| = " + str(worst))
+    print("agrees within " + str(TOLERANCE) + ": " + str(worst < TOLERANCE))
+
+    # 3. greedy continuation
+    seq = []
+    for id in ids:
+        seq.append(id)
+    t0 = time.now()
+    steps = 0
+    while steps < N_GREEDY:
+        nxt = _argmax(forward(w, seq, None))
+        seq.append(nxt)
+        steps = steps + 1
+    t_gen = time.now() - t0
+    got = []
+    i = len(ids)
+    while i < len(seq):
+        got.append(seq[i])
+        i = i + 1
+    ref_greedy = _ref_line("greedy")
+    print("greedy         " + str(got))
+    print("matches reference greedy ids: " + str(got == ref_greedy))
+    print("continuation:  " + repr(tok.decode(got)))
+
+    # 4. cost
+    t_per_step = t_gen / N_GREEDY
+    print("")
+    print("forward pass   " + str(t_fwd) + " ms for " + str(len(ids)) + " tokens")
+    print("  stages ms    " + str(times))
+    print("tokenize       " + str(t_tok) + " ms")
+    print("generate       " + str(t_gen) + " ms for " + str(N_GREEDY)
+          + " tokens (" + str(t_per_step) + " ms/token, "
+          + str(1000.0 / t_per_step) + " tokens/s)")
