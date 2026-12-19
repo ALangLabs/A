@@ -2165,8 +2165,20 @@ class MlirDialectEmitter {
       fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
       fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
           << " : i32\n";
+      std::string lhalf = nl();
       fn_ << "  llvm.cond_br " << f32bb << ", ^" << lf32 << "(" << ig
-          << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+          << " : i64), ^" << lhalf << "\n";
+      // f16/bf16 storage (256|512) must reach neither the raw aval buffer
+      // (items is NULL) nor the f32 decoder below (it would reinterpret a
+      // 2-byte buffer as float32): it takes the promoting slow path.
+      fn_ << "^" << lhalf << ":\n";
+      std::string chalf = nv(), halfb = nv(), halfbb = nv();
+      fn_ << "  " << chalf << " = llvm.mlir.constant(768 : i32) : i32\n";
+      fn_ << "  " << halfb << " = llvm.and " << fv3 << ", " << chalf << " : i32\n";
+      fn_ << "  " << halfbb << " = llvm.icmp \"ne\" " << halfb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << halfbb << ", ^" << lslow << ", ^" << lunp
+          << "(" << ig << " : i64)\n";
     }
     // f32: iitems @24 as float32 -> fpext -> aval. A double aval IS the
     // IEEE-754 bit pattern of the double, so the bitcast is the box.
@@ -2371,7 +2383,12 @@ class MlirDialectEmitter {
           << " : i64), ^" << ln32 << "\n";
       fn_ << "^" << ln32 << ":\n";
       std::string c32 = nv(), f32b = nv(), f32bb = nv();
-      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << c32 << " = llvm.mlir.constant(800 : i32) : i32\n";  // 800 = 32|256|512: every typed element storage that lives in
+      // iitems (f32, f16, bf16). The raw aval load/store below assumes
+      // items[] holds avals, so any of these must take the slow path
+      // (a_getitem/a_setitem), which promotes. Strided buffers (128) are
+      // tested separately above; a new ARR_F_* typed kind must be added
+      // to this mask.
       fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
       fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
           << " : i32\n";
@@ -2436,7 +2453,8 @@ class MlirDialectEmitter {
       std::string f4b = nv(), fzb = nv();
       // ARR_F_F64 or ARR_F_F32: items[] is not an aval slot for this value
       // (a_setitem decides whether to truncate or to widen the storage).
-      fn_ << "  " << f4b << " = llvm.mlir.constant(228 : i32) : i32\n";
+      fn_ << "  " << f4b << " = llvm.mlir.constant(996 : i32) : i32\n";  // 996 = 4|32|64|128|256|512: F64-aval, f32, store, strided and the two
+      // half kinds -- every storage where the raw aval/f64 read below is wrong.
       fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
       std::string ff = nv(), ffb = nv();
       fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";
@@ -2550,8 +2568,20 @@ class MlirDialectEmitter {
       fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
       fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
           << " : i32\n";
+      std::string lhalf = nl();
       fn_ << "  llvm.cond_br " << f32bb << ", ^" << lf32 << "(" << ig
-          << " : i64), ^" << lunp << "(" << ig << " : i64)\n";
+          << " : i64), ^" << lhalf << "\n";
+      // f16/bf16 storage (256|512) must reach neither the raw aval buffer
+      // (items is NULL) nor the f32 decoder below (it would reinterpret a
+      // 2-byte buffer as float32): it takes the promoting slow path.
+      fn_ << "^" << lhalf << ":\n";
+      std::string chalf = nv(), halfb = nv(), halfbb = nv();
+      fn_ << "  " << chalf << " = llvm.mlir.constant(768 : i32) : i32\n";
+      fn_ << "  " << halfb << " = llvm.and " << fv3 << ", " << chalf << " : i32\n";
+      fn_ << "  " << halfbb << " = llvm.icmp \"ne\" " << halfb << ", " << fz3
+          << " : i32\n";
+      fn_ << "  llvm.cond_br " << halfbb << ", ^" << lslow << ", ^" << lunp
+          << "(" << ig << " : i64)\n";
     }
     // f32: iitems @24 as float32 -> fpext -> aval. A double aval IS the
     // IEEE-754 bit pattern of the double, so the bitcast is the box.
@@ -2852,7 +2882,8 @@ class MlirDialectEmitter {
     // or f32 (32) array keeps its values in iitems/bits, so items[] is not
     // readable here.
     std::string fm = nv(), fz = nv(), fhit = nv(), fhb = nv();
-    fn_ << "  " << fm << " = llvm.mlir.constant(181 : i32) : i32\n";
+    fn_ << "  " << fm << " = llvm.mlir.constant(949 : i32) : i32\n";  // 949 = 1|4|16|32|128|256|512: packed, F64, bool, f32, strided and the
+      // half kinds -- every storage that is not a plain aval items[] buffer.
     fn_ << "  " << fz << " = llvm.mlir.zero : i32\n";
     fn_ << "  " << fhit << " = llvm.and " << flv << ", " << fm << " : i32\n";
     fn_ << "  " << fhb << " = llvm.icmp \"eq\" " << fhit << ", " << fz << " : i32\n";
@@ -2973,7 +3004,12 @@ class MlirDialectEmitter {
           << " : i64), ^" << ln32 << "\n";
       fn_ << "^" << ln32 << ":\n";
       std::string c32 = nv(), f32b = nv(), f32bb = nv();
-      fn_ << "  " << c32 << " = llvm.mlir.constant(32 : i32) : i32\n";
+      fn_ << "  " << c32 << " = llvm.mlir.constant(800 : i32) : i32\n";  // 800 = 32|256|512: every typed element storage that lives in
+      // iitems (f32, f16, bf16). The raw aval load/store below assumes
+      // items[] holds avals, so any of these must take the slow path
+      // (a_getitem/a_setitem), which promotes. Strided buffers (128) are
+      // tested separately above; a new ARR_F_* typed kind must be added
+      // to this mask.
       fn_ << "  " << f32b << " = llvm.and " << fv3 << ", " << c32 << " : i32\n";
       fn_ << "  " << f32bb << " = llvm.icmp \"ne\" " << f32b << ", " << fz3
           << " : i32\n";
@@ -3107,7 +3143,8 @@ class MlirDialectEmitter {
         std::string fv2 = ld(fl2, "i32");
         std::string f4b = nv(), fzb = nv();
         // ARR_F_F64 or ARR_F_F32 storage: a_setitem owns both.
-        fn_ << "  " << f4b << " = llvm.mlir.constant(228 : i32) : i32\n";
+        fn_ << "  " << f4b << " = llvm.mlir.constant(996 : i32) : i32\n";  // 996 = 4|32|64|128|256|512: F64-aval, f32, store, strided and the two
+      // half kinds -- every storage where the raw aval/f64 read below is wrong.
         fn_ << "  " << fzb << " = llvm.mlir.zero : i32\n";
         std::string ff = nv(), ffb = nv();
         fn_ << "  " << ff << " = llvm.and " << fv2 << ", " << f4b << " : i32\n";

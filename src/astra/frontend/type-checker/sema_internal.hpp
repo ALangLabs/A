@@ -121,7 +121,7 @@ inline bool isKnownBuiltin(const std::string& name) {
       "matmul", "softmax", "attention",
       "linalg_matmul", "linalg_softmax", "linalg_attention", "f32s",
       "f32list", "array_dtype",
-      "bulk_decode", "arr_shares_memory",
+      "bulk_decode", "arr_shares_memory", "f16s", "bf16s",
       "math_ew_un", "math_ew_bin", "math_ew_bin_scalar", "math_ew_reduce",
       "linalg_bmm", "linalg_einsum2",
       "fib_spawn", "fib_join", "fib_done",

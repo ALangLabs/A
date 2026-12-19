@@ -115,6 +115,28 @@ TypePtr Sema::checkBuiltinMemory(const std::string& name, CallExpr& call) {
     return typeArray(typeFloat(64));
   }
 
+  if (name == "f16s" || name == "bf16s") {
+    /* Same contract as f32s: a 16-bit element buffer inside `data`. The
+       element type still types as [f64] for Sema: storage kind is a runtime
+       property (array_dtype reports it), never a Sema type. */
+    if (call.args.size() != 3) {
+      builtinArityError(name, call, 3);
+      inferCallArgTypes(call);
+      return typeArray(typeFloat(64));
+    }
+    TypePtr data = inferExpr(*call.args[0].value);
+    TypePtr resolved = resolveType(data);
+    if (resolved->kind != TypeKind::String && resolved->kind != TypeKind::Bytes) {
+      reportMismatch(data, typeString(), call.args[0].value->span,
+                     "in the data passed to '" + name + "'");
+    }
+    requireInteger(inferExpr(*call.args[1].value), call.args[1].value->span,
+                   "The byte offset passed to '" + name + "'");
+    requireInteger(inferExpr(*call.args[2].value), call.args[2].value->span,
+                   "The element count passed to '" + name + "'");
+    return typeArray(typeFloat(64));
+  }
+
   if (name == "bulk_decode") {
     if (call.args.size() != 4) {
       builtinArityError(name, call, 4);

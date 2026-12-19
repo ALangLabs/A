@@ -408,6 +408,15 @@ static aval nd_setitem(aval obj, aval spec, aval val) {
     arr_cow(darr);
     /* Store a canonical f64 element, mirroring list assignment barriers. */
     aval dv = mkdouble(num_to_double(val));
+    if (arr_half(darr)) {
+        /* half-backed NDArray: the store rounds to the stored half kind
+           (rte), exactly as an f32 store rounds to binary32, and the dtype
+           is preserved. */
+        arr_half_items(darr)[off] =
+            a_half_bits(num_to_double(val), arr_bf16(darr));
+        free(comps);
+        return val;
+    }
     if (arr_f32(darr)) {
         /* f32-backed NDArray: the store rounds to binary32, exactly as
            list element assignment does, and the dtype is preserved. */
@@ -548,6 +557,14 @@ aval a_setitem(aval obj, aval idx, aval val) {
             }
             /* f32 storage: numeric stores round to binary32 and stay f32;
                anything else converts the array to aval elements first. */
+            if (arr_half(a)) {
+                if (is_num(val)) {
+                    arr_half_items(a)[i] =
+                        a_half_bits(num_to_double(val), arr_bf16(a));
+                    return val;
+                }
+                arr_ensure_aval(a);
+            }
             if (arr_f32(a)) {
                 if (is_num(val)) {
                     arr_f32_items(a)[i] = (float)num_to_double(val);
@@ -1039,7 +1056,12 @@ aval a_iter_next(aval it, aval *out) {
         len = a->h.len;
         if (arr_packed(a)) iitems = a->iitems;
         else if (arr_f32(a)) f32a = a;
-        else items = a->items;
+        else if (arr_half(a)) {
+            /* No typed iterator for half storage: promote once, exactly
+               (every half is a double) and iterate the avals. */
+            arr_ensure_aval(a);
+            items = a->items;
+        } else items = a->items;
     }
     if (iter->idx >= len) { iter->src = A_NONE; return (aval)0; }
     uint64_t i = iter->idx++;

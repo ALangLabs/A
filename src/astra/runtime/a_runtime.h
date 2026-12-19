@@ -271,6 +271,9 @@ enum {
     A_BI_ARR_SHARES_MEMORY,
     /* process argument list (appended so existing builtin ids stay stable) */
     A_BI_OS_ARGV,
+    /* half-precision element storage constructors (appended; ids stay
+       stable): f16s(src, off, count) -> [f16], bf16s(...) -> [bf16] */
+    A_BI_F16S, A_BI_BF16S,
     A_BI_COUNT
 };
 

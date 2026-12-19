@@ -217,6 +217,8 @@ static const struct { const char *name; a_builtin_fn fn; } g_builtins[A_BI_COUNT
     { "arr_shares_memory", bi_arr_shares_memory },
     /* process argument list (appended so existing builtin ids stay stable) */
     { "os_argv", os_argv },
+    { "f16s", bi_f16s },
+    { "bf16s", bi_bf16s },
 };
 
 static aval g_builtin_objs[A_BI_COUNT];

@@ -166,6 +166,40 @@ typedef struct AObj {
                             must not touch it: they would read or write the
                             wrong element. Any write detaches (arr_cow), which
                             clears this flag along with the store. */
+#define ARR_F_F16 256u /* T_LIST element storage is `iitems` reinterpreted
+                           as uint16_t*: 2 bytes per element of IEEE-754
+                           binary16 (half). `items` is NULL. Mutually
+                           exclusive with BOOLB/F32/BF16/PACKED.
+                           A checkpoint's half weights live here so a load
+                           is a memcpy and a write-back is byte-exact. */
+#define ARR_F_BF16 512u /* same layout, elements are bfloat16 (the top 16
+                           bits of a binary32). */
+
+/* Every storage kind that keeps elements in `iitems` instead of aval words.
+   This is the mechanical list a new kind must join: a site that reads or
+   writes `iitems` as a typed buffer, and is missed here, silently reads
+   aval pointers as numbers (or the reverse). The half kinds were added by
+   walking exactly this table, which is why it is written down:
+     core_arr.c  store_kind_of, store_elem_size, arr_ensure_aval,
+                 arr_elem, arr_reserve (degrade guard), bi_array_dtype
+     header      a_arr_num, arr_elem, a_half_list, arr_half_items
+     value_index.c  a_setitem/NDArray element store, list element store,
+                 iterator setup (which degrades to avals)
+     unsafe.c    in-place element store
+     linalg.c    bi_f16s/bi_bf16s decode, as_f32/as_f64 promotion (falls
+                 through a_arr_num, so it needs no half case)
+     mlir/mlir_emit_ad.cpp  emitIndexGet/emitIndexSet and their typed twins
+                 test the mask 32|256|512: the raw aval load/store must not
+                 run on any typed element storage
+   A new AArr *field* is the other mechanical list: every constructor
+   (a_half_list, a_f32_list, a_f64_list, the store and view builders) must
+   initialize it. `stride` was added by the strided-view work and a half-list
+   constructor that missed it crashed on the second element read, because the
+   accessors index `i * stride`.
+   A half array that reaches a *fast path* written for f32 (sort, append,
+   arithmetic contextual promotion, python interop) takes the generic path
+   instead: those sites test ARR_F_F32 explicitly, so no half case is
+   silently assumed. Correct, just not accelerated. */
 #define ARR_F_STORE 64u /* element buffer is owned by a shared AStore (see
                            AStore below). `store` is non-NULL; the array must
                            never realloc or free the buffer itself. Every
@@ -249,7 +283,8 @@ typedef struct {
 /* Element interpretation of an AStore buffer; mirrors the ARR_F_* storage
    flag a header uses to read it. */
 enum {
-    ASTORE_AVAL = 0, ASTORE_I64, ASTORE_BOOLB, ASTORE_F64, ASTORE_F32
+    ASTORE_AVAL = 0, ASTORE_I64, ASTORE_BOOLB, ASTORE_F64, ASTORE_F32,
+    ASTORE_F16, ASTORE_BF16
 };
 
 typedef struct { AObj h; aval *items; int64_t *iitems; uint32_t flags;
@@ -437,6 +472,10 @@ void arr_push(AArr *a, aval v);
 int arr_packed(const AArr *a);
 int arr_boolb(const AArr *a);
 int arr_f32(const AArr *a);
+int arr_f16(const AArr *a);
+int arr_bf16(const AArr *a);
+/* Either half storage kind. */
+int arr_half(const AArr *a);
 void arr_reserve_f32(AArr *a, uint64_t need);
 /* Convert a list's element storage to float32 in place (core_arr.c). Only
    T_LIST can hold f32 storage; every other container converts to aval
@@ -494,6 +533,28 @@ static inline void arr_f64_unmark(AArr *a) {
    Never NULL when the flag is set and len > 0. */
 static inline float *arr_f32_items(const AArr *a) {
     return (float *)(void *)a->iitems;
+}
+/* Raw uint16 element buffer of an ARR_F_F16 / ARR_F_BF16 list. */
+static inline uint16_t *arr_half_items(const AArr *a) {
+    return (uint16_t *)(void *)a->iitems;
+}
+/* binary16 / bfloat16 -> double. Both are exact: every half and every
+   bfloat16 is a double, so promotion loses nothing. Implemented once in
+   kernels.c (the same codecs the dtype casts use) so storage and casts
+   cannot drift apart. */
+double a_f16_to_double(uint16_t h);
+uint16_t a_f16_bits(double d);
+double a_bf16_round(double d);
+uint16_t a_bf16_bits(double d);
+static inline double a_half_to_double(uint16_t h, int bf16) {
+    if (!bf16) return a_f16_to_double(h);
+    uint32_t u = (uint32_t)h << 16;
+    float f;
+    memcpy(&f, &u, 4);
+    return (double)f;
+}
+static inline uint16_t a_half_bits(double d, int bf16) {
+    return bf16 ? a_bf16_bits(d) : a_f16_bits(d);
 }
 /* Equality of a packed int64 element against an arbitrary aval, matching
    values_equal's numeric rules (int-int compares int64, int-float compares
@@ -738,6 +799,8 @@ static inline double a_arr_num(const AArr *a, uint64_t i,
     size_t k = (size_t)i * (size_t)a->stride;
     if (arr_packed(a)) return (double)a->iitems[k];
     if (arr_f32(a)) return (double)arr_f32_items(a)[k];  /* promote */
+    if (arr_f16(a)) return a_f16_to_double(arr_half_items(a)[k]);   /* promote */
+    if (arr_bf16(a)) return a_half_to_double(arr_half_items(a)[k], 1);
     if (arr_boolb(a)) panicf("%s", msg);   /* bools are not numeric */
     return a_num_aval(a->items[k], msg);
 }
@@ -809,6 +872,23 @@ static inline aval a_f32_list(uint64_t n, const float *src) {
     a->flags = ARR_F_F32;
     arr_iitems_raw(a);   /* raw float bits: no pointers inside */
     if (n) memcpy(a->iitems, src, (size_t)n * sizeof(float));
+    return mkobj(&a->h);
+}
+
+/* New T_LIST whose element storage is binary16 or bfloat16, from a raw
+   uint16 buffer (file bytes decode into this with no widening). */
+static inline aval a_half_list(uint64_t n, const uint16_t *src, int bf16) {
+    AArr *a = (AArr *)xmalloc(sizeof(AArr));
+    a->store = NULL;   /* not sharing a CoW store */
+    a->stride = 1;     /* contiguous: the element accessors index i * stride */
+    a->h.type = T_LIST;
+    a->h.len = (uint32_t)n;
+    a->h.cap = n;
+    a->items = NULL;
+    a->iitems = (int64_t *)xmalloc((size_t)(n ? n : 1) * sizeof(uint16_t));
+    a->flags = bf16 ? ARR_F_BF16 : ARR_F_F16;
+    arr_iitems_raw(a);   /* raw half bits: no pointers inside */
+    if (n) memcpy(a->iitems, src, (size_t)n * sizeof(uint16_t));
     return mkobj(&a->h);
 }
 
@@ -1166,6 +1246,10 @@ aval bi_linalg_einsum2(uint64_t n, aval *argv);
 aval bi_linalg_softmax(uint64_t n, aval *argv);
 aval bi_linalg_attention(uint64_t n, aval *argv);
 aval bi_f32s(uint64_t n, aval *argv);
+/* f16s(src, off, count) / bf16s(src, off, count) -> [f16]/[bf16]: a list whose
+   element storage is the 16-bit buffer at `off` in `src`, with no widening. */
+aval bi_f16s(uint64_t n, aval *argv);
+aval bi_bf16s(uint64_t n, aval *argv);
 aval bi_bulk_decode(uint64_t n, aval *argv);
 /* CoW store introspection (see AStore): do two arrays still share one element
    store, i.e. is a write through either still visible through the other? */

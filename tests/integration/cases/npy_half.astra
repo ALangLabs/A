@@ -1,0 +1,84 @@
+# Half-precision element storage: an f16/bf16 payload decodes into 16-bit
+# element storage (array_dtype reports it), values promote to f64 exactly on
+# read, a write-back re-encodes byte-identically, and the ordinary f64 kernels
+# consume a half array through promotion. Printed in fixed point where the
+# value is a result of arithmetic, and exactly where the value is a decode.
+import std:math.numpy
+import std:math.npy
+
+fn fx(v: f64) -> str:
+    return str(int(v * 1000000.0 + 0.5))
+
+entry main():
+    # ---- f16: exactly representable values survive a decode/encode cycle
+    n = 8
+    a = numpy.zeros([n])
+    for i in 0..n:
+        a.data[i] = float(i) * 0.25 - 0.75
+    enc = npy.npy_encode(a, "<f2")
+    bin = npy.npy_load_bytes(enc)
+    print("f16 dtype", array_dtype(bin.data))
+    row = "f16 vals"
+    for v in bin.data:
+        row = row + " " + fx(v)
+    print(row)
+    enc2 = npy.npy_encode(bin, "<f2")
+    same = len(enc) == len(enc2)
+    if same:
+        for k in 0..len(enc):
+            if enc[k] != enc2[k]:
+                same = false
+    print("f16 re-encode identical", same)
+
+    # ---- bf16 through the raw 2-byte descriptor ml_dtypes writes
+    b = numpy.zeros([4])
+    b.data[0] = 1.0
+    b.data[1] = 0.5
+    b.data[2] = 3.0
+    b.data[3] = -2.0
+    benc = npy.npy_encode(b, "<V2")
+    bb = npy.npy_load_bytes(benc)
+    print("bf16 dtype", array_dtype(bb.data))
+    brow = "bf16 vals"
+    for v in bb.data:
+        row = row
+        brow = brow + " " + fx(v)
+    print(brow)
+    benc2 = npy.npy_encode(bb, "<V2")
+    bsame = len(benc) == len(benc2)
+    if bsame:
+        for k in 0..len(benc):
+            if benc[k] != benc2[k]:
+                bsame = false
+    print("bf16 re-encode identical", bsame)
+
+    # ---- a value f16 cannot hold: report the rounding error, not a promise
+    c = numpy.zeros([3])
+    c.data[0] = 0.1
+    c.data[1] = 1.0 / 3.0
+    c.data[2] = 70000.0
+    cenc = npy.npy_encode(c, "<f2")
+    cb = npy.npy_load_bytes(cenc)
+    print("f16 0.1 ->", cb.data[0], "err", abs(cb.data[0] - 0.1))
+    print("f16 1/3 ->", cb.data[1], "err", abs(cb.data[1] - 1.0 / 3.0))
+    print("f16 70000 ->", cb.data[2])
+
+    # ---- the f64 matmul kernel consumes an f16 operand through promotion
+    rows = 4
+    cols = 3
+    inner = 3
+    av = [0.5, -1.0, 2.0, 1.5, 0.25, -0.5, 2.0, -1.5, 0.75, -0.25, 1.0, 1.25]
+    bv = [1.0, 0.5, -1.0, 0.25, 2.0, -0.5, -1.5, 0.75, 1.0]
+    af = numpy.zeros([rows, inner])
+    for i in 0..len(av):
+        af.data[i] = av[i]
+    bf = numpy.zeros([inner, cols])
+    for i in 0..len(bv):
+        bf.data[i] = bv[i]
+    ah = npy.npy_load_bytes(npy.npy_encode(af, "<f2"))
+    print("matmul dtype", array_dtype(ah.data))
+    m = numpy.matmul(ah, bf)
+    row = "matmul"
+    for v in m.data:
+        row = row + " " + fx(v)
+    print(row)
