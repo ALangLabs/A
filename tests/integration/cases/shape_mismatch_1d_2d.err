@@ -1,0 +1,4 @@
+Argument 1 to '_flat_sum' has shape [[float]], but the parameter expects [float].
+The argument is a 2-D list and the parameter is a 1-D list.
+Argument 1 to '_row_count' has shape [float], but the parameter expects [[float]].
+The argument is a 1-D list and the parameter is a 2-D list.

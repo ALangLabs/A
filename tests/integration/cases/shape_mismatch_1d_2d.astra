@@ -1,0 +1,18 @@
+# A list whose nesting depth does not match the parameter's is a compile error
+# at the call site, naming both shapes and the argument position. Before this
+# diagnostic the annotated case printed "found a [[a float type]]" and an
+# unannotated parameter silently accepted the second call, failing at runtime
+# inside the callee with "internal: not a number".
+fn _flat_sum(xs: [float]):
+    total = 0.0
+    for x in xs:
+        total += x
+    return total
+
+fn _row_count(g: [[float]]):
+    return len(g)
+
+grid = [[1.0, 2.0], [3.0, 4.0]]
+flat = [1.0, 2.0]
+print(_flat_sum(grid))
+print(_row_count(flat))

@@ -470,6 +470,12 @@ void Sema::checkArgAgainst(Expr& expr, TypePtr expected, const std::string& cont
   TypePtr expectedResolved = resolveType(expected);
   const bool mergeOpenIntoPlaceholder =
       expectedResolved && expectedResolved->kind == TypeKind::Var;
+  // A nesting-depth mismatch is structural: report both shapes at the
+  // argument instead of the generic "Expected X, found Y" (which renders an
+  // unresolved element type as prose like "[[a float type]]").
+  if (!(isOpenDynamic(actual) && !mergeOpenIntoPlaceholder) &&
+      reportShapeMismatch(actual, expected, expr.span, context))
+    return;
   if (!(isOpenDynamic(actual) && !mergeOpenIntoPlaceholder) &&
       !unify(actual, expected)) {
     reportMismatch(actual, expected, expr.span, context);

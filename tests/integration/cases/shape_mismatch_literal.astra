@@ -1,0 +1,12 @@
+# Inline literals are checked the same way as a variable of the same shape.
+fn _flat_sum(xs: [float]):
+    total = 0.0
+    for x in xs:
+        total += x
+    return total
+
+fn _row_count(g: [[float]]):
+    return len(g)
+
+print(_flat_sum([[1.0, 2.0], [3.0, 4.0]]))
+print(_row_count([1.0, 2.0]))

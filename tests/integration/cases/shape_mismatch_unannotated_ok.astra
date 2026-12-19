@@ -1,0 +1,15 @@
+# An unannotated parameter takes every depth: its type is a refinement from an
+# earlier call site, not a declaration, and stdlib helpers use one parameter at
+# several depths (`iter.chain([])` after `iter.chain([[1, 2], [3]])`). The shape
+# diagnostic fires only on a parameter type the programmer wrote down, so this
+# case must stay clean — it is the guard against re-adding the rank check there
+# and breaking assert_eq/chain-shaped helpers.
+fn _flatten(xs):
+    out = []
+    for sub in xs:
+        for x in sub:
+            out.append(x)
+    return out
+
+print(_flatten([[1, 2], [3]]))
+print(_flatten([]))
