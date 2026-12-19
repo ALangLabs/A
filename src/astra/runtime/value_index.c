@@ -381,9 +381,15 @@ aval a_getitem(aval obj, aval idx) {
     switch (kind_of(obj)) {
         case K_STR: {
             AStr *s = astr_flat(obj);
-            int64_t total = (int64_t)u8_count(s->data, s->h.len);
+            /* Code-point count from the header cache: without it every s[i]
+               rescanned the whole buffer (O(n) per access). The count doubles
+               as the ASCII proof — a code point is one byte only if all are,
+               so `count == h.len` means the index *is* the byte offset and no
+               scan is needed at all. */
+            uint32_t total = astr_cp_flat(&s->h);
             int64_t i = normalize_index(expect_int64(idx, "string index"), (uint64_t)total);
-            uint64_t boff = cp_to_byte(s->data, s->h.len, i);
+            uint64_t boff = (uint64_t)total == s->h.len ? (uint64_t)i
+                                                       : cp_to_byte(s->data, s->h.len, i);
             int l = u8_len((unsigned char)s->data[boff]);
             if (boff + (uint64_t)l > s->h.len) l = 1;
             /* Statically `s[i]` is a char, so the element must be built as
